@@ -39,6 +39,7 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 |  | `cr_process_automation/dashboard/static/dashboard/js/night_execution.js` | Night Execution polling/auth. |
 |  | `cr_process_automation/dashboard/templates/dashboard/` | Pages and iframe templates, including `niam_template_db.html`. |
 | Operations | `wsgi_app.py`, `start.sh`, `start.bat`, `compose.yaml`, `Dockerfile` | Cross-platform launcher and container entry points. |
+|  | `cr_process_automation/db_backend.py` | Shared `auto/sqlite/postgresql` selection and Docker Engine probe. |
 |  | `cr_process_automation/docker-compose.yml` | Local PostgreSQL master/replica services. Do not reuse checked-in credentials in production. |
 |  | `deploy/nginx.conf`, `scripts/watch_niam_timing.sh`, `scripts/watch_niam_timing.ps1` | Sample reverse proxy and NIAM timing log watchers. |
 | Docs | `docs/TEAM_HANDOVER.md` | Existing operational handover; this file is a separate backend reference. |
@@ -393,7 +394,7 @@ Defined in `task_modules/dependencies/extra_dependencies.py`:
 | Django | `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS`, `DJANGO_BEHIND_PROXY`, `DJANGO_SECURE_COOKIES`. |
 | Paths | `DJANGO_DOWNLOAD_DIR` → `HOST_DOWNLOAD_DIR` / `HOST_DOWNLOAD_FOLDER`; `MEDIA_ROOT = <HOST_DOWNLOAD_DIR>/media`; `STATIC_ROOT = <BASE_DIR>/staticfiles`. |
 | Sessions | `USER_IDLE_TIMEOUT_SECONDS` feeds `SESSION_COOKIE_AGE` and `USER_IDLE_TIMEOUT_SECONDS`. |
-| Databases | `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`; replica equivalents `DB_NAME_REPLICA`, `DB_USER_REPLICA`, `DB_PASSWORD_REPLICA`, `DB_HOST_REPLICA`, `DB_PORT_REPLICA`. |
+| Databases | `DB_BACKEND` / `DJANGO_DB_BACKEND` (`auto`, `sqlite`, `postgresql`; default `auto`), `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`; replica equivalents `DB_NAME_REPLICA`, `DB_USER_REPLICA`, `DB_PASSWORD_REPLICA`, `DB_HOST_REPLICA`, `DB_PORT_REPLICA`. |
 | WSGI launcher | `WSGI_HOST`, `WSGI_PORT`, `WSGI_WORKERS`, `WSGI_THREADS`, `WSGI_TIMEOUT`, `WSGI_SERVER`, `WSGI_RUN_MIGRATE`, `WSGI_RUN_COLLECTSTATIC`, `WSGI_LOG_LEVEL`. |
 
 Other settings: `AUTH_USER_MODEL = "dashboard.UserManagement"`, DB-backed sessions, `USE_TZ=True`, `TIME_ZONE='Asia/Kolkata'`, `X_FRAME_OPTIONS='SAMEORIGIN'`, WhiteNoise static storage when installed, and `dashboard`/`dashboard.notice` loggers.
@@ -404,7 +405,10 @@ Other settings: `AUTH_USER_MODEL = "dashboard.UserManagement"`, DB-backed sessio
 - `start.sh`: prefers `.venv/bin/python` or `venv/bin/python`, runs `wsgi_app.py --migrate --collectstatic`, wraps in `xvfb-run -a` when `DISPLAY` is unset and Xvfb exists (`NO_XVFB=1` disables).
 - `start.bat`: same launcher on Windows via Waitress.
 - `compose.yaml`: app service mapping `9000:9000`.
-- `cr_process_automation/docker-compose.yml`: local PostgreSQL master (`5432`) and replica (`5433`) services; configure credentials externally for non-local use.
+- `cr_process_automation/docker-compose.yml`: local PostgreSQL master (`5432`) and replica (`5433`) services; used only when the selected backend is PostgreSQL. Configure credentials externally for non-local use.
+- `db_start.py` / `db_stop.py`: follow `DB_BACKEND`; in SQLite mode they use `db.master.sqlite3`, run migrations/fixture operations locally, and never call Docker. In PostgreSQL mode they require a reachable Docker Engine before Compose commands.
+- `dashboard/management/commands/runserver.py`: starts/stops PostgreSQL containers only when PostgreSQL is selected; SQLite runs directly.
+- `dashboard/management/commands/sync_replica.py`: reports that replication is not applicable in SQLite mode; unchanged replication checks in PostgreSQL mode.
 - `deploy/nginx.conf`: sample proxy to `127.0.0.1:8000`, static/media aliases, CSRF/proxy headers, `600s` proxy timeouts, optional TLS block. Set `DJANGO_BEHIND_PROXY`, `DJANGO_SECURE_COOKIES`, `DJANGO_CSRF_TRUSTED_ORIGINS`, and `DJANGO_ALLOWED_HOSTS` when behind TLS/proxy.
 - `requirements.txt`: Django, psycopg2-binary, pandas/openpyxl, Playwright, WhiteNoise, Waitress, and Gunicorn on non-Windows. Run `playwright install chromium` during provisioning.
 - `scripts/watch_niam_timing.sh` / `.ps1`: tail `notice_timing.log` and `errors.log` with optional journal/server output capture.

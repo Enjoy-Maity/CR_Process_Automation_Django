@@ -7,24 +7,22 @@ Usage:
                                               # (use when replica is severely lagged / broken)
 """
 import subprocess
-import shutil
 import sys
 from django.core.management.base import BaseCommand
 from django.conf import settings
 from pathlib import Path
 
+from db_backend import (
+    SQLITE,
+    backend_label,
+    docker_engine_running,
+    find_compose_command,
+    resolve_backend,
+)
+
 
 def _find_docker_compose() -> list[str]:
-    if shutil.which("docker"):
-        r = subprocess.run(
-            ["docker", "compose", "version"],
-            capture_output=True, text=True
-        )
-        if r.returncode == 0:
-            return ["docker", "compose"]
-    if shutil.which("docker-compose"):
-        return ["docker-compose"]
-    return []
+    return find_compose_command()
 
 
 def _compose_dir() -> Path:
@@ -47,6 +45,24 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        backend = resolve_backend()
+        self.stdout.write(self.style.SUCCESS(f"Database backend: {backend_label(backend)}"))
+
+        if backend == SQLITE:
+            self.stdout.write(
+                self.style.WARNING(
+                    "Streaming replication is not applicable to SQLite. "
+                    "No Docker or replica operation was performed."
+                )
+            )
+            return
+
+        if not docker_engine_running():
+            self.stderr.write(
+                self.style.ERROR("Docker Engine is not running/reachable.")
+            )
+            sys.exit(1)
+
         dc = _find_docker_compose()
         compose_dir = _compose_dir()
 

@@ -274,6 +274,14 @@ import sys
 import time
 from pathlib import Path
 
+from db_backend import (
+    SQLITE,
+    backend_label,
+    docker_engine_running,
+    find_compose_command,
+    resolve_backend,
+)
+
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
@@ -281,6 +289,9 @@ SCRIPT_DIR   = Path(__file__).resolve().parent
 PROJECT_ROOT = SCRIPT_DIR
 MANAGE_PY    = SCRIPT_DIR / "manage.py"
 FIXTURE      = SCRIPT_DIR / "sync_data.json"
+
+SQLITE_MASTER = PROJECT_ROOT / "db.master.sqlite3"
+SQLITE_REPLICA = PROJECT_ROOT / "db.replica.sqlite3"
 
 # Local volume directories
 VOLUMES_DIR  = PROJECT_ROOT / "volumes"
@@ -303,12 +314,9 @@ def step(msg):  print(_c("1;35", f"\n>>> {msg}"))
 # Docker binary detection & Execution
 # ---------------------------------------------------------------------------
 def _find_docker_compose() -> list[str]:
-    if shutil.which("docker"):
-        result = subprocess.run(["docker", "compose", "version"], capture_output=True, text=True)
-        if result.returncode == 0:
-            return ["docker", "compose"]
-    if shutil.which("docker-compose"):
-        return ["docker-compose"]
+    dc = find_compose_command()
+    if dc:
+        return dc
     error("Neither 'docker compose' nor 'docker-compose' was found in PATH.")
     sys.exit(1)
 
@@ -412,6 +420,35 @@ def _wait_for_sync(dc: list[str], timeout: int = 60) -> None:
         time.sleep(2)
     print()
     warn("db-replica did not catch up within the timeout — check `docker compose logs db-replica`.")
+
+def prepare_sqlite(*, destroy_volumes: bool = False) -> None:
+    """Prepare local SQLite files without invoking Docker."""
+    if destroy_volumes:
+        step("Removing existing SQLite database files for a clean start...")
+        for base in (SQLITE_MASTER, SQLITE_REPLICA):
+            for suffix in ("", "-wal", "-shm"):
+                candidate = Path(str(base) + suffix)
+                if candidate.exists():
+                    candidate.unlink()
+        ok("SQLite database files removed.")
+    else:
+        step("Ensuring SQLite database directory exists...")
+    SQLITE_MASTER.parent.mkdir(parents=True, exist_ok=True)
+
+
+def show_sqlite_status(python: str) -> None:
+    """Print the active SQLite connection details and table count."""
+    step("SQLite status:")
+    script = (
+        "import os; os.environ.setdefault('DJANGO_SETTINGS_MODULE', "
+        "'cr_process_automation.settings'); import django; django.setup(); "
+        "from django.db import connection; "
+        "print('  Engine:', connection.settings_dict['ENGINE']); "
+        "print('  Database:', connection.settings_dict['NAME']); "
+        "print('  Tables:', len(connection.introspection.table_names()));"
+    )
+    run([python, "-c", script], check=False)
+
 
 # ---------------------------------------------------------------------------
 # Core actions
@@ -529,17 +566,54 @@ def show_status(dc: list[str], python: str) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Start the PostgreSQL cluster.")
-    parser.add_argument("--fresh", action="store_true", help="DANGER: wipe volumes and start clean.")
-    parser.add_argument("--status", action="store_true", help="Show replication status and exit.")
-    parser.add_argument("--no-sync", action="store_true", help="Skip loading sync_data.json this run.")
+    parser = argparse.ArgumentParser(description="Start the configured database backend.")
+    parser.add_argument(
+        "--db", choices=["auto", "sqlite", "postgresql"],
+        default=None,
+        help="Override DB_BACKEND for this run (default: auto).",
+    )
+    parser.add_argument(
+        "--fresh", action="store_true",
+        help="DANGER: wipe PostgreSQL volumes or SQLite files and start clean.",
+    )
+    parser.add_argument(
+        "--status", action="store_true",
+        help="Show active backend status and exit.",
+    )
+    parser.add_argument(
+        "--no-sync", action="store_true",
+        help="Skip loading sync_data.json this run.",
+    )
     args = parser.parse_args()
 
-    dc = _find_docker_compose()
     python = _find_python()
+    backend = resolve_backend(args.db)
+    dc: list[str] = []
 
     info(f"OS           : {platform.system()} {platform.release()}")
     info(f"Project root : {PROJECT_ROOT}")
+    info(f"Backend      : {backend_label(backend)}")
+
+    if backend == SQLITE:
+        if args.status:
+            show_sqlite_status(python)
+            return
+
+        prepare_sqlite(destroy_volumes=args.fresh)
+        migrate(python)
+        if not args.no_sync:
+            load_fixture(python)
+        else:
+            info("Skipping sync_data.json load (--no-sync).")
+        ok("SQLite database ready.")
+        return
+
+    # PostgreSQL mode: require a live Docker Engine before touching Compose.
+    if not docker_engine_running():
+        error("Docker Engine is not running/reachable. Start Docker Desktop or the Docker service.")
+        sys.exit(1)
+
+    dc = _find_docker_compose()
 
     if args.status:
         show_status(dc, python)
@@ -558,7 +632,7 @@ def main() -> None:
     else:
         info("Skipping sync_data.json load (--no-sync).")
 
-    ok("Cluster ready.")
+    ok("PostgreSQL cluster ready.")
 
 if __name__ == "__main__":
     main()

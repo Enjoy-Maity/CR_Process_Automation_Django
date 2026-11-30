@@ -4,6 +4,8 @@ from datetime import datetime
 from pathlib import Path
 from dotenv import load_dotenv
 
+from db_backend import POSTGRESQL, SQLITE, resolve_backend
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / 'dashboard' / '.env')
 
@@ -125,47 +127,64 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'cr_process_automation.wsgi.application'
 
-# DATABASES = {
-#     'default': { # Master Database
-#         'ENGINE': 'django.db.backends.sqlite3',
-#         'NAME': BASE_DIR / 'db.master.sqlite3',
-#         'OPTIONS': {
-#             'timeout' : 60,
-#             'transaction_mode': 'IMMEDIATE',
-#             'init_command': "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;",
-#         },
-#     },
-#     'replica' :{
-#         "ENGINE": "django.db.backends.sqlite3",
-#         "NAME": BASE_DIR / "db.replica.sqlite3",
-#         "OPTIONS": {
-#             "timeout": 30,
-#             "init_command": "PRAGMA journal_mode=WAL;",
-#         },
-#     }
-# }
+# DB_BACKEND / DJANGO_DB_BACKEND select the active database:
+#   sqlite     - local file-backed database; Docker is never contacted
+#   postgresql - Docker Compose master/replica stack (or explicit DB_* host)
+#   auto       - PostgreSQL when the Docker Engine is reachable, else SQLite
+try:
+    DB_BACKEND = resolve_backend()
+except ValueError as exc:
+    from django.core.exceptions import ImproperlyConfigured
+    raise ImproperlyConfigured(str(exc)) from exc
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.postgresql',
-        'NAME': os.getenv('DB_NAME', 'master_db'),
-        'USER': os.getenv('DB_USER'),
-        'PASSWORD': os.getenv('DB_PASSWORD'),
-        'HOST': os.getenv('DB_HOST', '127.0.0.1'),
-        'PORT': os.getenv('DB_PORT', '5432'),
-    },
-    'replica': {
-        'ENGINE': 'django.db.backends.postgresql',
-        'NAME': os.getenv('DB_NAME_REPLICA', os.getenv('DB_NAME', 'master_db')),
-        'USER': os.getenv('DB_USER_REPLICA', os.getenv('DB_USER')),
-        'PASSWORD': os.getenv('DB_PASSWORD_REPLICA', os.getenv('DB_PASSWORD')),
-        'HOST': os.getenv('DB_HOST_REPLICA', '127.0.0.1'),
-        'PORT': os.getenv('DB_PORT_REPLICA', '5433'),
-        'TEST': {
-            'MIRROR': 'default',
+if DB_BACKEND == SQLITE:
+    _SQLITE_PRIMARY = BASE_DIR / 'db.master.sqlite3'
+    _SQLITE_OPTIONS = {
+        'timeout': 60,
+        'transaction_mode': 'IMMEDIATE',
+        'init_command': 'PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;',
+    }
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': _SQLITE_PRIMARY,
+            'OPTIONS': _SQLITE_OPTIONS,
+        },
+        # The router migrates 'default' only. Point reads at the same file so a
+        # separate, unmigrated replica file can never serve empty/stale data.
+        'replica': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': _SQLITE_PRIMARY,
+            'OPTIONS': _SQLITE_OPTIONS,
+            'TEST': {
+                'MIRROR': 'default',
+            },
+        },
+    }
+elif DB_BACKEND == POSTGRESQL:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': os.getenv('DB_NAME', 'master_db'),
+            'USER': os.getenv('DB_USER'),
+            'PASSWORD': os.getenv('DB_PASSWORD'),
+            'HOST': os.getenv('DB_HOST', '127.0.0.1'),
+            'PORT': os.getenv('DB_PORT', '5432'),
+        },
+        'replica': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': os.getenv('DB_NAME_REPLICA', os.getenv('DB_NAME', 'master_db')),
+            'USER': os.getenv('DB_USER_REPLICA', os.getenv('DB_USER')),
+            'PASSWORD': os.getenv('DB_PASSWORD_REPLICA', os.getenv('DB_PASSWORD')),
+            'HOST': os.getenv('DB_HOST_REPLICA', '127.0.0.1'),
+            'PORT': os.getenv('DB_PORT_REPLICA', '5433'),
+            'TEST': {
+                'MIRROR': 'default',
+            }
         }
     }
-}
+else:  # pragma: no cover - resolve_backend() only returns the two values above
+    raise RuntimeError(f'Unsupported database backend: {DB_BACKEND}')
 
 # DB_REPLICA_PATH = BASE_DIR / "db.replica.sqlite3"
 # DB_RESTORE_PATH = BASE_DIR / "db.master.sqlite3"

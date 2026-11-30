@@ -10,6 +10,7 @@ import re
 import traceback
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from importlib import import_module
 import pandas as pd
 from django.db import connection, connections, transaction, IntegrityError
@@ -271,16 +272,32 @@ def _timestamp():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+# Playwright's sync API runs an asyncio loop in the worker thread. Django
+# blocks ORM access while such a loop is active, so DB writes triggered from
+# task logs must happen on a separate, loop-free thread.
+_TASK_DB_WRITERS = ThreadPoolExecutor(
+    max_workers=2,
+    thread_name_prefix="task-db-writer",
+)
+
+
+def _write_on_db_thread(write):
+    """Run a sync DB write outside any asyncio loop active in this thread."""
+    return _TASK_DB_WRITERS.submit(write).result(timeout=15)
+
+
 def _persist_user_log(runtime, message):
     """Persist one log line against the owning user's TaskRun."""
     run_id = runtime.get("task_run_id")
     if not run_id:
         return
     try:
-        TaskLog.objects.using("default").create(
-            run_id=run_id,
-            level="INFO",
-            message=str(message),
+        _write_on_db_thread(
+            lambda: TaskLog.objects.using("default").create(
+                run_id=run_id,
+                level="INFO",
+                message=str(message),
+            )
         )
     except Exception:
         logger.exception("Failed to persist user task log for run %s", run_id)
@@ -1102,8 +1119,10 @@ def start_task(request, task_id):
                 run_row.output_file = Path(download_name).name if download_name else ""
                 run_row.message = runtime.get("status", "")
                 run_row.completed_at = timezone.now()
-                run_row.save(
-                    update_fields=["status", "output_file", "message", "completed_at"]
+                _write_on_db_thread(
+                    lambda: run_row.save(
+                        update_fields=["status", "output_file", "message", "completed_at"]
+                    )
                 )
             except Exception:
                 logger.exception("Failed to finalise TaskRun %s", run_row.id)

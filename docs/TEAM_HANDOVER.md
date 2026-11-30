@@ -231,13 +231,19 @@ start.bat                            # or: start.bat --host 127.0.0.1 --port 800
 
 `start.sh` / `start.bat` already run migrations and `collectstatic`.
 
-Database bootstrap with the bundled Docker Compose setup:
+Database bootstrap uses auto selection by default:
 
 ```bash
 cd cr_process_automation
-./setup.sh              # or: docker compose up -d
-python db_start.py      # migrate + load sync_data.json + wait for replica replay
+python db_start.py              # Docker Engine reachable -> PostgreSQL, otherwise SQLite
+python db_start.py --db sqlite  # force SQLite; Docker is never contacted
+python db_start.py --db postgresql  # require Docker/Dockerized PostgreSQL
 ```
+
+`DB_BACKEND` (or `DJANGO_DB_BACKEND`) accepts `auto`, `sqlite`, and `postgresql`.
+`auto` probes the Docker daemon with `docker info`; `docker compose version` alone
+is not treated as a running Engine. Set `DB_BACKEND=postgresql` explicitly for
+production hosts that must never fall back to SQLite.
 
 When you want migrations but want to **keep the existing database contents**, run:
 
@@ -246,9 +252,21 @@ cd cr_process_automation
 python db_start.py --no-sync
 ```
 
-`--no-sync` starts/recreates the containers, waits for master health and replica streaming, and runs migrations on the master. It skips loading `sync_data.json` and skips the replica replay-position check for that load. `--fresh` destroys volumes and must not be used for routine restarts; `--status` only prints replication status. `db_start.py` normalizes shell-script line endings before starting containers.
+`--no-sync` skips loading `sync_data.json`. In PostgreSQL mode it still
+starts/recreates containers, waits for master health and replica streaming, and
+runs migrations on the master; the replay-position check for the fixture load is
+skipped. In SQLite mode it runs migrations against `db.master.sqlite3` and never
+touches Docker. `--fresh` destroys PostgreSQL volumes or SQLite files and must
+not be used for routine restarts; `--status` reports the active backend.
+`db_start.py` normalizes shell-script line endings only before starting PostgreSQL
+containers.
 
-For an external PostgreSQL instance, point the `DB_*` settings at it and run:
+`db_stop.py` uses the same selection: it writes `sync_data.json` for either
+backend, creates a `.sqlite3` backup for SQLite or a `.sql` dump for PostgreSQL,
+and skips all Compose commands in SQLite mode.
+
+For an external PostgreSQL instance, set `DB_BACKEND=postgresql`, point the
+`DB_*` settings at it, and run:
 
 ```bash
 python manage.py migrate
@@ -284,8 +302,9 @@ Configuration is read from the process environment or `cr_process_automation/das
 | Password/OTP iframe does not respond | The runtime is process-local and each submission must carry the current `run_key`. Confirm a single WSGI worker, hard-refresh the page so the iframe has the new `run_key`, keep the tab on the same app process, and check `errors.log` for `Stale Run` / `Stale OTP` / `Stale Password`. |
 | Browser task fails on headless Linux | Install Xvfb or provide a `DISPLAY`; verify the Chromium folder under `pw-browsers` and run `python setup_browsers.py`. |
 | Stale UI after deployment | Restart the WSGI server and hard-refresh the browser to bypass cached static files. |
-| DB startup fails on Windows line endings | `db_start.py` normalizes `.sh` files; container scripts are forced to LF, host scripts to CRLF on Windows. |
-| Replica appears behind | Check `python db_start.py --status` and `docker compose logs db-replica`. A plain `db_start.py` waits for replay; `--no-sync` deliberately skips that load-specific wait. |
+| DB startup fails on Windows line endings | In PostgreSQL mode, `db_start.py` normalizes `.sh` files; container scripts are forced to LF, host scripts to CRLF on Windows. |
+| Auto mode unexpectedly uses SQLite | Docker CLI may be installed while the Engine is stopped. Run `docker info`; start Docker or set `DB_BACKEND=postgresql` explicitly. |
+| Replica appears behind | Check `python db_start.py --status` and `docker compose logs db-replica`. A plain `db_start.py` waits for replay; `--no-sync` deliberately skips that load-specific wait. SQLite mode has no replica to compare. |
 | Polling appears to keep sessions alive | It does not. Idle timeout is based on real activity; users will be logged out after `USER_IDLE_TIMEOUT_SECONDS`. |
 
 ## 11. Recent region-based changes

@@ -82,21 +82,25 @@ python wsgi_app.py --server waitress                           # force a server
 
 ### Database
 
-The app expects a PostgreSQL master (and an optional read replica). With the
-bundled Docker Compose setup:
+Database selection is automatic by default: when the Docker Engine is reachable,
+the app uses the bundled PostgreSQL master/replica stack; otherwise it falls back
+to local SQLite (`db.master.sqlite3`). Override with `DB_BACKEND=sqlite`,
+`DB_BACKEND=postgresql`, or `DB_BACKEND=auto`. Set `DB_BACKEND=postgresql`
+explicitly on hosts that must never fall back to SQLite.
 
 ```bash
 cd cr_process_automation
-./setup.sh              # or: docker compose up -d
-python db_start.py      # migrate + load base data
-```
-
-Otherwise point the `DB_*` settings at your own PostgreSQL instance, then:
-
-```bash
+python db_start.py              # auto: Docker up -> PostgreSQL, Docker down -> SQLite
+python db_start.py --db sqlite  # force local SQLite; Docker is never contacted
 python manage.py migrate
 python manage.py loaddata cr_process_automation/sync_data.json
 ```
+
+In SQLite mode, both `default` and `replica` point at the same migrated file;
+streaming replication is not applicable. `db_stop.py` follows the same backend
+selection and never runs Compose commands in SQLite mode. For an external
+PostgreSQL instance, set `DB_BACKEND=postgresql` and point the `DB_*` settings at
+it, then run the two `manage.py` commands above.
 
 ## Login sessions and result isolation
 

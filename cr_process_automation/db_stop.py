@@ -340,10 +340,19 @@ import argparse
 import os
 import platform
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+from db_backend import (
+    SQLITE,
+    backend_label,
+    docker_engine_running,
+    find_compose_command,
+    resolve_backend,
+)
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -358,6 +367,9 @@ VOLUMES_DIR  = PROJECT_ROOT / "volumes"
 BACKUP_DIR   = PROJECT_ROOT / "backups"
 MANAGE_PY    = PROJECT_ROOT / "manage.py"
 FIXTURE      = PROJECT_ROOT / "sync_data.json"
+
+SQLITE_MASTER = PROJECT_ROOT / "db.master.sqlite3"
+SQLITE_REPLICA = PROJECT_ROOT / "db.replica.sqlite3"
 
 # System tables that shouldn't go in a portable data fixture — their IDs
 # shift across a fresh `migrate` and break FKs on reload.
@@ -379,12 +391,9 @@ def step(msg):  print(_c("1;35", f"\n>>> {msg}"))
 # Tooling Execution
 # ---------------------------------------------------------------------------
 def _find_docker_compose() -> list[str]:
-    if shutil.which("docker"):
-        result = subprocess.run(["docker", "compose", "version"], capture_output=True, text=True)
-        if result.returncode == 0:
-            return ["docker", "compose"]
-    if shutil.which("docker-compose"):
-        return ["docker-compose"]
+    dc = find_compose_command()
+    if dc:
+        return dc
     error("Neither 'docker compose' nor 'docker-compose' was found in PATH.")
     sys.exit(1)
 
@@ -392,6 +401,36 @@ def run(cmd: list[str], *, check=True) -> subprocess.CompletedProcess:
     env = os.environ.copy()
     env["PWD"] = str(PROJECT_ROOT)
     return subprocess.run(cmd, check=check, cwd=str(PROJECT_ROOT), env=env)
+
+def backup_sqlite() -> None:
+    """Create a consistent SQLite backup copy before shutdown."""
+    if not SQLITE_MASTER.exists():
+        warn(f"SQLite database not found: {SQLITE_MASTER} — skipping backup.")
+        return
+    step("Creating SQLite database backup before shutdown...")
+    BACKUP_DIR.mkdir(exist_ok=True)
+    timestamp = time.strftime("%Y%m%d-%H%M%S")
+    backup_file = BACKUP_DIR / f"db.master_{timestamp}.sqlite3"
+    source = sqlite3.connect(f"file:{SQLITE_MASTER}?mode=ro", uri=True)
+    target = sqlite3.connect(backup_file)
+    try:
+        source.backup(target)
+    finally:
+        target.close()
+        source.close()
+    ok(f"Backup saved to {backup_file}")
+
+
+def wipe_sqlite() -> None:
+    """Delete only the local SQLite database files."""
+    step("Removing SQLite database files...")
+    for base in (SQLITE_MASTER, SQLITE_REPLICA):
+        for suffix in ("", "-wal", "-shm"):
+            candidate = Path(str(base) + suffix)
+            if candidate.exists():
+                candidate.unlink()
+    ok("SQLite database files removed.")
+
 
 # ---------------------------------------------------------------------------
 # Actions
@@ -468,14 +507,47 @@ def stop_containers(dc: list[str], wipe: bool) -> None:
 # Entry point
 # ---------------------------------------------------------------------------
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Stop and optionally clean/backup the PostgreSQL cluster.")
-    parser.add_argument("--backup", action="store_true", help="Dump master_db to a .sql file in the backups directory.")
+    parser = argparse.ArgumentParser(description="Stop and optionally clean/backup the active database backend.")
+    parser.add_argument(
+        "--db", choices=["auto", "sqlite", "postgresql"],
+        default=None,
+        help="Override DB_BACKEND for this run (default: auto).",
+    )
+    parser.add_argument(
+        "--backup", action="store_true",
+        help="Back up the active database before shutdown (PostgreSQL .sql / SQLite .sqlite3).",
+    )
     parser.add_argument("--no-sync", action="store_true", help="Skip writing sync_data.json this run.")
-    parser.add_argument("--wipe", action="store_true", help="DANGER: Destroy containers, volumes, and local volume directories.")
+    parser.add_argument(
+        "--wipe", action="store_true",
+        help="DANGER: Destroy PostgreSQL containers/volumes or SQLite database files.",
+    )
     args = parser.parse_args()
 
-    dc = _find_docker_compose()
     python = sys.executable
+    backend = resolve_backend(args.db)
+    info(f"Backend      : {backend_label(backend)}")
+
+    if backend == SQLITE:
+        if args.backup:
+            backup_sqlite()
+
+        if not args.no_sync:
+            perform_sync(python)
+        else:
+            info("Skipping sync_data.json update (--no-sync).")
+
+        cleanup_artifacts()
+        if args.wipe:
+            wipe_sqlite()
+        info("SQLite database is stopped. No Docker containers were touched.")
+        return
+
+    if not docker_engine_running():
+        error("Docker Engine is not running/reachable. Start Docker Desktop or the Docker service.")
+        sys.exit(1)
+
+    dc = _find_docker_compose()
 
     if args.backup:
         perform_backup(dc)

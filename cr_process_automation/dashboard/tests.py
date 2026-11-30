@@ -1,5 +1,6 @@
 import json
 import os
+import threading
 import tempfile
 from contextlib import nullcontext
 from datetime import timedelta
@@ -8,6 +9,7 @@ from unittest.mock import patch
 
 from types import SimpleNamespace
 
+from db_backend import POSTGRESQL, SQLITE, normalise_backend, resolve_backend
 from django.test import RequestFactory, SimpleTestCase
 from django.utils import timezone
 
@@ -358,3 +360,43 @@ class RegionReadOnlyEnforcementTests(SimpleTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(body["ok"])
         self.assertIn("unselected region", body["errors"][0]["message"])
+
+
+class DatabaseBackendSelectionTests(SimpleTestCase):
+    def test_backend_aliases_are_normalised(self):
+        self.assertEqual(normalise_backend("sqlite3"), SQLITE)
+        self.assertEqual(normalise_backend("PG"), POSTGRESQL)
+        self.assertEqual(normalise_backend(""), "auto")
+
+    @patch.dict(os.environ, {"DB_BACKEND": "sqlite"}, clear=False)
+    def test_explicit_sqlite_never_probes_docker(self):
+        with patch("db_backend.docker_engine_running") as probe:
+            self.assertEqual(resolve_backend(), SQLITE)
+        probe.assert_not_called()
+
+    @patch.dict(os.environ, {"DB_BACKEND": "postgresql"}, clear=False)
+    def test_explicit_postgresql_never_probes_docker(self):
+        with patch("db_backend.docker_engine_running") as probe:
+            self.assertEqual(resolve_backend(), POSTGRESQL)
+        probe.assert_not_called()
+
+    @patch.dict(os.environ, {"DB_BACKEND": "auto"}, clear=False)
+    def test_auto_follows_docker_engine_probe(self):
+        with patch("db_backend.docker_engine_running", return_value=True):
+            self.assertEqual(resolve_backend(), POSTGRESQL)
+        with patch("db_backend.docker_engine_running", return_value=False):
+            self.assertEqual(resolve_backend(), SQLITE)
+
+
+class TaskLogAsyncSafetyTests(SimpleTestCase):
+    def test_log_write_runs_outside_the_calling_thread(self):
+        writer_threads = []
+
+        with patch.object(views.TaskLog.objects, "using") as using:
+            using.return_value.create.side_effect = (
+                lambda **kwargs: writer_threads.append(threading.get_ident())
+            )
+            views._persist_user_log({"task_run_id": 42}, "worker log")
+
+        self.assertEqual(len(writer_threads), 1)
+        self.assertNotEqual(writer_threads[0], threading.get_ident())

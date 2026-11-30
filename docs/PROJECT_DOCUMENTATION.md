@@ -329,12 +329,13 @@ markers rather than the viewing user's own run.
 | File | Abstract responsibility |
 |---|---|
 | `cr_process_automation/manage.py` | Standard Django management command entry point. |
-| `dashboard/management/commands/runserver.py` | Starts PostgreSQL Compose services, waits for master/replica, runs Django, then stops containers. |
-| `dashboard/management/commands/sync_replica.py` | Prints replication status/row counts; `--resync` wipes and re-clones the replica volume. |
+| `dashboard/management/commands/runserver.py` | Uses the auto-selected SQLite or Dockerized PostgreSQL backend, runs Django, and stops PostgreSQL containers only when it started them. |
+| `dashboard/management/commands/sync_replica.py` | Prints replication status/row counts in PostgreSQL mode; reports no-op for SQLite. `--resync` wipes and re-clones the replica volume. |
+| `cr_process_automation/db_backend.py` | Shared backend resolver with Docker Engine probe (`auto`, `sqlite`, `postgresql`). |
 | `dashboard/management/commands/import_master_cr.py` | Imports the daily planning sheet into `MasterCRDatabase` using CoW versioning. |
 | `cr_process_automation/extra_depency_module.py` | Empty placeholder; filename spelling is intentional as found in the repo. |
-| `cr_process_automation/db_start.py` | Starts PostgreSQL, waits for master/replica, migrates, loads `sync_data.json`, waits for replay unless `--no-sync`. Flags: `--fresh`, `--status`, `--no-sync`. |
-| `cr_process_automation/db_stop.py` | Optionally dumps/writes fixtures, cleans temp/log artefacts, stops containers. Flags: `--backup`, `--no-sync`, `--wipe`. |
+| `cr_process_automation/db_start.py` | Follows `DB_BACKEND`; starts PostgreSQL or prepares SQLite, migrates, loads `sync_data.json`, waits for PostgreSQL replay unless `--no-sync`. Flags: `--db`, `--fresh`, `--status`, `--no-sync`. |
+| `cr_process_automation/db_stop.py` | Follows `DB_BACKEND`; dumps/writes fixtures, cleans temp/log artefacts, and backs up/stops only the active backend. Flags: `--db`, `--backup`, `--no-sync`, `--wipe`. |
 | `cr_process_automation/docker-compose.yml` | Master/replica PostgreSQL services with health checks and ports `5432`/`5433`. |
 | `cr_process_automation/setup.sh`, `pre-start.sh` | Prepare DB volume directories and start Compose services. |
 | `cr_process_automation/pre-stop.sh` | Placeholder container cleanup script. |
