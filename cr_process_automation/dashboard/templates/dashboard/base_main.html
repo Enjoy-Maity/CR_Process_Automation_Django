@@ -5,6 +5,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ page_title }}</title>
+    <link rel="icon" type="image/x-icon" href="{% static 'dashboard/favicon.ico' %}">
+    <link rel="shortcut icon" type="image/x-icon" href="{% static 'dashboard/favicon.ico' %}">
     <link rel="stylesheet" href="{% static 'dashboard/css/style.css' %}">
 </head>
 <body data-selected-option="{{ selected_option }}" data-selected-regions="{{ selected_regions|join:',' }}">
