@@ -60,7 +60,7 @@ Related documents:
 | `POST /api/region-locks/acquire/` | `views.acquire_region_locks` | Acquires/renews DB-backed region locks. |
 | `POST /api/region-locks/release/` | `views.release_region_locks` | Releases the current user's locks. |
 | `GET /api/region-locks/status/` | `views.region_lock_status` | Returns lock state for frontend polling. |
-| `GET/POST /api/region-selection/` | `views.region_selection` | Reads or replaces the durable per-session region selection. POST clears regions the user unchecked; locks are separate. |
+| `GET/POST /api/region-selection/` | `views.region_selection` | Reads or replaces the durable per-session region selection. POST clears regions the user unchecked; locks are separate. Written by the CR Planning checkboxes and the Region CRs region tabs. |
 | `GET /filter-region-crs/` | `views.filter_region_crs` | Returns CR counts/rows for a night date, narrowed to the persisted selection. |
 | `GET /region-crs/fetch-region-cr-details/`, `/cr_history/fetch-region-cr-details/` | `Region_views.fetch_region_cr_details` | Fetches editable region CR rows. |
 | `POST /region-crs/save-region-cr-details` | `Region_views.save_region_cr_details` | Saves edited region CR rows with CoW handling. |
@@ -119,13 +119,18 @@ Related documents:
 - **Persistent region selection:** CR Planning checkboxes are saved to
   `request.session["selected_regions"]`. The exact checked set is replaced on every
   change; the selection survives navigation/page reload and is cleared only by the
-  user unchecking a region, explicit logout, or idle timeout.
+  user unchecking a region, explicit logout, or idle timeout. The Region CRs region
+  tabs write the same value, so a region can be made editable there without
+  returning to CR Planning.
 - **Region locks:** `RegionLock` with a 120-second TTL and heartbeat prevents two
   users running the same region. A lock is temporary concurrency state; losing or
   releasing a lock never clears the persistent selection.
 - **Selected-region gating:** Region CRs and NIAM rows outside the persisted
   selection are read-only; Night Execution, CR-Wise Status and CR History filter
   rows/actions server-side so a hand-edited request cannot widen the selection.
+  On Region CRs the region tabs update the persisted selection via
+  `POST /api/region-selection/` before the save is submitted, so an edit and its
+  region selection stay consistent.
 - **Region outputs:** shared artefacts live at
   `settings.HOST_DOWNLOAD_FOLDER/{date}/{Task-Wise folder}/{Region-name}/`.
   A download button appears only when the artefact exists for **all** selected
@@ -357,7 +362,7 @@ All templates extending `dashboard/base_main.html` inherit `dashboard/css/style.
 | `team_performance_analysis.html` | Team/executor performance tables and heatmaps. | Chart.js CDN; `fetch-team-performance-analysis`. |
 | `vendor_wise_analysis.html` | Vendor-wise tables and charts. | Chart.js CDN; `fetch-vendor-wise-analysis`. |
 | `vendor_dashboard.html` | Dormant vendor dashboard with heatmap/monthly series. | Uses `vendor_dashboard_data`; route commented out. |
-| `region_crs.html` | Editable Region CR table. | `fetch_region_cr_details`, `fetch_user_options`, `save_region_cr_details`. |
+| `region_crs.html` | Editable Region CR table; region tabs drive editability. | `fetch_region_cr_details`, `fetch_user_options`, `save_region_cr_details`, `region_selection`. |
 | `cr_history.html` | PAN-India CR history with date/range filters and download. | `fetch_cr_history`, `download_cr_history`. |
 | `cr_wise_status.html` | PAN-India CR Wise Status table. | `fetch_cr_wise_status`. |
 | `niam_template_db.html` | NIAM fetch/edit/save/download/generate UI. | NIAM APIs plus task dashboard polling. |

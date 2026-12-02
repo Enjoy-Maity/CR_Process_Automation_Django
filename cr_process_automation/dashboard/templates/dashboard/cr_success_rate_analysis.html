@@ -6,172 +6,165 @@
 <style>
     .success-analysis-page {
         width: 100%;
-        padding: 10px 14px 24px;
+        padding: 12px 16px 24px;
         box-sizing: border-box;
     }
 
     .success-analysis-panel {
-        background: #ffffff;
-        border: 1px solid #d9e1ea;
+        background: var(--surface);
+        border: 1px solid var(--border);
         border-radius: 8px;
         box-shadow: 0 2px 8px rgba(24, 52, 86, 0.08);
-        padding: 18px;
+        padding: 16px;
     }
 
     .success-analysis-filter-row {
         display: flex;
-        gap: 10px;
+        gap: 8px;
         align-items: center;
         flex-wrap: wrap;
         margin-bottom: 16px;
     }
 
     .success-analysis-label {
-        color: #31415a;
+        color: var(--text);
         font-weight: 600;
     }
 
     .success-analysis-date {
         min-height: 36px;
-        padding: 5px 8px;
-        border: 1px solid #b9c6d5;
+        padding: 4px 8px;
+        border: 1px solid var(--border);
         border-radius: 5px;
-        color: #27364a;
+        background: var(--surface);
+        color: var(--text);
+        font-family: var(--font-ui);
     }
 
     .success-analysis-filter-row .action-btn {
         min-height: 36px;
-        padding: 7px 13px;
-        border: 1px solid transparent;
+        padding: 8px 12px;
+        border: 1px solid var(--btn-neutral-border);
         border-radius: 6px;
-        color: #ffffff;
+        background: var(--btn-neutral-bg);
+        color: var(--btn-neutral-fg);
+        font-family: var(--font-ui);
         font-size: 13px;
         font-weight: 700;
         cursor: pointer;
         box-shadow: 0 2px 5px rgba(38, 55, 77, 0.14);
-        transition: transform 0.16s ease, filter 0.16s ease, box-shadow 0.16s ease;
+        transition: background-color .2s ease, border-color .2s ease, color .2s ease, box-shadow .2s ease, transform .2s ease;
+    }
+
+    .success-analysis-filter-row .action-btn:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 5px 10px rgba(38, 55, 77, 0.18);
     }
 
     .success-analysis-filter-row .action-btn:focus-visible {
-        outline: 3px solid rgba(15, 118, 110, 0.28);
+        outline: 2px solid var(--focus-ring);
         outline-offset: 2px;
     }
 
     .success-analysis-filter-row .action-btn:disabled {
-        opacity: 0.6;
+        background: var(--disabled);
+        border-color: var(--disabled);
+        color: color-mix(in srgb, var(--text) 72%, transparent);
         cursor: not-allowed;
+        opacity: 0.6;
         transform: none;
         box-shadow: none;
     }
 
     #success-analysis-date-btn {
-        color: #ffffff !important;
-        background: #0a5ea8 !important;
-        border-color: #084d8a !important;
+        background: var(--btn-primary-bg);
+        border-color: var(--btn-primary-border);
+        color: var(--btn-primary-fg);
     }
 
-    .success-period-btn[data-range="1m"] {
-        display:inline-flex; 
-        align-items:center; 
-        justify-content:center; min-height:34px; 
-        padding:8px 14px; 
-        border-radius:6px; 
-        border:2px solid #0474BA; 
-        background:#00A7E1; 
-        color:#fff; 
-        font-weight:700; 
-        font-size:12px; 
-        white-space:nowrap; 
-        transition:all .2s ease; 
+    #success-analysis-date-btn:hover {
+        background: var(--btn-primary-bg-hover);
     }
 
-    .success-period-btn[data-range="3m"] {
-        display:inline-flex; 
-        align-items:center; 
-        justify-content:center; min-height:34px; 
-        padding:8px 14px; 
-        border-radius:6px; 
-        border:2px solid #0474BA; 
-        background:#00A7E1; 
-        color:#fff; 
-        font-weight:700; 
-        font-size:12px; 
-        white-space:nowrap; 
-        transition:all .2s ease; 
+    #success-analysis-date-btn:disabled {
+        background: var(--disabled);
+        border-color: var(--disabled);
+        color: color-mix(in srgb, var(--text) 72%, transparent);
     }
 
-    .success-period-btn[data-range="6m"] {
-        display:inline-flex; 
-        align-items:center; 
-        justify-content:center; min-height:34px; 
-        padding:8px 14px; 
-        border-radius:6px; 
-        border:2px solid #0474BA; 
-        background:#00A7E1; 
-        color:#fff; 
-        font-weight:700; 
-        font-size:12px; 
-        white-space:nowrap; 
-        transition:all .2s ease; 
+    .success-analysis-filter-row .success-period-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 32px;
+        padding: 8px 12px;
+        border: 2px solid var(--btn-neutral-border);
+        border-radius: 6px;
+        background: var(--btn-neutral-bg);
+        color: var(--btn-neutral-fg);
+        font-family: var(--font-ui);
+        font-weight: 700;
+        font-size: 12px;
+        white-space: nowrap;
+        transition: background-color .2s ease, border-color .2s ease, color .2s ease, box-shadow .2s ease, transform .2s ease;
     }
 
-    .success-analysis-filter-row .action-btn:hover {
-        filter: brightness(0.94);
-        transform: translateY(-1px);
-        box-shadow: 0 5px 10px rgba(38, 55, 77, 0.18);
+    .success-analysis-filter-row .success-period-btn:hover {
+        background: var(--btn-neutral-bg-hover);
     }
 
-    .success-period-btn.active {
-        color: #203040 !important;
-        outline: 3px solid rgba(35, 56, 77, 0.16);
-        outline-offset: 2px;
-        filter: saturate(1.15) brightness(0.94);
-        box-shadow: inset 0 0 0 1px rgba(35, 56, 77, 0.18);
+    .success-analysis-filter-row .success-period-btn.active,
+    .success-analysis-filter-row .success-period-btn.active:hover {
+        background: color-mix(in srgb, var(--primary) 18%, var(--surface));
+        border-color: var(--primary);
+        color: var(--primary);
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 45%, transparent);
     }
 
     .success-kpi-grid {
         display: grid;
         grid-template-columns: repeat(5, minmax(145px, 1fr));
-        gap: 14px;
-        margin: 18px 0;
+        gap: 12px;
+        margin: 16px 0;
     }
 
     .success-kpi-card {
-        padding: 12px 14px;
-        border: 1px solid #dfe7ef;
+        padding: 12px 16px;
+        border: 1px solid var(--border);
         border-radius: 5px;
-        background: #f8fafc;
+        background: var(--surface-2);
     }
 
     .success-kpi-label {
         margin-bottom: 4px;
-        color: #77869a;
+        color: var(--muted);
         font-size: 12px;
     }
 
     .success-kpi-value {
-        color: #234e72;
+        color: var(--text);
         font-size: 23px;
         font-weight: 700;
         line-height: 1.1;
+        font-variant-numeric: tabular-nums;
     }
 
     .success-kpi-value.completed {
-        color: #1f9d67;
+        color: var(--success);
     }
 
     .success-kpi-value.rollback {
-        color: #d54848;
+        color: var(--danger);
     }
 
     .success-kpi-value.cancelled {
-        color: #d98916;
+        color: var(--warning);
     }
 
     .success-chart-grid {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 18px;
+        gap: 16px;
         margin-top: 12px;
     }
 
@@ -183,16 +176,16 @@
     .success-chart-card {
         min-width: 0;
         min-height: 350px;
-        padding: 14px;
-        border: 1px solid #dfe7ef;
+        padding: 16px;
+        border: 1px solid var(--border);
         border-radius: 6px;
-        background: #ffffff;
+        background: var(--surface);
     }
 
     .success-chart-card h3,
     .success-summary-section h3 {
-        margin: 0 0 10px;
-        color: #2d425c;
+        margin: 0 0 8px;
+        color: var(--text);
         font-size: 15px;
         text-align: center;
     }
@@ -203,11 +196,11 @@
     }
 
     .success-summary-section {
-        margin-top: 18px;
-        padding: 14px;
-        border: 1px solid #dfe7ef;
+        margin-top: 16px;
+        padding: 16px;
+        border: 1px solid var(--border);
         border-radius: 6px;
-        background: #ffffff;
+        background: var(--surface);
     }
 
     .success-table-wrap {
@@ -223,25 +216,26 @@
 
     .success-summary-table th,
     .success-summary-table td {
-        padding: 8px 9px;
-        border: 1px solid #e2e8f0;
+        padding: 8px 8px;
+        border: 1px solid var(--border);
         text-align: center;
         font-size: 13px;
+        font-variant-numeric: tabular-nums;
     }
 
     .success-summary-table th {
-        background: #0f766e;
-        color: #ffffff;
+        background: var(--primary);
+        color: var(--on-primary);
         font-weight: 600;
     }
 
     .success-summary-table tbody tr:nth-child(even) {
-        background: #f9fbfd;
+        background: var(--surface-2);
     }
 
     .success-empty {
         padding: 20px !important;
-        color: #617085;
+        color: var(--muted);
         text-align: center;
     }
 
@@ -454,6 +448,21 @@ document.addEventListener("DOMContentLoaded", function () {
     let regionChart = null;
     let rateChart = null;
     let statusTimeout = null;
+    let lastChartPayload = null;
+
+    function readChartTheme() {
+        const styles = getComputedStyle(document.documentElement);
+        const read = function (name) {
+            return styles.getPropertyValue(name).trim();
+        };
+
+        return {
+            text: read("--text"),
+            muted: read("--muted"),
+            border: read("--border"),
+            surface: read("--surface"),
+        };
+    }
 
     function escapeHtml(value) {
         return String(value ?? "")
@@ -612,7 +621,7 @@ document.addEventListener("DOMContentLoaded", function () {
         ];
     }
 
-    function stackedBarOptions(titleText) {
+    function stackedBarOptions(titleText, theme) {
         return {
             responsive: true,
             maintainAspectRatio: false,
@@ -621,6 +630,7 @@ document.addEventListener("DOMContentLoaded", function () {
                     position: "top",
                     labels: {
                         boxWidth: 12,
+                        color: theme.text,
                         font: {
                             size: 11,
                         },
@@ -629,6 +639,11 @@ document.addEventListener("DOMContentLoaded", function () {
                 tooltip: {
                     mode: "index",
                     intersect: false,
+                    backgroundColor: theme.surface,
+                    borderColor: theme.border,
+                    borderWidth: 1,
+                    titleColor: theme.text,
+                    bodyColor: theme.text,
                 },
             },
             scales: {
@@ -637,6 +652,16 @@ document.addEventListener("DOMContentLoaded", function () {
                     title: {
                         display: true,
                         text: titleText,
+                        color: theme.text,
+                    },
+                    ticks: {
+                        color: theme.muted,
+                    },
+                    grid: {
+                        color: theme.border,
+                    },
+                    border: {
+                        color: theme.border,
                     },
                 },
                 y: {
@@ -645,6 +670,16 @@ document.addEventListener("DOMContentLoaded", function () {
                     title: {
                         display: true,
                         text: "CR Count",
+                        color: theme.text,
+                    },
+                    ticks: {
+                        color: theme.muted,
+                    },
+                    grid: {
+                        color: theme.border,
+                    },
+                    border: {
+                        color: theme.border,
                     },
                 },
             },
@@ -663,6 +698,7 @@ document.addEventListener("DOMContentLoaded", function () {
             return;
         }
 
+        const chartTheme = readChartTheme();
         const circleRows = Array.isArray(charts.by_circle)
             ? charts.by_circle
             : [];
@@ -682,7 +718,7 @@ document.addEventListener("DOMContentLoaded", function () {
                 }),
                 datasets: statusDatasets(circleRows),
             },
-            options: stackedBarOptions("Circle"),
+            options: stackedBarOptions("Circle", chartTheme),
         });
 
         const regionContext = document
@@ -697,7 +733,7 @@ document.addEventListener("DOMContentLoaded", function () {
                 }),
                 datasets: statusDatasets(regionRows),
             },
-            options: stackedBarOptions("Region"),
+            options: stackedBarOptions("Region", chartTheme),
         });
 
         const completed = kpis.completed || 0;
@@ -742,12 +778,18 @@ document.addEventListener("DOMContentLoaded", function () {
                         position: "bottom",
                         labels: {
                             boxWidth: 12,
+                            color: chartTheme.text,
                             font: {
                                 size: 11,
                             },
                         },
                     },
                     tooltip: {
+                        backgroundColor: chartTheme.surface,
+                        borderColor: chartTheme.border,
+                        borderWidth: 1,
+                        titleColor: chartTheme.text,
+                        bodyColor: chartTheme.text,
                         callbacks: {
                             label: function (context) {
                                 const total = kpis.total_cr || 0;
@@ -763,6 +805,8 @@ document.addEventListener("DOMContentLoaded", function () {
                 },
             },
         });
+
+        lastChartPayload = { charts: charts, kpis: kpis };
     }
 
     function resetVisuals(message) {
@@ -871,6 +915,17 @@ document.addEventListener("DOMContentLoaded", function () {
             setActivePeriodButton(rangeKey);
             runAnalysis({ range: rangeKey });
         });
+    });
+
+    const themeObserver = new MutationObserver(function () {
+        if (lastChartPayload) {
+            renderCharts(lastChartPayload.charts, lastChartPayload.kpis);
+        }
+    });
+
+    themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-theme"],
     });
 });
 </script>

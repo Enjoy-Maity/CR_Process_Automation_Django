@@ -32,6 +32,14 @@
         });
     }
 
+    function syncThemeColor() {
+        const meta = document.querySelector('meta[name="theme-color"]');
+        if (!meta) {
+            return;
+        }
+        meta.setAttribute("content", currentTheme() === "dark" ? "#123039" : "#0b6bb8");
+    }
+
     function apply(theme, persist) {
         const next = theme === "dark" || theme === "light" ? theme : systemTheme();
         document.documentElement.dataset.theme = next;
@@ -43,6 +51,7 @@
             }
         }
         syncButtons();
+        syncThemeColor();
     }
 
     function init() {

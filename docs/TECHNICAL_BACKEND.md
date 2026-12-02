@@ -75,7 +75,7 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 | `/playwright-auth-iframe/`, `/playwright-password-iframe/` | `views.playwright_auth_iframe`, `views.playwright_password_iframe` | OTP/password form iframes bound to `task_id` + `run_key`; stale submissions are rejected. |
 | `/playwright-notice-iframe/`, `/playwright-alert-iframe/` | `views.playwright_notice_iframe`, `views.playwright_alert_iframe` | Read-only sign-in notice / blocking alert iframes, also bound to `task_id` + `run_key`. |
 | `/api/region-locks/acquire/`, `/api/region-locks/release/`, `/api/region-locks/status/` | `views.acquire_region_locks`, `views.release_region_locks`, `views.region_lock_status` | Region lock heartbeat endpoints. |
-| `/api/region-selection/` | `views.region_selection` | GET returns the session-backed selection; POST replaces it with the exact checked set. Query-string regions elsewhere can narrow but never widen it. |
+| `/api/region-selection/` | `views.region_selection` | GET returns the session-backed selection; POST replaces it with the exact checked set. Query-string regions elsewhere can narrow but never widen it. Written by the CR Planning checkboxes and the Region CRs region tabs. |
 | `/filter-region-crs/` | `views.filter_region_crs` | GET `date`, optional `regions` (narrows only); returns `counts_all`, `counts_planned`, `rows`, `cr_rows`. Selected night maps to `execution_date = date + 1`. |
 | `/region-crs/fetch-region-cr-details/`, `/cr_history/fetch-region-cr-details/` | `Region_views.fetch_region_cr_details` | Fetch region CR rows. |
 | `/region-crs/save-region-cr-details` | `Region_views.save_region_cr_details` | Save edits (no trailing slash in route). |

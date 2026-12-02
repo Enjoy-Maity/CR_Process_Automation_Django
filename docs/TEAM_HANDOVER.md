@@ -33,7 +33,7 @@ All routes are registered in `dashboard/urls.py`; the menu labels come from `das
 | `/home/` | CR Planning | Select a **night date** and one or more regions; run tasks 1–5, watch status/logs, and download shared artefacts. |
 | `/night-execution/` | Night Execution | Select the **execution date**, fetch CRs assigned to the logged-in user, and start per-CR buttons: Automation Template, Activity HC, Activity CLI, CR Implementation Task, CR Closure. |
 | `/night-spoc/` | Night-SPOC | Intentionally blank for now. |
-| `/region-crs/` | Region CRs | Fetch/save CR rows by **execution date** and region. Save permission is limited to Admin, Validator, and Night-SPOC roles. |
+| `/region-crs/` | Region CRs | Fetch/save CR rows by **execution date** and region. Save permission is limited to Admin, Validator, and Night-SPOC roles. Clicking a region tab selects that region and makes its rows editable. |
 | `/cr_wise_status/` | CR-Wise Status | Fetch a status table by **execution date** (PAN-INDIA). |
 | `/cr_history/` | CR History | Fetch by execution date or 1/3/6-month ranges (PAN-INDIA); supports download. |
 | `/niam-template-db/` | NIAM Template Database | Fetch CRs (task 8), view/edit NIAM rows, download the RITM Input template, and raise NIAM tickets (task 9). |
@@ -45,7 +45,7 @@ Useful API routes:
 
 - `/api/task/start/<task_id>/`, `/api/task/dashboard-data/`, `/download/task/<task_id>/`
 - `/api/region-locks/acquire/`, `/api/region-locks/release/`, `/api/region-locks/status/`
-- `/api/region-selection/` — GET reads, POST replaces the persisted selected-region list. Unchecking a region removes it immediately; unload/lock release does not.
+- `/api/region-selection/` — GET reads, POST replaces the persisted selected-region list. Unchecking a region removes it immediately; unload/lock release does not. The Region CRs region tabs write this same list.
 - `/filter-region-crs/` — refreshes per-region CR counts from `MasterCRDatabase`, narrowed to the persisted selection.
 - `/api/niam/fetch-crs/`, `/api/niam/generate-ticket/`, `/api/niam/save-changes/`
 - `/api/user/update-niam-credentials/`
@@ -117,6 +117,7 @@ Defined in `dashboard/views.py`.
 - Night Execution filters active `MasterCRDatabase` rows by `activity_executor` matching the logged-in user's employee name, username, or full name **and** by the persisted region selection. Statuses/task buttons reject CRs outside that selection.
 - CR-Wise Status and CR History are read-only but also filter rows server-side to the persisted selection, including exports.
 - Region CRs and NIAM Template Database share the same edit-role check (`Admin`, `Validator`, `Night-SPOC`) and additionally mark unselected-region rows read-only.
+- On Region CRs, the region tabs drive editability: clicking **North/West/East/South** selects that region (writing the same persisted session selection as CR Planning) and turns its rows into editable controls. Unselected regions stay muted and read-only, and the Save button stays disabled until at least one region is selected.
 - Region CR saves can rebuild `SelectedDateTable` for affected execution dates and renumber NIAM rows.
 
 ## 6. Region locks and shared artefacts
@@ -291,7 +292,7 @@ Configuration is read from the process environment or `cr_process_automation/das
 | Symptom | Check |
 | --- | --- |
 | Region checkbox disabled with another user's name | The holder owns the lock. Wait for the 120 s TTL to expire or ask the holder to uncheck/close the page/log out. Your saved selection is not cleared by this. |
-| Save Changes disabled / rows read-only | The row's region is not in your persisted selection. Return to CR Planning and check that region; an empty selection means no region is editable. |
+| Save Changes disabled / rows read-only | The row's region is not in your persisted selection. Click that region's tab on the Region CRs page (or check it on CR Planning) to make its rows editable; an empty selection means no region is editable. |
 | Task start fails with `Region Locked` | A selected region was acquired by someone else between selection and start. Refresh and reselect. |
 | Status stays `Pending` but files exist | The selected regions must all have the expected artefact. Check the per-region folder and `.task_status/<task>/<date>/<region>.json`. A `Running` marker reduces to `Pending`. |
 | Download button hidden | Download requires the artefact in **every** selected region folder, not just one. Verify the task-owned date label (`%d-%b-%y` vs `%d_%b_%Y`). |

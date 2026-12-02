@@ -2,15 +2,50 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta name="color-scheme" content="light dark">
     <title>Task Alert</title>
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('cr-theme');
+                document.documentElement.dataset.theme =
+                    saved === 'dark' || saved === 'light'
+                        ? saved
+                        : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+            } catch (err) {
+                document.documentElement.dataset.theme = 'light';
+            }
+        })();
+    </script>
     <style>
+        :root {
+            color-scheme: light;
+            --surface: #ffffff;
+            --text: #1f2937;
+            --muted: #6b7280;
+            --primary: #0a5ea8;
+            --primary-dark: #08457a;
+            --on-primary: #ffffff;
+            --danger: #c62d42;
+            --font-ui: "Aptos", "Segoe UI", system-ui, -apple-system, sans-serif;
+        }
+        :root[data-theme="dark"] {
+            color-scheme: dark;
+            --surface: #101b1e;
+            --text: #e6f1f2;
+            --muted: #9db6b9;
+            --primary: #67d4e8;
+            --primary-dark: #8ce3f0;
+            --on-primary: #071316;
+            --danger: #ff8296;
+        }
         * { box-sizing: border-box; }
         html, body {
             margin: 0;
             padding: 0;
-            background: #ffffff;
-            color: #1f2937;
-            font-family: Arial, sans-serif;
+            background: var(--surface);
+            color: var(--text);
+            font-family: var(--font-ui);
         }
         .alert-box {
             display: flex;
@@ -23,11 +58,11 @@
             margin: 0 0 10px;
             font-size: 16px;
             font-weight: 700;
-            color: #dc2626;
+            color: var(--danger);
         }
         .alert-text {
             margin: 0;
-            color: #374151;
+            color: var(--text);
             font-size: 13px;
             line-height: 1.5;
             white-space: pre-line;
@@ -40,17 +75,22 @@
             margin-top: 14px;
         }
         .alert-ok {
-            background: #0a5ea8;
-            color: #ffffff;
+            background: var(--primary);
+            color: var(--on-primary);
             border: none;
             border-radius: 6px;
             padding: 8px 24px;
             font-size: 13px;
             font-weight: 700;
             cursor: pointer;
+            transition: background-color 140ms ease;
         }
         .alert-ok:hover {
-            background: #08457a;
+            background: var(--primary-dark);
+        }
+        .alert-ok:focus-visible {
+            outline: 2px solid var(--primary);
+            outline-offset: 2px;
         }
     </style>
 </head>

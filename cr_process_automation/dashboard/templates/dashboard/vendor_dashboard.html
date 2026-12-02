@@ -124,6 +124,12 @@ const PALETTE = {
 };
 const VENDOR_COLORS = ['#0a5ea8', '#00A7E1', '#F17720', '#1f9d55', '#7c3aed', '#d97706', '#dc2626'];
 
+// Chart chrome is resolved live from the design-system tokens (style.css),
+// so charts follow the active light/dark theme.
+function cssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
 let charts = {};
 let VENDOR_SELECTED_RANGE = null;
 let VENDOR_SELECTED_DATE = null;
@@ -148,7 +154,7 @@ function destroyChart(key) {
 function renderKPIs(overall) {
   const grid = document.getElementById('vendor-kpi-grid');
   const cards = [
-    { label: 'Total CRs', value: overall.total_count, color: '#0a5ea8' },
+    { label: 'Total CRs', value: overall.total_count, color: PALETTE.automation },
     { label: 'Completed', value: overall.completed, color: PALETTE.completed },
     { label: 'Rollback', value: overall.rollback, color: PALETTE.rollback },
     { label: 'Cancelled', value: overall.cancelled, color: PALETTE.cancelled },
@@ -173,7 +179,7 @@ function renderOutcomeDonut(overall) {
         backgroundColor: [PALETTE.completed, PALETTE.rollback, PALETTE.cancelled],
       }],
     },
-    options: { responsive: true, plugins: { legend: { position: 'bottom' } } },
+    options: { responsive: true, plugins: { legend: { position: 'bottom', labels: { color: cssVar('--text') } } } },
   });
 }
 
@@ -188,7 +194,7 @@ function renderAutomationDonut(overall) {
         backgroundColor: [PALETTE.automation, PALETTE.partial, PALETTE.manual],
       }],
     },
-    options: { responsive: true, plugins: { legend: { position: 'bottom' } } },
+    options: { responsive: true, plugins: { legend: { position: 'bottom', labels: { color: cssVar('--text') } } } },
   });
 }
 
@@ -209,8 +215,11 @@ function renderCircleBar(rows) {
     data: { labels: circles, datasets },
     options: {
       responsive: true,
-      scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true } },
-      plugins: { legend: { position: 'bottom' } },
+      scales: {
+        x: { stacked: true, ticks: { color: cssVar('--muted') }, grid: { color: cssVar('--border') } },
+        y: { stacked: true, beginAtZero: true, ticks: { color: cssVar('--muted') }, grid: { color: cssVar('--border') } },
+      },
+      plugins: { legend: { position: 'bottom', labels: { color: cssVar('--text') } } },
     },
   });
 }
@@ -230,8 +239,11 @@ function renderVendorOutcomeBar(vendorTotals) {
     },
     options: {
       responsive: true,
-      scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true } },
-      plugins: { legend: { position: 'bottom' } },
+      scales: {
+        x: { stacked: true, ticks: { color: cssVar('--muted') }, grid: { color: cssVar('--border') } },
+        y: { stacked: true, beginAtZero: true, ticks: { color: cssVar('--muted') }, grid: { color: cssVar('--border') } },
+      },
+      plugins: { legend: { position: 'bottom', labels: { color: cssVar('--text') } } },
     },
   });
 }
@@ -251,14 +263,17 @@ function renderAutoBar(vendorTotals) {
     },
     options: {
       responsive: true,
-      scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true } },
-      plugins: { legend: { position: 'bottom' } },
+      scales: {
+        x: { stacked: true, ticks: { color: cssVar('--muted') }, grid: { color: cssVar('--border') } },
+        y: { stacked: true, beginAtZero: true, ticks: { color: cssVar('--muted') }, grid: { color: cssVar('--border') } },
+      },
+      plugins: { legend: { position: 'bottom', labels: { color: cssVar('--text') } } },
     },
   });
 }
 
 function heatColor(value, max) {
-  if (!max) return '#f0f4f8';
+  if (!max) return cssVar('--surface-3');
   const t = Math.min(1, value / max);
   return `rgba(10, 94, 168, ${(0.12 + t * 0.88).toFixed(3)})`;
 }
@@ -291,7 +306,7 @@ function renderHeatmapFallback(heatmap) {
       td.textContent = count || '';
       td.style.background = heatColor(count, maxCount);
       td.style.textAlign = 'center';
-      td.style.color = count > maxCount * 0.55 ? '#fff' : '#111';
+      td.style.color = count > maxCount * 0.55 ? '#fff' : cssVar('--text');
       tr.appendChild(td);
     });
     tbody.appendChild(tr);
@@ -327,7 +342,7 @@ function renderHeatmap(heatmap) {
       datasets: [{
         label: 'CR count',
         data: points,
-        borderColor: '#ffffff',
+        borderColor: cssVar('--surface'),
         borderWidth: 1,
         backgroundColor(ctx) {
           const item = ctx.dataset.data[ctx.dataIndex];
@@ -350,8 +365,8 @@ function renderHeatmap(heatmap) {
       maintainAspectRatio: false,
       layout: { padding: 12 },
       scales: {
-        x: { type: 'category', labels: circles, ticks: { autoSkip: false }, grid: { display: false } },
-        y: { type: 'category', labels: vendors, grid: { display: false } },
+        x: { type: 'category', labels: circles, ticks: { autoSkip: false, color: cssVar('--muted') }, grid: { display: false } },
+        y: { type: 'category', labels: vendors, ticks: { color: cssVar('--muted') }, grid: { display: false } },
       },
       plugins: {
         legend: { display: false },
@@ -383,8 +398,11 @@ function renderHistogram(monthlySeries) {
     },
     options: {
       responsive: true,
-      scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true } },
-      plugins: { legend: { position: 'bottom' } },
+      scales: {
+        x: { stacked: true, ticks: { color: cssVar('--muted') }, grid: { color: cssVar('--border') } },
+        y: { stacked: true, beginAtZero: true, ticks: { color: cssVar('--muted') }, grid: { color: cssVar('--border') } },
+      },
+      plugins: { legend: { position: 'bottom', labels: { color: cssVar('--text') } } },
     },
   });
 }
@@ -427,6 +445,24 @@ function safeRender(fn, name) {
   try { fn(); } catch (e) { console.error('Failed to render ' + name, e); }
 }
 
+let LAST_DATA = null;
+
+function renderAll(data) {
+  safeRender(() => renderKPIs(data.overall), 'KPIs');
+  safeRender(() => renderOutcomeDonut(data.overall), 'Outcome donut');
+  safeRender(() => renderAutomationDonut(data.overall), 'Automation donut');
+  safeRender(() => renderCircleBar(data.rows), 'Circle×Vendor bar');
+  safeRender(() => renderVendorOutcomeBar(data.vendor_totals), 'Vendor outcome bar');
+  safeRender(() => renderAutoBar(data.vendor_totals), 'Automation split bar');
+  safeRender(() => renderHeatmap(data.heatmap), 'Heatmap');
+  safeRender(() => renderHistogram(data.monthly_series), 'Histogram');
+  renderTable(data.rows);
+}
+
+// Re-render chart chrome when the light/dark theme is toggled.
+new MutationObserver(() => { if (LAST_DATA) renderAll(LAST_DATA); })
+  .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
 async function loadVendorData() {
   const circle = document.getElementById('vendor-circle-filter').value;
   const date = document.getElementById('vendor-date-filter').value || VENDOR_SELECTED_DATE;
@@ -444,15 +480,8 @@ async function loadVendorData() {
     if (!data.ok) { showStatus(data.message || 'Failed to load.', 'error'); return; }
 
     populateCircleFilter(data.circles);
-    safeRender(() => renderKPIs(data.overall), 'KPIs');
-    safeRender(() => renderOutcomeDonut(data.overall), 'Outcome donut');
-    safeRender(() => renderAutomationDonut(data.overall), 'Automation donut');
-    safeRender(() => renderCircleBar(data.rows), 'Circle×Vendor bar');
-    safeRender(() => renderVendorOutcomeBar(data.vendor_totals), 'Vendor outcome bar');
-    safeRender(() => renderAutoBar(data.vendor_totals), 'Automation split bar');
-    safeRender(() => renderHeatmap(data.heatmap), 'Heatmap');
-    safeRender(() => renderHistogram(data.monthly_series), 'Histogram');
-    renderTable(data.rows);
+    LAST_DATA = data;
+    renderAll(data);
 
     document.getElementById('vendor-table-meta').textContent =
       `Showing ${data.rows.length} circle/vendor group(s) for ${data.filter_label}.`;

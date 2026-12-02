@@ -2,15 +2,49 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta name="color-scheme" content="light dark">
     <title>Sign-in Approval Required</title>
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('cr-theme');
+                document.documentElement.dataset.theme =
+                    saved === 'dark' || saved === 'light'
+                        ? saved
+                        : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+            } catch (err) {
+                document.documentElement.dataset.theme = 'light';
+            }
+        })();
+    </script>
     <style>
+        :root {
+            color-scheme: light;
+            --surface: #ffffff;
+            --surface-2: #f2f7fc;
+            --text: #1f2937;
+            --muted: #6b7280;
+            --primary: #0a5ea8;
+            --primary-dark: #08457a;
+            --font-ui: "Aptos", "Segoe UI", system-ui, -apple-system, sans-serif;
+            --font-data: "Cascadia Code", "Consolas", "SFMono-Regular", monospace;
+        }
+        :root[data-theme="dark"] {
+            color-scheme: dark;
+            --surface: #101b1e;
+            --surface-2: #152428;
+            --text: #e6f1f2;
+            --muted: #9db6b9;
+            --primary: #67d4e8;
+            --primary-dark: #8ce3f0;
+        }
         * { box-sizing: border-box; }
         html, body {
             margin: 0;
             padding: 0;
-            background: #ffffff;
-            color: #1f2937;
-            font-family: Arial, sans-serif;
+            background: var(--surface);
+            color: var(--text);
+            font-family: var(--font-ui);
         }
         .notice {
             padding: 22px 24px 20px;
@@ -20,11 +54,11 @@
             margin: 0 0 8px;
             font-size: 16px;
             font-weight: 700;
-            color: #0a5ea8;
+            color: var(--primary);
         }
         .notice-description {
             margin: 0 0 16px;
-            color: #6b7280;
+            color: var(--muted);
             font-size: 13px;
             line-height: 1.45;
         }
@@ -32,25 +66,26 @@
             margin: 0 auto 16px;
             padding: 18px 12px;
             max-width: 260px;
-            border: 2px solid #0a5ea8;
+            border: 2px solid var(--primary);
             border-radius: 12px;
-            background: #f2f7fc;
-            color: #08457a;
+            background: var(--surface-2);
+            color: var(--primary-dark);
             font-size: 52px;
             font-weight: 800;
             letter-spacing: 8px;
             line-height: 1.1;
-            font-family: "Courier New", monospace;
+            font-family: var(--font-data);
+            font-variant-numeric: tabular-nums;
         }
         .notice-hint {
             margin: 0;
-            color: #6b7280;
+            color: var(--muted);
             font-size: 12px;
             line-height: 1.5;
         }
         .notice-status {
             margin-top: 14px;
-            color: #0a5ea8;
+            color: var(--primary);
             font-size: 12px;
             font-weight: 700;
         }

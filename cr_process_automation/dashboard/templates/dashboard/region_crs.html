@@ -6,7 +6,7 @@
     <div class="region-filter-panel">
       <h2 class="module-page-title compact-module-title">Region CRs</h2>
       <br>
-      <span class="cr-history-filter-label">Selected regions are editable; other regions are read-only. Current selection: {{ selected_regions|join:", "|default:"none" }}</span>
+      <span class="cr-history-filter-label" id="region-cr-selection-note">Selected regions are editable; other regions are read-only. Current selection: {{ selected_regions|join:", "|default:"none" }}</span>
       <div class="region-filter-row">
         <label for="region-cr-date" class="region-date-label">Date</label>
         <input type="date" id="region-cr-date" name="region_cr_date">
@@ -66,6 +66,7 @@ let ALL_ROWS = [];
 let SELECTED_REGION = null;
 let ORIGINAL_ROWS_BY_ID = {};
 let STATUS_TIMEOUT = null;
+let PENDING_SELECTION_WRITE = Promise.resolve();
 
 const EDITABLE_FIELDS = {{ editable_region_cr_fields|safe }};
 const CAN_EDIT = {{ can_edit_region_crs|yesno:"true,false" }};
@@ -705,10 +706,16 @@ function saveChanges() {
         return;
     }
     if (!SELECTED_REGIONS.size) {
-        showStatus('Select at least one region on CR Planning before saving.', 'error');
+        showStatus('Click a region tab to make its rows editable before saving.', 'error');
         return;
     }
 
+    // Make sure the latest region selection reached the server before we send
+    // changes: the save endpoint authorises each row against that selection.
+    PENDING_SELECTION_WRITE.finally(submitChanges);
+}
+
+function submitChanges() {
     const changes = collectChanges();
 
     if (!changes.length) {
@@ -791,6 +798,80 @@ function bindDirtyTracking() {
     });
 }
 
+// ── Region editability ──────────────────────────────────────────────
+// A region is editable once it is part of the persisted session selection.
+// Clicking a region tab adds that region to the selection (the same value CR
+// Planning writes), so this page no longer depends on CR Planning to grant
+// edit access. Regions that were never selected stay read-only.
+function updateRegionSelectionUi() {
+    document.querySelectorAll('.region-tab-btn').forEach(btn => {
+        const editable = CAN_EDIT && SELECTED_REGIONS.has(String(btn.dataset.region || '').toLowerCase());
+        btn.classList.toggle('unselected-region-tab', !editable);
+        if (!CAN_EDIT) {
+            btn.title = 'Your role has read-only access to Region CRs';
+        } else {
+            btn.title = editable
+                ? 'Selected region - rows are editable'
+                : 'Click to make this region editable (rows are read-only)';
+        }
+    });
+
+    const note = document.getElementById('region-cr-selection-note');
+    if (note) {
+        if (!CAN_EDIT) {
+            note.textContent = 'Your role has read-only access to Region CRs.';
+        } else {
+            const current = Array.from(SELECTED_REGIONS).join(', ') || 'none';
+            note.textContent =
+                'Selected regions are editable; other regions are read-only. Current selection: ' + current;
+        }
+    }
+
+    const saveBtn = document.getElementById('save-region-cr-btn');
+    if (saveBtn) {
+        saveBtn.disabled = !CAN_EDIT || !SELECTED_REGIONS.size;
+    }
+}
+
+function persistSelectedRegions() {
+    PENDING_SELECTION_WRITE = fetch("{% url 'region_selection' %}", {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': getCookie('csrftoken'),
+        },
+        body: JSON.stringify({ regions: Array.from(SELECTED_REGIONS) }),
+    })
+        .then(res => res.json())
+        .then(data => {
+            if (data.ok && Array.isArray(data.regions)) {
+                SELECTED_REGIONS.clear();
+                data.regions.forEach(region => SELECTED_REGIONS.add(String(region).toLowerCase()));
+                updateRegionSelectionUi();
+            }
+        })
+        .catch(() => {
+            // Keep the optimistic client state; the save endpoint re-validates.
+        });
+    return PENDING_SELECTION_WRITE;
+}
+
+function promoteRegionToEditable(region) {
+    const key = String(region || '').trim().toLowerCase();
+    if (!CAN_EDIT || !key || SELECTED_REGIONS.has(key)) return false;
+
+    SELECTED_REGIONS.add(key);
+    updateRegionSelectionUi();
+    persistSelectedRegions();
+
+    if (ALL_ROWS.length) {
+        applyRegionFilter();
+        bindDirtyTracking();
+        saveRegionCrSessionState();
+    }
+    return true;
+}
+
 setRegionCrDateMin();
 fetchUserOptions().then(() => {
     restoreRegionCrSessionState();
@@ -803,14 +884,7 @@ if (document.readyState === 'loading') {
 }
 
 
-document.querySelectorAll('.region-tab-btn').forEach(btn => {
-    const selected = SELECTED_REGIONS.has(btn.dataset.region);
-    btn.classList.toggle('unselected-region-tab', !selected);
-    btn.title = selected
-        ? 'Selected region - rows are editable'
-        : 'Region not selected - rows are read-only';
-    btn.setAttribute('aria-disabled', selected ? 'false' : 'true');
-});
+updateRegionSelectionUi();
 
 document.querySelectorAll('.region-tab-btn').forEach(btn => {
     btn.addEventListener('click', function () {
@@ -818,9 +892,12 @@ document.querySelectorAll('.region-tab-btn').forEach(btn => {
         btn.classList.add('active');
         SELECTED_REGION = btn.dataset.region;
 
+        // Clicking a region tab makes that region editable for this session.
+        const promoted = promoteRegionToEditable(btn.dataset.region);
+
         if (!ALL_ROWS.length) {
             fetchAllForDate();
-        } else {
+        } else if (!promoted) {
             applyRegionFilter();
             saveRegionCrSessionState();
         }

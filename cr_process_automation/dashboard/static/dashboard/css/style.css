@@ -11,7 +11,7 @@
     --header-to: #073f6d;
     --selected: #5d7186;
     --text: #1b2b3d;
-    --muted: #6b7280;
+    --muted: #5f6c7c;
     --border: #d5dde8;
     --success: #147d4b;
     --warning: #b45309;
@@ -20,7 +20,27 @@
     --disabled: #9ca3af;
     --overlay: rgba(8, 25, 43, 0.52);
     --shadow: 0 10px 28px rgba(10, 35, 66, 0.08);
+    --focus-ring: rgba(10, 94, 168, 0.55);
     --radius: 10px;
+
+    /* Button roles. Every action button is one of four roles, so a whole page
+       never shows more than four competing accents. */
+    --btn-primary-bg: #0a5ea8;
+    --btn-primary-bg-hover: #08457a;
+    --btn-primary-border: #08457a;
+    --btn-primary-fg: #ffffff;
+    --btn-neutral-bg: #334155;
+    --btn-neutral-bg-hover: #1e293b;
+    --btn-neutral-border: #1e293b;
+    --btn-neutral-fg: #ffffff;
+    --btn-caution-bg: #b45309;
+    --btn-caution-bg-hover: #92400e;
+    --btn-caution-border: #92400e;
+    --btn-caution-fg: #ffffff;
+    --btn-positive-bg: #047857;
+    --btn-positive-bg-hover: #065f46;
+    --btn-positive-border: #065f46;
+    --btn-positive-fg: #ffffff;
 
     --font-ui: "Aptos", "Segoe UI", system-ui, -apple-system, sans-serif;
     --font-data: "Cascadia Code", "Consolas", "SFMono-Regular", monospace;
@@ -210,7 +230,7 @@ input {
 .footer-panel h3 {
     margin: 0 0 10px 0;
     background: var(--primary);
-    color: #fff;
+    color: var(--btn-primary-fg);
     padding: 10px 12px;
     border-radius: 8px;
     font-size: 16px;
@@ -223,22 +243,34 @@ input {
     gap: 8px;
 }
 
+/* Sidebar section list: quiet at rest, the current section is the only fill. */
 .option-btn {
     min-height: 38px;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: var(--primary);
-    color: #fff;
+    background: var(--surface-3);
+    color: var(--text);
+    border: 1px solid var(--border);
     border-radius: 8px;
     padding: 8px 10px;
     font-weight: 700;
     font-size: 13px;
     text-align: center;
+    transition: background-color var(--motion-fast), border-color var(--motion-fast),
+        color var(--motion-fast);
+}
+
+.option-btn:hover {
+    color: var(--primary);
+    background: color-mix(in srgb, var(--primary) 12%, var(--surface));
+    border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
 }
 
 .option-btn.active {
-    background: var(--selected);
+    color: var(--btn-primary-fg);
+    background: var(--btn-primary-bg);
+    border-color: var(--btn-primary-border);
 }
 
 .content-card {
@@ -344,6 +376,7 @@ input {
     font-size: 20px;
     font-weight: 700;
     text-align: center;
+    text-wrap: balance;
     width: 100%;
 }
 
@@ -438,7 +471,7 @@ input {
 
 .action-btn {
     border: 1px solid transparent;
-    color: #fff;
+    color: var(--btn-neutral-fg);
     padding: 9px 14px;
     border-radius: 9px;
     font-size: 13px;
@@ -461,44 +494,48 @@ input {
     opacity: 0.55;
 }
 
+/* Primary: the one action a page wants you to take (start a run). */
 .start-btn {
-    background: #2563eb;
-    border-color: #1d4ed8;
+    color: var(--btn-primary-fg);
+    background: var(--btn-primary-bg);
+    border-color: var(--btn-primary-border);
 }
 
 .start-btn:hover:not(:disabled) {
-    background: #1d4ed8;
+    background: var(--btn-primary-bg-hover);
 }
 
+/* Neutral: browse, fetch, filter, sort — supporting actions. */
 .browse-btn {
-    background: #4f46e5;
-    border-color: #4338ca;
+    color: var(--btn-neutral-fg);
+    background: var(--btn-neutral-bg);
+    border-color: var(--btn-neutral-border);
 }
 
 .browse-btn:hover:not(:disabled) {
-    background: #4338ca;
+    background: var(--btn-neutral-bg-hover);
 }
 
+/* Caution: uploads that attach a file to a run. */
 .upload-btn {
-    background: #b45309;
-    border-color: #92400e;
+    color: var(--btn-caution-fg);
+    background: var(--btn-caution-bg);
+    border-color: var(--btn-caution-border);
 }
 
 .upload-btn:hover:not(:disabled) {
-    background: #92400e;
+    background: var(--btn-caution-bg-hover);
 }
 
+/* Positive: download and save. */
 .download-btn {
-    background: #047857;
-    border-color: #065f46;
+    color: var(--btn-positive-fg);
+    background: var(--btn-positive-bg);
+    border-color: var(--btn-positive-border);
 }
 
 .download-btn:hover:not(:disabled) {
-    background: #065f46;
-}
-
-.download-btn:hover:not(:disabled) {
-    background: #065f46;
+    background: var(--btn-positive-bg-hover);
 }
 
 .compact-btn {
@@ -569,7 +606,7 @@ input {
 
 .upload-path {
     font-size: 11px;
-    color: #374151;
+    color: var(--muted);
     word-break: break-all;
     text-align: center;
     max-width: 220px;
@@ -580,7 +617,7 @@ input {
 .upload-path::before {
     content: "Path: ";
     font-weight: 700;
-    color: #0a5ea8;
+    color: var(--primary);
 }
 
 .text-muted {
@@ -667,17 +704,17 @@ input {
 }
 
 .log-time {
-    color: #d97706;
+    color: var(--warning);
     font-weight: 700;
 }
 
 .log-sep {
-    color: #6b7280;
+    color: var(--muted);
     font-weight: 700;
 }
 
 .task-log-message {
-    color: #111827;
+    color: var(--text);
     font-weight: 500;
 }
 
@@ -690,33 +727,33 @@ input {
 }
 
 .apply-filter-btn {
-    background-color: #334155;
-    color: #ffffff;
-    border: 1px solid #1e293b;
+    color: var(--btn-neutral-fg);
+    background-color: var(--btn-neutral-bg);
+    border: 1px solid var(--btn-neutral-border);
 }
 
 .apply-filter-btn:hover:not(:disabled) {
-    background-color: #1e293b;
+    background-color: var(--btn-neutral-bg-hover);
 }
 
 .apply-filter-btn:active:not(:disabled) {
-    background-color: #0f172a;
+    background-color: var(--btn-neutral-bg-hover);
 }
 
 .fetch-cr-black-btn {
-    background-color: #111827;
-    color: #ffffff;
-    border: 1px solid #030712;
+    color: var(--btn-neutral-fg);
+    background-color: var(--btn-neutral-bg);
+    border: 1px solid var(--btn-neutral-border);
 }
 
 .fetch-cr-black-btn:hover:not(:disabled) {
-    background-color: #1f2937;
-    border-color: #111827;
+    background-color: var(--btn-neutral-bg-hover);
+    border-color: var(--btn-neutral-border);
 }
 
 .fetch-cr-black-btn:active:not(:disabled) {
-    background-color: #030712;
-    border-color: #030712;
+    background-color: var(--btn-neutral-bg-hover);
+    border-color: var(--btn-neutral-border);
 }
 
 .fetch-cr-black-btn:disabled {
@@ -726,9 +763,9 @@ input {
 }
 
 .region-tab-btn {
-    background-color: #0e7490;
-    color: #ffffff;
-    border: 1px solid #155e75;
+    background-color: var(--btn-neutral-bg);
+    color: var(--btn-neutral-fg);
+    border: 1px solid var(--btn-neutral-border);
     border-radius: 8px;
     font-weight: 600;
     cursor: pointer;
@@ -736,29 +773,31 @@ input {
 }
 
 .region-tab-btn:hover:not(:disabled) {
-    background-color: #155e75;
+    background-color: var(--btn-neutral-bg-hover);
 }
 
 .region-tab-btn.active {
-    background-color: #b45309;
-    border-color: #92400e;
+    color: var(--btn-primary-fg);
+    background-color: var(--btn-primary-bg);
+    border-color: var(--btn-primary-border);
 }
 
 /* Unselected regions can still be viewed, but never edited. */
 .region-tab-btn.unselected-region-tab {
-    background-color: #94a3b8;
-    border-color: #64748b;
-    color: #f8fafc;
+    color: var(--muted);
+    background-color: var(--surface-3);
+    border-color: var(--border);
 }
 
 .region-tab-btn.unselected-region-tab.active {
-    background-color: #64748b;
-    border-color: #475569;
+    color: var(--text);
+    background-color: color-mix(in srgb, var(--border) 60%, var(--surface-3));
+    border-color: var(--border);
 }
 
 .read-only-region {
-    background-color: #f3f4f6;
-    color: #6b7280;
+    background-color: var(--surface-3);
+    color: var(--muted);
 }
 
 
@@ -779,7 +818,7 @@ input {
     padding: 14px;
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    background: #f7f9fc;
+    background: var(--surface-2);
     flex-shrink: 0;
 }
 
@@ -945,18 +984,18 @@ input {
 }
 
 .save-region-cr-btn {
-    background-color: #047857;
-    color: #ffffff;
-    border: 1px solid #065f46;
+    color: var(--btn-positive-fg);
+    background-color: var(--btn-positive-bg);
+    border: 1px solid var(--btn-positive-border);
     transition: background-color 0.2s ease;
 }
 
 .save-region-cr-btn:hover:not(:disabled) {
-    background-color: #065f46;
+    background-color: var(--btn-positive-bg-hover);
 }
 
 .save-region-cr-btn:active:not(:disabled) {
-    background-color: #064e3b;
+    background-color: var(--btn-positive-bg-hover);
 }
 
 .save-region-cr-btn:disabled {
@@ -969,18 +1008,18 @@ input {
    Template Database). Without this rule the button only has the generic
    .action-btn styling (white text, no background) and looks greyed out. */
 .save-btn {
-    background-color: #047857;
-    color: #ffffff;
-    border: 1px solid #065f46;
+    color: var(--btn-positive-fg);
+    background-color: var(--btn-positive-bg);
+    border: 1px solid var(--btn-positive-border);
     transition: background-color 0.2s ease;
 }
 
 .save-btn:hover:not(:disabled) {
-    background-color: #065f46;
+    background-color: var(--btn-positive-bg-hover);
 }
 
 .save-btn:active:not(:disabled) {
-    background-color: #064e3b;
+    background-color: var(--btn-positive-bg-hover);
 }
 
 .save-btn:disabled {
@@ -1119,7 +1158,7 @@ input {
     font-weight: 600;
     font-size: 12px;
     white-space: nowrap;
-    transition: all 0.2s ease;
+    transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
 
 .history-range-option:hover span {
@@ -1390,8 +1429,8 @@ textarea {
     width: fit-content;
     margin-top: auto;
     padding: 10px 15px;
-    color: #ffffff;
-    background: var(--primary);
+    color: var(--btn-primary-fg);
+    background: var(--btn-primary-bg);
     border: 0;
     border-radius: 8px;
     font-weight: 600;
@@ -1399,7 +1438,7 @@ textarea {
 }
 
 .dashboard-option-btn:hover {
-    background: var(--primary-dark);
+    background: var(--btn-primary-bg-hover);
 }
 
 /* Individual light colors */
@@ -1453,27 +1492,29 @@ textarea {
 }
 
 .planning-status-filter:focus {
-    outline: 2px solid rgba(10, 94, 168, 0.25);
+    outline: 2px solid color-mix(in srgb, var(--primary) 35%, transparent);
     border-color: var(--primary);
 }
 
 .planning-sort-btn {
-    background: #6d28d9;
-    border: 1px solid #5b21b6;
+    color: var(--btn-neutral-fg);
+    background: var(--btn-neutral-bg);
+    border: 1px solid var(--btn-neutral-border);
 }
 
 .planning-sort-btn:hover:not(:disabled) {
-    background: #5b21b6;
+    background: var(--btn-neutral-bg-hover);
 }
 
 /* Secondary button styling for better visibility */
 .action-btn.planning-sort-btn {
-    background: #6d28d9;
-    border: 1px solid #5b21b6;
+    color: var(--btn-neutral-fg);
+    background: var(--btn-neutral-bg);
+    border: 1px solid var(--btn-neutral-border);
 }
 
 .action-btn.planning-sort-btn:hover:not(:disabled) {
-    background: #5b21b6;
+    background: var(--btn-neutral-bg-hover);
 }
 
 .action-btn.planning-sort-btn:disabled {
@@ -1608,20 +1649,20 @@ textarea {
 /* Cross-user region lock indicator on the CR Planning page */
 .region-checkbox:disabled + * ,
 label:has(> .region-checkbox:disabled) {
-    color: #8a94a6;
+    color: var(--muted);
     cursor: not-allowed;
 }
 .region-lock-note {
     font-size: 0.78rem;
     font-weight: 600;
-    color: #b26a00;
+    color: var(--warning);
     white-space: nowrap;
 }
 
 /* ── Design pass: control-room polish ─────────────────────────────── */
 
 :where(a, button, input, select, textarea):focus-visible {
-    outline: 3px solid rgba(74, 163, 240, 0.6);
+    outline: 3px solid var(--focus-ring);
     outline-offset: 2px;
 }
 
@@ -1801,6 +1842,25 @@ label:has(> .region-checkbox:disabled) {
 .action-btn:active:not(:disabled),
 .apply-filter-btn:active:not(:disabled) {
     transform: translateY(0);
+}
+
+/* One disabled treatment for every button role, readable in both themes. */
+.action-btn:disabled,
+.action-btn.planning-sort-btn:disabled,
+.save-btn:disabled,
+.save-region-cr-btn:disabled,
+.fetch-cr-black-btn:disabled,
+.apply-filter-btn:disabled,
+.region-tab-btn:disabled,
+.start-btn:disabled,
+.browse-btn:disabled,
+.upload-btn:disabled,
+.download-btn:disabled {
+    color: color-mix(in srgb, var(--text) 72%, transparent);
+    background: var(--disabled);
+    border-color: var(--disabled);
+    box-shadow: none;
+    cursor: not-allowed;
 }
 
 .task-log-entry.log-enter {
@@ -2056,15 +2116,33 @@ label:has(> .region-checkbox:disabled) {
     --header-to: #08171b;
     --selected: #3b5a62;
     --text: #e6f1f2;
-    --muted: #94aeb2;
+    --muted: #9db6b9;
     --border: #263c42;
     --success: #5ee0a0;
     --warning: #f4b860;
     --danger: #ff8296;
     --on-primary: #071316;
-    --disabled: #56666a;
+    --disabled: #4c5b5f;
     --overlay: rgba(2, 8, 9, 0.78);
     --shadow: 0 16px 40px rgba(0, 0, 0, 0.4);
+    --focus-ring: rgba(103, 212, 232, 0.6);
+
+    --btn-primary-bg: #67d4e8;
+    --btn-primary-bg-hover: #8ce3f0;
+    --btn-primary-border: #67d4e8;
+    --btn-primary-fg: #071316;
+    --btn-neutral-bg: #1c3036;
+    --btn-neutral-bg-hover: #263c42;
+    --btn-neutral-border: #263c42;
+    --btn-neutral-fg: #e6f1f2;
+    --btn-caution-bg: #f4b860;
+    --btn-caution-bg-hover: #f7cd8a;
+    --btn-caution-border: #f4b860;
+    --btn-caution-fg: #2b1c05;
+    --btn-positive-bg: #5ee0a0;
+    --btn-positive-bg-hover: #86e8ba;
+    --btn-positive-border: #5ee0a0;
+    --btn-positive-fg: #05261a;
 }
 
 html[data-theme="dark"] .app-main-title,
@@ -2080,19 +2158,6 @@ html[data-theme="dark"] .footer-panel h3 {
     background: var(--surface-3);
 }
 
-html[data-theme="dark"] .start-btn,
-html[data-theme="dark"] .browse-btn,
-html[data-theme="dark"] .upload-btn,
-html[data-theme="dark"] .download-btn,
-html[data-theme="dark"] .save-btn,
-html[data-theme="dark"] .save-region-cr-btn,
-html[data-theme="dark"] .region-tab-btn.active,
-html[data-theme="dark"] .history-range-option input[type="checkbox"]:checked + span,
-html[data-theme="dark"] .planning-sort-btn,
-html[data-theme="dark"] .dashboard-option-btn {
-    color: var(--on-primary);
-}
-
 html[data-theme="dark"] .logout-btn {
     color: var(--on-primary);
     background: var(--danger);
@@ -2100,68 +2165,6 @@ html[data-theme="dark"] .logout-btn {
 
 html[data-theme="dark"] .logout-btn:hover {
     background: color-mix(in srgb, var(--danger) 82%, #000000);
-}
-
-html[data-theme="dark"] .start-btn {
-    background: var(--primary);
-    border-color: var(--primary);
-}
-
-html[data-theme="dark"] .browse-btn {
-    background: #9aa8ff;
-    border-color: #9aa8ff;
-}
-
-html[data-theme="dark"] .upload-btn {
-    background: var(--warning);
-    border-color: var(--warning);
-}
-
-html[data-theme="dark"] .download-btn,
-html[data-theme="dark"] .save-btn,
-html[data-theme="dark"] .save-region-cr-btn {
-    background: var(--success);
-    border-color: var(--success);
-}
-
-html[data-theme="dark"] .apply-filter-btn,
-html[data-theme="dark"] .fetch-cr-black-btn {
-    color: var(--text);
-    background: var(--surface-3);
-    border-color: var(--border);
-}
-
-html[data-theme="dark"] .apply-filter-btn:hover:not(:disabled),
-html[data-theme="dark"] .fetch-cr-black-btn:hover:not(:disabled) {
-    background: var(--border);
-}
-
-html[data-theme="dark"] .region-tab-btn {
-    color: var(--text);
-    background: var(--surface-3);
-    border-color: var(--border);
-}
-
-html[data-theme="dark"] .region-tab-btn.active,
-html[data-theme="dark"] .history-range-option input[type="checkbox"]:checked + span {
-    color: var(--on-primary);
-    background: var(--warning);
-    border-color: var(--warning);
-}
-
-html[data-theme="dark"] .region-tab-btn.unselected-region-tab {
-    color: var(--muted);
-    background: var(--surface-2);
-    border-color: var(--border);
-}
-
-html[data-theme="dark"] .action-btn:disabled,
-html[data-theme="dark"] .save-btn:disabled,
-html[data-theme="dark"] .save-region-cr-btn:disabled,
-html[data-theme="dark"] .fetch-cr-black-btn:disabled {
-    color: var(--on-primary);
-    background: var(--disabled);
-    border-color: var(--disabled);
 }
 
 html[data-theme="dark"] .niam-input,
@@ -2191,25 +2194,6 @@ html[data-theme="dark"] .dirty-input {
     border-color: var(--warning) !important;
     box-shadow: 0 0 0 2px rgba(251, 191, 92, 0.16);
 }
-
-html[data-theme="dark"] .read-only-region {
-    color: var(--muted);
-    background: var(--surface-3);
-}
-
-html[data-theme="dark"] .region-filter-panel {
-    background: var(--surface-2);
-}
-
-html[data-theme="dark"] .upload-path { color: var(--muted); }
-html[data-theme="dark"] .upload-path::before { color: var(--primary); }
-html[data-theme="dark"] .log-time { color: var(--warning); }
-html[data-theme="dark"] .log-sep { color: var(--muted); }
-html[data-theme="dark"] .task-log-message { color: var(--text); }
-html[data-theme="dark"] .cr-history-filter-label { color: var(--primary); }
-html[data-theme="dark"] .region-lock-note { color: var(--warning); }
-html[data-theme="dark"] .region-checkbox:disabled + *,
-html[data-theme="dark"] label:has(> .region-checkbox:disabled) { color: var(--muted); }
 
 html[data-theme="dark"] .region-cr-status-bar.status-info,
 html[data-theme="dark"] .status-info {

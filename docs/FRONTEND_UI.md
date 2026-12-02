@@ -16,16 +16,19 @@ behaviour remain in [`TECHNICAL_BACKEND.md`](TECHNICAL_BACKEND.md) and
 
 | File | Status | Responsibility |
 |---|---|---|
-| `dashboard/static/dashboard/js/theme.js` | New | Theme choice, persistence, system fallback, toggle state, storage sync. |
+| `dashboard/static/dashboard/js/theme.js` | New | Theme choice, persistence, system fallback, toggle state, storage sync, and `theme-color` meta sync. |
 | `dashboard/static/dashboard/js/date_display.js` | New | Stable `2-Nov-2026` display over every native date input while keeping ISO values for forms. |
 | `dashboard/static/dashboard/css/theme.css` | New | Shared theme-toggle control used by the app shell and login page. |
 | `dashboard/templates/dashboard/theme_toggle.html` | New | Accessible sun/moon toggle markup. |
-| `dashboard/static/dashboard/css/style.css` | Modified | Semantic tokens, dark theme, motion, modern tables/buttons, date field, NIAM surfaces. |
+| `dashboard/static/dashboard/css/style.css` | Modified | Single stylesheet: semantic colour/space tokens for both themes, a four-role button taxonomy, modern tables, date field, NIAM surfaces. |
 | `dashboard/static/dashboard/js/dashboard.js` | Modified | Live-status classes, log-entry animation trigger, download-ready confirmation, overlay open state. |
-| `dashboard/templates/dashboard/base_main.html` | Modified | Pre-paint theme bootstrap, shared theme assets, header toggle, live-region attributes, date display script. |
-| `dashboard/templates/dashboard/login.html` | Modified | Theme bootstrap, toggle, dark login treatment, entrance motion, favicon. |
+| `dashboard/templates/dashboard/base_main.html` | Modified | Pre-paint theme bootstrap, shared theme assets, header toggle, live-region attributes, deferred scripts, date display script. |
+| `dashboard/templates/dashboard/login.html`, `password_form.html` | Modified | Theme bootstrap, toggle, dark login treatment, entrance motion, favicon, tokenised forms. |
 | `dashboard/templates/dashboard/home.html` | Modified | Theme-safe planning filters and status markup. |
 | `dashboard/templates/dashboard/niam_template_db.html`, `night_execution.html`, `niam_credentials.html` | Modified | Theme-token NIAM panels and wrapping notes instead of inline light colours. |
+| `dashboard/templates/dashboard/region_crs.html` | Modified | Tokenised Region CR table plus tab-driven region editability (§5.1). |
+| `dashboard/templates/dashboard/*_analysis.html`, `dashboard.html`, `vendor_dashboard.html` | Modified | Analytics pages use the shared tokens and theme-aware Chart.js chrome. |
+| `dashboard/templates/dashboard/iframe_*.html` | Modified | Overlay/notice pages use tokens and the pre-paint theme script. |
 | `README.md`, `docs/*.md` | Modified | Discoverability and maintenance notes. |
 
 ## 3. Change flow
@@ -95,6 +98,35 @@ Typography is local-first: `Aptos`/`Segoe UI` for the interface and
 `Cascadia Code`/`Consolas` for log and approval-code data. The login page keeps
 its existing Manrope face.
 
+Buttons no longer carry per-page ad-hoc colours. Every action maps to one of four
+token roles, so light/dark, hover, and disabled states resolve from the same
+variables:
+
+| Role | Tokens | Used for |
+|---|---|---|
+| Primary | `--btn-primary-*` | The main action on a panel (Apply Filter, Start). |
+| Neutral | `--btn-neutral-*` | Browse / fetch / filter / sort actions. |
+| Caution | `--btn-caution-*` | Upload and other write-back actions. |
+| Positive | `--btn-positive-*` | Download and other confirm/save actions. |
+
+### Region editability (Region CRs)
+
+The Region CRs table renders a cell as a control only when the row's region is in
+the persisted selection. The region tabs (`North`/`West`/`East`/`South`) drive
+that selection from this page:
+
+- Clicking a tab adds the region to the session selection via
+  `POST /api/region-selection/` and re-renders its rows as editable controls,
+  so edit access no longer requires returning to CR Planning.
+- Tabs for regions that are not editable stay muted (`unselected-region-tab`) and
+  their rows render as plain text; a tooltip explains how to enable them.
+- The Save button stays disabled until at least one region is selected. A
+  read-only role sees every tab muted and the note "Your role has read-only access
+  to Region CRs".
+- When edits are saved, the page first awaits the pending selection write before
+  posting, because the save endpoint authorises each row against the server-side
+  selection.
+
 ### Date display
 
 Every `input[type="date"]` is wrapped by `date_display.js`. The visible label is
@@ -145,10 +177,12 @@ uv run python manage.py check
 uv run python manage.py test dashboard.tests -v 1
 ```
 
-For a visual pass, load `/login/`, `/home/`, `/dashboard/`, and
-`/niam-template-db/` in both themes. Check that the login favicon appears, the
-toggle survives a reload, every date field reads as `2-Nov-2026`, the NIAM note
-wraps, and reduced motion removes the page-load and pulse animations.
+For a visual pass, load `/login/`, `/home/`, `/dashboard/`,
+`/niam-template-db/`, and `/region-crs/` in both themes. Check that the login
+favicon appears, the toggle survives a reload, every date field reads as
+`2-Nov-2026`, the NIAM note wraps, and reduced motion removes the page-load and
+pulse animations. On `/region-crs/`, confirm that clicking a region tab turns its
+rows into editable controls and that unselected tabs stay muted.
 
 In development, WhiteNoise uses Django finders, so source assets are served
 without `collectstatic`. Production still requires `collectstatic` as part of

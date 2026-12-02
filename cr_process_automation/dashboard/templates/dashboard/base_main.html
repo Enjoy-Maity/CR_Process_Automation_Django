@@ -4,6 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0b6bb8">
     <title>{{ page_title }}</title>
     <link rel="icon" type="image/x-icon" href="{% static 'dashboard/favicon.ico' %}">
     <link rel="shortcut icon" type="image/x-icon" href="{% static 'dashboard/favicon.ico' %}">
@@ -92,8 +93,8 @@
         </div>
     </div>
 
-    <script src="{% static 'dashboard/js/theme.js' %}"></script>
-    <script src="{% static 'dashboard/js/date_display.js' %}"></script>
-    <script src="{% static 'dashboard/js/dashboard.js' %}"></script>
+    <script defer src="{% static 'dashboard/js/theme.js' %}"></script>
+    <script defer src="{% static 'dashboard/js/date_display.js' %}"></script>
+    <script defer src="{% static 'dashboard/js/dashboard.js' %}"></script>
 </body>
 </html>

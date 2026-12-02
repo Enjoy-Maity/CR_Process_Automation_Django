@@ -2,18 +2,47 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta name="color-scheme" content="light dark">
     <title>Success</title>
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('cr-theme');
+                document.documentElement.dataset.theme =
+                    saved === 'dark' || saved === 'light'
+                        ? saved
+                        : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+            } catch (err) {
+                document.documentElement.dataset.theme = 'light';
+            }
+        })();
+    </script>
     <style>
+        :root {
+            color-scheme: light;
+            --surface: #ffffff;
+            --text: #1f2937;
+            --success: #147d4b;
+            --font-ui: "Aptos", "Segoe UI", system-ui, -apple-system, sans-serif;
+        }
+        :root[data-theme="dark"] {
+            color-scheme: dark;
+            --surface: #101b1e;
+            --text: #e6f1f2;
+            --success: #5ee0a0;
+        }
         body { 
-            font-family: sans-serif; 
+            font-family: var(--font-ui); 
             display: flex; 
             align-items: center; 
             justify-content: center; 
             height: 100vh; 
             margin: 0; 
             text-align: center; 
-            color: #28a745;
+            background: var(--surface);
+            color: var(--success);
         }
+        p { color: var(--text); }
     </style>
 </head>
 <body>

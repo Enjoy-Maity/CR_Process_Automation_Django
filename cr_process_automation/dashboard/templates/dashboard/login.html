@@ -4,6 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0b6bb8">
 
     <title>Login | Automation Tool</title>
 
@@ -39,11 +40,13 @@
     <link rel="stylesheet" href="{% static 'dashboard/css/theme.css' %}">
     <style>
         :root {
+            color-scheme: light;
+
             --login-ink: #16385c;
-            --login-muted: #64748b;
+            --login-copy: #35617f;
+            --login-muted: #5b6b7c;
             --login-blue: #0a6fb5;
             --login-blue-dark: #07558e;
-            --login-panel: #eaf5fc;
             --login-border: #d8e4ed;
             --login-white: #ffffff;
             --login-surface: #ffffff;
@@ -52,15 +55,16 @@
             --login-error-border: #fecdd3;
             --login-error-text: #b42318;
             --login-shadow: 0 20px 60px rgba(12, 64, 104, 0.12);
+            --login-focus-ring: rgba(10, 111, 181, 0.18);
         }
 
         :root[data-theme="dark"] {
             color-scheme: dark;
             --login-ink: #e6f1f2;
-            --login-muted: #94aeb2;
+            --login-copy: #9db6b9;
+            --login-muted: #9db6b9;
             --login-blue: #67d4e8;
-            --login-blue-dark: #3aa9c0;
-            --login-panel: #152428;
+            --login-blue-dark: #8ce3f0;
             --login-border: #263c42;
             --login-white: #101b1e;
             --login-surface: #101b1e;
@@ -69,6 +73,7 @@
             --login-error-border: #733044;
             --login-error-text: #ff8296;
             --login-shadow: 0 24px 64px rgba(0, 0, 0, 0.46);
+            --login-focus-ring: rgba(103, 212, 232, 0.28);
         }
 
         *,
@@ -89,7 +94,7 @@
             place-items: center;
             padding: 24px;
             color: var(--login-ink);
-            background: #f2f7fb;
+            background: var(--login-surface-2);
             font-family: "Manrope", Arial, sans-serif;
         }
 
@@ -171,17 +176,18 @@
         .login-visual-copy h1 {
             max-width: 520px;
             margin: 0;
-            color: #0d4b7c;
-            font-size: clamp(10px, 4vw, 30px);
+            color: var(--login-ink);
+            font-size: clamp(26px, 3.4vw, 40px);
             font-weight: 800;
             letter-spacing: -0.045em;
             line-height: 1.08;
+            text-wrap: balance;
         }
 
         .login-visual-copy p {
             max-width: 470px;
             margin: 18px 0 0;
-            color: #35617f;
+            color: var(--login-copy);
             font-size: 16px;
             line-height: 1.65;
         }
@@ -258,7 +264,7 @@
         }
 
         .login-field label {
-            color: #344054;
+            color: var(--login-ink);
             font-size: 14px;
             font-weight: 700;
         }
@@ -268,8 +274,8 @@
             min-height: 48px;
             padding: 12px 14px;
             color: var(--login-ink);
-            background: #ffffff;
-            border: 1px solid #cbd5e1;
+            background: var(--login-surface);
+            border: 1px solid var(--login-border);
             border-radius: 8px;
             font: inherit;
             outline: none;
@@ -278,7 +284,7 @@
 
         .login-field input:focus {
             border-color: var(--login-blue);
-            box-shadow: 0 0 0 4px rgba(10, 111, 181, 0.13);
+            box-shadow: 0 0 0 4px var(--login-focus-ring);
         }
 
         .login-field .errorlist {
@@ -296,7 +302,7 @@
             padding: 12px 18px;
             color: #ffffff;
             background: var(--login-blue);
-            border: 0;
+            border: 1px solid var(--login-blue-dark);
             border-radius: 8px;
             font: inherit;
             font-weight: 800;
@@ -306,15 +312,21 @@
 
         .login-submit-btn:hover {
             background: var(--login-blue-dark);
+            transform: translateY(-1px);
         }
 
         .login-submit-btn:active {
             transform: translateY(1px);
         }
 
+        .login-submit-btn:focus-visible {
+            outline: 2px solid var(--login-blue);
+            outline-offset: 2px;
+        }
+
         .login-footer-note {
             margin: 22px 0 0;
-            color: #98a2b3;
+            color: var(--login-muted);
             font-size: 12px;
             line-height: 1.5;
             text-align: center;
@@ -344,7 +356,7 @@
             }
 
             .login-visual-copy h1 {
-                font-size: 30px;
+                font-size: clamp(26px, 8vw, 32px);
             }
 
             .login-illustration-wrap {
@@ -383,14 +395,6 @@
             animation: login-arrive 320ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
         }
 
-        .login-submit-btn:hover {
-            transform: translateY(-1px);
-        }
-
-        html[data-theme="dark"] body {
-            background: var(--login-surface-2);
-        }
-
         html[data-theme="dark"] .login-visual-panel {
             background:
                 radial-gradient(circle at 18% 10%, rgba(103, 212, 232, 0.14), transparent 32%),
@@ -401,31 +405,12 @@
             border-color: rgba(103, 212, 232, 0.12);
         }
 
-        html[data-theme="dark"] .login-brand-name,
-        html[data-theme="dark"] .login-visual-copy h1 {
-            color: var(--login-ink);
-        }
-
-        html[data-theme="dark"] .login-visual-copy p {
-            color: var(--login-muted);
-        }
-
-        html[data-theme="dark"] .login-field label {
-            color: var(--login-ink);
-        }
-
         html[data-theme="dark"] .login-field input {
-            color: var(--login-ink);
             background: var(--login-surface-2);
-            border-color: var(--login-border);
         }
 
         html[data-theme="dark"] .login-submit-btn {
             color: #071316;
-        }
-
-        html[data-theme="dark"] .login-footer-note {
-            color: var(--login-muted);
         }
 
         @media (prefers-reduced-motion: reduce) {
