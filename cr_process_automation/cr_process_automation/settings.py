@@ -194,7 +194,16 @@ DATABASE_ROUTERS = ['cr_process_automation.routers.CoWRouter',]
 # BASE_DIR = Path(__file__).resolve().parent.parent
 # LOGS_DIR = BASE_DIR / 'logs'
 LOGS_DIR = Path(HOST_DOWNLOAD_DIR) / 'logs'
-LOGS_DIR.mkdir(exist_ok=True)  # Create if it doesn't exist
+try:
+    # Create the download directory tree if needed. The base path may not
+    # exist on every host (e.g. a deploy box where DJANGO_DOWNLOAD_DIR is not
+    # set yet), so create parents instead of assuming the folder exists.
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    # Fall back to a logs folder beside the project so settings import (and
+    # therefore every management command) can never fail on a missing path.
+    LOGS_DIR = BASE_DIR / 'logs'
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)
 
 LOGGING = {
     'version': 1,
