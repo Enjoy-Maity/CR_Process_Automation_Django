@@ -4,7 +4,7 @@ This document explains how to operate this repository. It is based only on files
 
 The app is a small internal automation dashboard. It shows CR work, starts browser automations, collects interactive login input, and exposes generated files for download. The framework is deliberately kept in the background here: what matters operationally is the task IDs, date convention, region locks, shared files, and login flow described below.
 
-Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) for the full module/file/feature map, and [`TECHNICAL_BACKEND.md`](TECHNICAL_BACKEND.md) for backend internals.
+Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) for the full module/file/feature map, [`TECHNICAL_BACKEND.md`](TECHNICAL_BACKEND.md) for backend internals, and [`FRONTEND_UI.md`](FRONTEND_UI.md) for the theme, motion, and favicon contract.
 
 ## 1. What is deployed
 
@@ -18,6 +18,7 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 - **Keep one worker process.** Per-user run state and background task threads live in process memory (`WSGI_WORKERS=1`, the default). Multiple workers split that state and break status polling; `wsgi_app.py` now forces one worker even if `WSGI_WORKERS` is set higher.
 - Playwright launches a **non-headless** Chromium. On a headless Linux host, `start.sh` wraps the server in `xvfb-run` when `DISPLAY` is unset. Install Xvfb with `sudo apt-get install xvfb`; use `NO_XVFB=1` to disable the wrapper.
 - Browser binary path is resolved in `dashboard/__init__.py` from `cr_process_automation/pw-browsers/chromium-*`; missing folders raise `FileNotFoundError` at startup.
+- The UI ships an explicit **Light/Dark** toggle in the header and on the login page. The choice is stored per browser in `localStorage["cr-theme"]`; with no saved choice the app follows the OS `prefers-color-scheme`. Motion is limited to state changes and is disabled under `prefers-reduced-motion: reduce`. Both the login and signed-in tabs use `dashboard/favicon.ico`. See [`FRONTEND_UI.md`](FRONTEND_UI.md).
 - Important port mismatch: the README examples and nginx sample use port **8000**, but the current `wsgi_app.py` default is **9000**. Pass `--port` explicitly to avoid surprises.
 - Database sessions are stored in the database and idle out after `USER_IDLE_TIMEOUT_SECONDS` (default `1800` seconds). Browser polling does not extend the idle timer. The selected-region list lives in the session, so logout/idle expiry clears it.
 - Generated files and logs live under `DJANGO_DOWNLOAD_DIR` (`HOST_DOWNLOAD_FOLDER` is the same path). Logs are in `<download-root>/logs/errors.log` and `<download-root>/logs/notice_timing.log`; private media is under `<download-root>/media/`.
@@ -54,7 +55,7 @@ Useful API routes:
 
 This is the most common source of operator error.
 
-- The UI date input is `YYYY-MM-DD`.
+- The UI date field displays `2-Nov-2026`. The browser input and every API payload still use `YYYY-MM-DD`; `date_display.js` only changes the visible label.
 - **CR Planning and NIAM pages use the night date.** The selected night date `D` owns CRs that execute on `D + 1`.
   - `filter_region_crs()` adds one day before querying `MasterCRDatabase`.
   - `_validate_fetch_crs_date()` checks `D + 1` in `NIAMTicketGenerationTable`, `SelectedDateTable`, and `MasterCRDatabase`.

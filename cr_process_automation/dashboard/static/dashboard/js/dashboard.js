@@ -24,16 +24,31 @@ function formatLogItem(log) {
     return `<li class="task-log-entry"><span class="task-log-message">${log.message}</span>${timestamp}</li>`;
 }
 
+const LIVE_TASK_STATUSES = new Set([
+    'Running',
+    'Waiting for Password',
+    'Waiting for OTP',
+    'Waiting for Sign-in Approval',
+]);
+
 function updateDownloadArea(row, task) {
     const link = row.querySelector('.js-download-link');
     const placeholder = row.querySelector('.js-download-placeholder');
     if (!link) return;
+    const wasReady = !link.classList.contains('hidden');
     if (task.download_ready) {
         link.href = task.download_url;
         link.classList.remove('hidden');
         if (placeholder) placeholder.classList.add('hidden');
+        if (!wasReady) {
+            link.classList.remove('just-ready');
+            void link.offsetWidth;
+            link.classList.add('just-ready');
+            window.setTimeout(function () { link.classList.remove('just-ready'); }, 900);
+        }
     } else {
         link.classList.add('hidden');
+        link.classList.remove('just-ready');
         if (placeholder) placeholder.classList.remove('hidden');
     }
 }
@@ -41,13 +56,22 @@ function updateDownloadArea(row, task) {
 function updateStatusCell(row, status) {
     const statusCell = row.querySelector('.js-task-status');
     if (!statusCell) return;
+
+    const live = LIVE_TASK_STATUSES.has(status);
+    let tone = '';
+    if (status === 'Completed') tone = 'status-success';
+    else if (status === 'Failed' || status === 'Unsuccessful') tone = 'status-failed';
+    else if (live) tone = 'status-progress';
+
     statusCell.textContent = status;
-    statusCell.className = 'status-badge compact-status js-task-status';
-    if (status === 'Completed') statusCell.classList.add('status-success');
-    else if (status === 'Running') statusCell.classList.add('status-progress');
-    else if (status === 'Failed') statusCell.classList.add('status-failed');
-    else if (status === 'Waiting for OTP') statusCell.classList.add('status-progress'); // Treat as progress visually
-    else if (status === 'Waiting for Password') statusCell.classList.add('status-progress'); // Treat as progress visually
+    statusCell.dataset.status = status;
+    statusCell.className = [
+        'status-badge',
+        'compact-status',
+        'js-task-status',
+        tone,
+        live ? 'is-live' : '',
+    ].filter(Boolean).join(' ');
 }
 
 function updateCountCells(row, task) {
@@ -113,12 +137,18 @@ function openAuthIframe(taskId, type, runKey = '') {
         activeIframeRunKey = runKey;
     }
     authOverlay.style.display = 'flex';
+    authOverlay.classList.add('is-open');
+    authOverlay.setAttribute('aria-hidden', 'false');
 }
 
 function closeAuthIframe() {
     const authOverlay = document.getElementById('auth-overlay');
     const authIframe = document.getElementById('auth-iframe');
-    if (authOverlay) authOverlay.style.display = 'none';
+    if (authOverlay) {
+        authOverlay.style.display = 'none';
+        authOverlay.classList.remove('is-open');
+        authOverlay.setAttribute('aria-hidden', 'true');
+    }
     if (authIframe) {
         authIframe.src = '';
         authIframe.style.height = '';
@@ -207,8 +237,14 @@ async function refreshTaskPanels() {
 
         if (runningBox) runningBox.textContent = data.running_task;
         if (logBox) {
-            const items = (data.logs || []).map(formatLogItem).join('');
-            logBox.innerHTML = `<ul class="log-list">${items}</ul>`;
+            const logs = data.logs || [];
+            const signature = logs.slice(0, 3).map(item => item.message).join('|');
+            if (logBox.dataset.signature !== signature) {
+                logBox.dataset.signature = signature;
+                logBox.innerHTML = `<ul class="log-list">${logs.map(formatLogItem).join('')}</ul>`;
+                const newest = logBox.querySelector('.task-log-entry');
+                if (newest) newest.classList.add('log-enter');
+            }
         }
 
         // Track whether ANY task still needs input this cycle

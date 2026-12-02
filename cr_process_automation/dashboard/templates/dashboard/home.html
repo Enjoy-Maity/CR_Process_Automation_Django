@@ -11,25 +11,23 @@
         <div><strong>User Role:</strong> {{ user_role }}</div>
         <div><strong>User Mail Id:</strong> {{ user_email }}</div>
     </div> {% endcomment %}
-    <div class="region-filter-panel" style="margin-bottom:16px;padding:14px;border:1px solid #d5dde8;border-radius:10px;background:#f7f9fc;">
-    <div style="margin-bottom:12px;">
-            <span class="cr-history-filter-label">Note:- Select Date and Regions before proceeding for task.</span>
-    </div>  
-    <div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap;">
-        
-        <div>
-            <label for="cr_filter_date" style="font-weight:700;margin-right:8px;">Date:</label>
-            <input type="date" id="cr_filter_date" name="cr_filter_date">
+    <div class="region-filter-panel planning-filter-panel">
+        <p class="planning-filter-note">Select a date and at least one region before starting a task.</p>
+        <div class="planning-filter-fields">
+            <div class="planning-filter-date">
+                <label for="cr_filter_date">Date</label>
+                <input type="date" id="cr_filter_date" name="cr_filter_date">
+            </div>
+            <fieldset class="planning-filter-regions">
+                <legend>Regions</legend>
+                <label><input type="checkbox" class="region-checkbox" value="north"> North</label>
+                <label><input type="checkbox" class="region-checkbox" value="west"> West</label>
+                <label><input type="checkbox" class="region-checkbox" value="east"> East</label>
+                <label><input type="checkbox" class="region-checkbox" value="south"> South</label>
+            </fieldset>
+            <button type="button" id="apply_region_filter_btn" class="action-btn compact-btn apply-filter-btn">Apply Filter</button>
         </div>
-        <div style="display:flex;gap:14px;align-items:center;">
-            <label><input type="checkbox" class="region-checkbox" value="north"> North</label>
-            <label><input type="checkbox" class="region-checkbox" value="west"> West</label>
-            <label><input type="checkbox" class="region-checkbox" value="east"> East</label>
-            <label><input type="checkbox" class="region-checkbox" value="south"> South</label>
-        </div>
-        <button type="button" id="apply_region_filter_btn" class="action-btn compact-btn apply-filter-btn">Apply Filter</button>  
-    </div> 
-</div>
+    </div>
 
     <div class="data-panel">
         <div class="table-wrap compact-table-wrap data-panel-scroll">
@@ -62,9 +60,9 @@
                         <td class="js-east-crs">{{ task.east_crs }}</td>
                         <td class="js-south-crs">{{ task.south_crs }}</td>
                         <td>
-                        <span class="status-badge compact-status js-task-status {% if task.status == 'Completed' %}status-success{% elif task.status == 'Running' %}status-progress{% elif task.status == 'Failed' %}status-failed{% endif %}">
+                            <span class="status-badge compact-status js-task-status {% if task.status == 'Completed' %}status-success{% elif task.status == 'Failed' or task.status == 'Unsuccessful' %}status-failed{% elif task.status == 'Running' or 'Waiting for' in task.status %}status-progress is-live{% endif %}" data-status="{{ task.status }}">
                                 {{ task.status }}
-                        </span>
+                            </span>
                         </td>
                         <td>
                             <div class="download-area">

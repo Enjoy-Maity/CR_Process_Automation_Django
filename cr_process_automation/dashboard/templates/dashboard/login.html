@@ -7,6 +7,9 @@
 
     <title>Login | Automation Tool</title>
 
+    <link rel="icon" type="image/x-icon" href="{% static 'dashboard/favicon.ico' %}">
+    <link rel="shortcut icon" type="image/x-icon" href="{% static 'dashboard/favicon.ico' %}">
+
     <link
         rel="preconnect"
         href="https://fonts.googleapis.com"
@@ -20,7 +23,20 @@
         href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap"
         rel="stylesheet"
     >
-
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('cr-theme');
+                document.documentElement.dataset.theme =
+                    saved === 'dark' || saved === 'light'
+                        ? saved
+                        : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+            } catch (err) {
+                document.documentElement.dataset.theme = 'light';
+            }
+        })();
+    </script>
+    <link rel="stylesheet" href="{% static 'dashboard/css/theme.css' %}">
     <style>
         :root {
             --login-ink: #16385c;
@@ -30,10 +46,29 @@
             --login-panel: #eaf5fc;
             --login-border: #d8e4ed;
             --login-white: #ffffff;
+            --login-surface: #ffffff;
+            --login-surface-2: #f2f7fb;
             --login-error-bg: #fff1f2;
             --login-error-border: #fecdd3;
             --login-error-text: #b42318;
             --login-shadow: 0 20px 60px rgba(12, 64, 104, 0.12);
+        }
+
+        :root[data-theme="dark"] {
+            color-scheme: dark;
+            --login-ink: #e6f1f2;
+            --login-muted: #94aeb2;
+            --login-blue: #67d4e8;
+            --login-blue-dark: #3aa9c0;
+            --login-panel: #152428;
+            --login-border: #263c42;
+            --login-white: #101b1e;
+            --login-surface: #101b1e;
+            --login-surface-2: #152428;
+            --login-error-bg: #3d1b24;
+            --login-error-border: #733044;
+            --login-error-text: #ff8296;
+            --login-shadow: 0 24px 64px rgba(0, 0, 0, 0.46);
         }
 
         *,
@@ -167,11 +202,19 @@
         }
 
         .login-form-panel {
+            position: relative;
             display: flex;
             align-items: center;
             justify-content: center;
             padding: 48px;
             background: var(--login-white);
+        }
+
+        .login-theme-control {
+            position: absolute;
+            top: 22px;
+            right: 22px;
+            z-index: 1;
         }
 
         .login-form-wrap {
@@ -330,10 +373,72 @@
                 font-size: 28px;
             }
         }
+
+        @keyframes login-arrive {
+            from { opacity: 0; transform: translateY(14px) scale(0.99); }
+            to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+
+        .login-shell {
+            animation: login-arrive 320ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+        }
+
+        .login-submit-btn:hover {
+            transform: translateY(-1px);
+        }
+
+        html[data-theme="dark"] body {
+            background: var(--login-surface-2);
+        }
+
+        html[data-theme="dark"] .login-visual-panel {
+            background:
+                radial-gradient(circle at 18% 10%, rgba(103, 212, 232, 0.14), transparent 32%),
+                linear-gradient(145deg, #123039 0%, #152428 52%, #0b1a1d 100%);
+        }
+
+        html[data-theme="dark"] .login-visual-panel::after {
+            border-color: rgba(103, 212, 232, 0.12);
+        }
+
+        html[data-theme="dark"] .login-brand-name,
+        html[data-theme="dark"] .login-visual-copy h1 {
+            color: var(--login-ink);
+        }
+
+        html[data-theme="dark"] .login-visual-copy p {
+            color: var(--login-muted);
+        }
+
+        html[data-theme="dark"] .login-field label {
+            color: var(--login-ink);
+        }
+
+        html[data-theme="dark"] .login-field input {
+            color: var(--login-ink);
+            background: var(--login-surface-2);
+            border-color: var(--login-border);
+        }
+
+        html[data-theme="dark"] .login-submit-btn {
+            color: #071316;
+        }
+
+        html[data-theme="dark"] .login-footer-note {
+            color: var(--login-muted);
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .login-shell,
+            .login-submit-btn {
+                animation: none !important;
+                transition: none !important;
+            }
+        }
     </style>
 </head>
 
-<body>
+<body class="login-page">
     <main class="login-shell">
         <section class="login-visual-panel" aria-labelledby="automation-tool-title">
             <div class="login-brand">
@@ -369,6 +474,9 @@
         </section>
 
         <section class="login-form-panel" aria-labelledby="login-title">
+            <div class="login-theme-control">
+                {% include 'dashboard/theme_toggle.html' %}
+            </div>
             <div class="login-form-wrap">
                 <h2 id="login-title">Welcome Back</h2>
                 <p>Sign in with your application credentials to continue.</p>
@@ -411,5 +519,6 @@
             </div>
         </section>
     </main>
+    <script src="{% static 'dashboard/js/theme.js' %}"></script>
 </body>
 </html>

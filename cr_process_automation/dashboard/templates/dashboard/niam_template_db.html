@@ -5,23 +5,25 @@
     <div class="page-head compact-page-head">
         <h2 class="module-page-title compact-module-title">NIAM Template Database</h2>
     </div>
-    <div class="region-filter-panel" style="margin-bottom:16px;padding:14px;border:1px solid #d5dde8;border-radius:10px;background:#f7f9fc;">
-        <div style="margin-bottom:12px;">
-            <span class="cr-history-filter-label">Note:- The selected date is the <strong>night date</strong>. Fetch CR and NIAM Ticket Generator run for the night starting on that date; the CRs execute the next day, so their CR Start Date-Time is the following date. The table, Download Template and Save use the same night date. Example: to work on the night whose CRs execute on 13-11-2026, select 12-11-2026.</span>
-            <span class="cr-history-filter-label">Selected regions are editable; other rows are read-only. Current selection: {{ selected_regions|join:", "|default:"none" }}</span>
+    <div class="region-filter-panel niam-filter-panel">
+        <div class="niam-note-stack">
+            <p class="niam-note">The selected date is the <strong>night date</strong>. Fetch CR and NIAM Ticket Generator run for the night starting on that date; the CRs execute the next day, so their CR Start Date-Time is the following date. The table, Download Template and Save use the same night date. Example: to work on the night whose CRs execute on 13-11-2026, select 12-11-2026.</p>
+            <p class="niam-note">Selected regions are editable; other rows are read-only. Current selection: <span class="niam-region-list">{{ selected_regions|join:", "|default:"none" }}</span></p>
         </div>
-        <div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap;">
-            <div>
-                <label for="niam_date" style="font-weight:700;margin-right:8px;">Night Date:</label>
+        <div class="niam-controls">
+            <div class="niam-date-control">
+                <label for="niam_date">Night date</label>
                 <input type="date" id="niam_date" name="niam_date">
             </div>
-            <button type="button" id="fetch_niam_template_btn" class="action-btn compact-btn fetch-cr-black-btn">Fetch CR</button>
-            <button type="button" id="niam_generate_ticket_btn" class="action-btn compact-btn start-btn">NIAM Ticket Generator</button>
-            <button type="button" id="save_niam_template_btn" class="action-btn compact-btn save-btn" {% if not can_edit_niam or not selected_regions %}disabled{% endif %}>Save Changes</button>
-            <button type="button" id="download_niam_template_btn" class="action-btn compact-btn download-btn">Download Template</button>
-            <a id="niam_ticket_download_link" class="action-btn compact-btn download-btn" href="#" style="display:none;">Download NIAM Ticket</a>
+            <div class="niam-actions">
+                <button type="button" id="fetch_niam_template_btn" class="action-btn compact-btn fetch-cr-black-btn">Fetch CR</button>
+                <button type="button" id="niam_generate_ticket_btn" class="action-btn compact-btn start-btn">NIAM Ticket Generator</button>
+                <button type="button" id="save_niam_template_btn" class="action-btn compact-btn save-btn" {% if not can_edit_niam or not selected_regions %}disabled{% endif %}>Save Changes</button>
+                <button type="button" id="download_niam_template_btn" class="action-btn compact-btn download-btn">Download Template</button>
+                <a id="niam_ticket_download_link" class="action-btn compact-btn download-btn" href="#" style="display:none;">Download NIAM Ticket</a>
+            </div>
         </div>
-        <div id="niam_generate_status" class="cr-history-filter-label" style="margin-top:10px;"></div>
+        <div id="niam_generate_status" class="niam-status" role="status" aria-live="polite"></div>
     </div>
     <div class="data-panel">
         <div class="table-wrap compact-table-wrap data-panel-scroll">

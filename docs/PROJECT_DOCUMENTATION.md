@@ -12,6 +12,7 @@ Related documents:
 | [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) | This consolidated module/file/feature map. |
 | [`TEAM_HANDOVER.md`](TEAM_HANDOVER.md) | Day-to-day operations, region locks, NIAM MFA, troubleshooting. |
 | [`TECHNICAL_BACKEND.md`](TECHNICAL_BACKEND.md) | Backend internals: endpoints, runtime isolation, models, routing, concurrency. |
+| [`FRONTEND_UI.md`](FRONTEND_UI.md) | Presentation layer: theme tokens, dark mode, favicon, motion, and static assets. |
 
 ## 1. Scope and source of truth
 
@@ -342,11 +343,11 @@ markers rather than the viewing user's own run.
 
 ## 7. Frontend/template map
 
-All templates extending `dashboard/base_main.html` inherit `dashboard/css/style.css` and `dashboard/js/dashboard.js`. Templates extending `base_module.html` inherit them through `base_main.html`.
+All templates extending `dashboard/base_main.html` inherit `dashboard/css/style.css`, `dashboard/css/theme.css`, `dashboard/js/theme.js`, `dashboard/js/date_display.js`, and `dashboard/js/dashboard.js`. Templates extending `base_module.html` inherit them through `base_main.html`.
 
 | Template | Abstract responsibility | Assets / API contract |
 |---|---|---|
-| `base_main.html` | Shared app shell, navigation, footer panels, auth/notice/alert overlay. | Loads `style.css`, `dashboard.js`; overlay driven by task payload flags. |
+| `base_main.html` | Shared app shell, navigation, footer panels, auth/notice/alert overlay. | Pre-paint theme bootstrap; loads `style.css`, `theme.css`, `date_display.js`, `dashboard.js`, `theme.js`; header theme toggle; overlay driven by task payload flags. |
 | `base_module.html` | Adds left module menu and `module_content` block. | Extends `base_main.html`; builds links from `menu_items`. |
 | `home.html` | CR Planning task table, date/region filters, counts, downloads, locks. | Loads `region_locks.js`; calls `/filter-region-crs/` and `download_task_output`. |
 | `dashboard.html` | Analytics workspace cards. | Links to four active analysis routes. |
@@ -367,7 +368,7 @@ All templates extending `dashboard/base_main.html` inherit `dashboard/css/style.
 | `iframe_form.html` | Shared password/OTP iframe. | Posts to current iframe URL; posts close message. |
 | `iframe_notice.html` | Read-only sign-in-code iframe. | Polls dashboard data every 1s; posts close message. |
 | `iframe_success.html` | Success confirmation iframe. | Posts close message after 1s. |
-| `login.html` | Standalone login page. | Standard form POST. |
+| `login.html` | Standalone login page with theme toggle and matching dark treatment. | Standard form POST; same persisted theme as the signed-in shell; favicon. |
 | `password_form.html` | Legacy standalone ITSM password form. | Standard form POST with hidden task id. |
 | `import_master_cr.html` | Empty dormant template. | Route commented out. |
 
@@ -376,9 +377,13 @@ All templates extending `dashboard/base_main.html` inherit `dashboard/css/style.
 | File | Responsibility |
 |---|---|
 | `static/dashboard/js/dashboard.js` | Global polling, status/download rendering, auth overlay, task start, replica-sync polling. |
+| `static/dashboard/js/date_display.js` | Formats every native date input as `2-Nov-2026` while preserving the `YYYY-MM-DD` value used by forms and restore logic. |
+| `static/dashboard/js/theme.js` | Light/dark choice, `localStorage` persistence, system fallback, toggle state, cross-tab sync. |
 | `static/dashboard/js/region_locks.js` | CR Planning region lock heartbeat. |
 | `static/dashboard/js/night_execution.js` | Night Execution fetch/status/auth flow. |
-| `static/dashboard/css/style.css` | Shared dashboard styling. |
+| `static/dashboard/css/style.css` | Shared dashboard styling: tokens, dark theme, motion, modern tables/buttons, date field, NIAM panels, status and planning-filter classes. |
+| `static/dashboard/css/theme.css` | Shared theme-toggle control for the app shell and login page. |
+| `static/dashboard/favicon.ico` | Browser-tab icon used by `base_main.html` and `login.html`. |
 | `static/dashboard/images/automation-tool-brand.png`, `automation-tool-login.png` | Login page branding. |
 
 ## 8. JavaScript contracts
@@ -397,6 +402,14 @@ All templates extending `dashboard/base_main.html` inherit `dashboard/css/style.
 - Alert dedupe key: `<task.id>:<task.run_key>:<task.alert_seq>`.
 - Task start: `POST /api/task/start/<task_id>/` with `X-CSRFToken` and `FormData(date, region)`.
 - `waitForReplicaSync(syncId)` polls `/api/replica-sync-status/<sync_id>/` every 500 ms.
+
+### `theme.js`
+
+- Loaded by `base_main.html` and `login.html`; reads the pre-paint `data-theme` value when present.
+- Storage key is `cr-theme`; only `light` and `dark` are accepted.
+- With no saved value, `prefers-color-scheme` decides; an explicit choice then wins.
+- Clicking `[data-theme-toggle]` flips and persists the theme, updates `aria-pressed`/label/title, and the `storage` listener keeps other tabs in sync.
+- The inline head script applies the theme before CSS paint to avoid a light flash in dark mode.
 
 ### `region_locks.js`
 

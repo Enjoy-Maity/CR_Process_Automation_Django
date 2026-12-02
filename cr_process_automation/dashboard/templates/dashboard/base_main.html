@@ -7,7 +7,21 @@
     <title>{{ page_title }}</title>
     <link rel="icon" type="image/x-icon" href="{% static 'dashboard/favicon.ico' %}">
     <link rel="shortcut icon" type="image/x-icon" href="{% static 'dashboard/favicon.ico' %}">
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('cr-theme');
+                document.documentElement.dataset.theme =
+                    saved === 'dark' || saved === 'light'
+                        ? saved
+                        : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+            } catch (err) {
+                document.documentElement.dataset.theme = 'light';
+            }
+        })();
+    </script>
     <link rel="stylesheet" href="{% static 'dashboard/css/style.css' %}">
+    <link rel="stylesheet" href="{% static 'dashboard/css/theme.css' %}">
 </head>
 <body data-selected-option="{{ selected_option }}" data-selected-regions="{{ selected_regions|join:',' }}">
     {{ selected_regions|json_script:"selected-regions-data" }}
@@ -32,6 +46,7 @@
             </div>
 
             <div class="header-right">
+                {% include 'dashboard/theme_toggle.html' %}
                 <div class="user-summary">
                     <span class="user-summary-text">{{ user_name }}</span>
                     <span class="user-summary-separator">|</span>
@@ -48,12 +63,12 @@
         <footer class="bottom-footer">
             <section class="footer-panel">
                 <h3>Running Task</h3>
-                <div class="panel-body running-task-box" id="running-task-box">{{ running_task }}</div>
+                <div class="panel-body running-task-box" id="running-task-box" aria-live="polite">{{ running_task }}</div>
             </section>
 
             <section class="footer-panel footer-panel-wide">
                 <h3>Task Log Events</h3>
-                <div class="panel-body task-log-box" id="task-log-box">
+                <div class="panel-body task-log-box" id="task-log-box" aria-live="polite" aria-relevant="additions text">
                     {% if task_logs %}
                         <ul class="log-list">
                             {% for log in task_logs %}
@@ -77,6 +92,8 @@
         </div>
     </div>
 
+    <script src="{% static 'dashboard/js/theme.js' %}"></script>
+    <script src="{% static 'dashboard/js/date_display.js' %}"></script>
     <script src="{% static 'dashboard/js/dashboard.js' %}"></script>
 </body>
 </html>

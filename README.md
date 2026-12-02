@@ -22,6 +22,7 @@ recommended in production for TLS and caching.
 | [`docs/PROJECT_DOCUMENTATION.md`](docs/PROJECT_DOCUMENTATION.md) | Consolidated project guide: modules/files, features, tabs, exceptions, runtime flow, and operations. |
 | [`docs/TEAM_HANDOVER.md`](docs/TEAM_HANDOVER.md) | Day-to-day operations, task workflows, region locks, NIAM MFA, and troubleshooting. |
 | [`docs/TECHNICAL_BACKEND.md`](docs/TECHNICAL_BACKEND.md) | Backend internals: endpoints, runtime isolation, models, routing, and concurrency. |
+| [`docs/FRONTEND_UI.md`](docs/FRONTEND_UI.md) | Frontend reference: theme tokens, dark mode, favicon, motion, and static-asset behaviour. |
 
 ## Quick start
 

@@ -5,7 +5,7 @@ import tempfile
 from contextlib import nullcontext
 from datetime import timedelta
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from types import SimpleNamespace
 
@@ -14,6 +14,7 @@ from django.test import RequestFactory, SimpleTestCase
 from django.utils import timezone
 
 from dashboard import views
+from dashboard.apps import reconcile_stale_task_runs
 from dashboard.Night_Execution import views as night_views
 from dashboard.Region_CRs import views as region_views
 from dashboard.forms import PasswordAuthForm, TwoFactorAuthForm
@@ -400,3 +401,131 @@ class TaskLogAsyncSafetyTests(SimpleTestCase):
 
         self.assertEqual(len(writer_threads), 1)
         self.assertNotEqual(writer_threads[0], threading.get_ident())
+
+
+class DownloadTaskOutputTests(SimpleTestCase):
+    """Shared region artefacts must not depend on the downloader's TaskRun."""
+
+    TASK_ID = 1
+    USER_ID = 9921
+
+    def setUp(self):
+        self.factory = RequestFactory()
+        self.runtime = RUN_REGISTRY.begin(self.USER_ID, self.TASK_ID)
+
+    def tearDown(self):
+        RUN_REGISTRY.clear(self.USER_ID, self.TASK_ID)
+
+    def _request(self, query=""):
+        request = self.factory.get(f"/download/task/{self.TASK_ID}/{query}")
+        request.user = SimpleNamespace(
+            id=self.USER_ID,
+            is_authenticated=True,
+            username="download-tester",
+        )
+        request.session = SimpleNamespace(
+            session_key="another-session",
+            get=lambda key, default=None: {
+                "selected_regions": ["north"]
+            }.get(key, default),
+        )
+        return request
+
+    def test_shared_region_file_download_ignores_stale_run_ownership(self):
+        with tempfile.TemporaryDirectory() as root:
+            shared_file = os.path.join(root, "shared.csv")
+            with open(shared_file, "w", encoding="utf-8") as handle:
+                handle.write("cr_no,region\nCR-1,North\n")
+
+            task_runs = MagicMock()
+            task_runs.objects.using.return_value.filter.return_value.exists.return_value = False
+
+            with (
+                patch("dashboard.views.settings.HOST_DOWNLOAD_FOLDER", root),
+                patch("dashboard.views.TaskRun", task_runs),
+                patch(
+                    "dashboard.views.region_paths.task_output_path",
+                    return_value=shared_file,
+                ),
+                patch(
+                    "dashboard.views.region_paths.all_region_files_ready",
+                    return_value=True,
+                ),
+            ):
+                response = views.download_task_output(
+                    self._request("?date=2026-12-01&regions=north"), self.TASK_ID
+                )
+
+            self.assertEqual(response.status_code, 200)
+            task_runs.objects.using.assert_not_called()
+            response.close()
+
+    def test_private_run_still_requires_matching_task_run(self):
+        with tempfile.TemporaryDirectory() as root:
+            run_dir = os.path.join(root, "task_runs", self.runtime["run_key"])
+            os.makedirs(run_dir, exist_ok=True)
+            private_file = os.path.join(run_dir, "private.csv")
+            with open(private_file, "w", encoding="utf-8") as handle:
+                handle.write("cr_no\nCR-1\n")
+
+            self.runtime.update({
+                "download_ready": True,
+                "download_name": private_file,
+                "regions": ["north"],
+                "selected_date": "2026-12-01",
+            })
+
+            task_runs = MagicMock()
+            task_runs.objects.using.return_value.filter.return_value.exists.return_value = False
+
+            with (
+                patch("dashboard.views.settings.MEDIA_ROOT", root),
+                patch("dashboard.views.TaskRun", task_runs),
+            ):
+                response = views.download_task_output(self._request(), self.TASK_ID)
+
+            self.assertEqual(response.status_code, 404)
+            self.assertEqual(json.loads(response.content)["title"], "Access Denied")
+
+
+class StaleTaskRunRecoveryTests(SimpleTestCase):
+    """Active TaskRun rows with no live worker must not stay 'Running'."""
+
+    USER_ID = 9931
+    TASK_ID = 1
+
+    def tearDown(self):
+        RUN_REGISTRY.clear(self.USER_ID, self.TASK_ID)
+
+    def test_closes_abandoned_rows_but_keeps_live_runs(self):
+        live = RUN_REGISTRY.begin(self.USER_ID, self.TASK_ID)
+        live["status"] = "Running"
+
+        task_runs = MagicMock()
+        queryset = task_runs.objects.using.return_value.filter.return_value
+        queryset.exclude.return_value.update.return_value = 3
+
+        with patch("dashboard.models.TaskRun", task_runs):
+            count = reconcile_stale_task_runs()
+
+        self.assertEqual(count, 3)
+        queryset.exclude.assert_called_once()
+        self.assertEqual(
+            list(queryset.exclude.call_args.kwargs["run_key__in"]),
+            [live["run_key"]],
+        )
+        update_kwargs = queryset.exclude.return_value.update.call_args.kwargs
+        self.assertEqual(update_kwargs["status"], "Unsuccessful")
+        self.assertIn("restart", update_kwargs["message"].lower())
+        self.assertIsNotNone(update_kwargs["completed_at"])
+
+    def test_no_live_runs_excludes_nothing(self):
+        task_runs = MagicMock()
+        queryset = task_runs.objects.using.return_value.filter.return_value
+        queryset.update.return_value = 2
+
+        with patch("dashboard.models.TaskRun", task_runs):
+            count = reconcile_stale_task_runs()
+
+        self.assertEqual(count, 2)
+        queryset.exclude.assert_not_called()

@@ -1,0 +1,73 @@
+/* Theme control: shared by the app shell and the standalone login page. */
+.theme-toggle {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    color: currentColor;
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    border-radius: 10px;
+    cursor: pointer;
+    transition: background-color 180ms ease, border-color 180ms ease, transform 180ms ease;
+}
+
+.theme-toggle:hover {
+    background: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.45);
+}
+
+.theme-toggle:active {
+    transform: scale(0.94);
+}
+
+.theme-toggle:focus-visible {
+    outline: 3px solid rgba(255, 255, 255, 0.65);
+    outline-offset: 2px;
+}
+
+.theme-toggle-icon {
+    position: absolute;
+    width: 18px;
+    height: 18px;
+    transition: opacity 180ms ease, transform 220ms ease;
+}
+
+.theme-toggle-sun {
+    opacity: 1;
+    transform: rotate(0deg) scale(1);
+}
+
+.theme-toggle-moon {
+    opacity: 0;
+    transform: rotate(-45deg) scale(0.7);
+}
+
+html[data-theme="dark"] .theme-toggle-sun {
+    opacity: 0;
+    transform: rotate(45deg) scale(0.7);
+}
+
+html[data-theme="dark"] .theme-toggle-moon {
+    opacity: 1;
+    transform: rotate(0deg) scale(1);
+}
+
+/* The login button sits on a light form panel, so it uses ink tokens. */
+.login-page .theme-toggle {
+    color: var(--login-ink, #16385c);
+    background: var(--login-surface, #ffffff);
+    border-color: var(--login-border, #d8e4ed);
+}
+
+.login-page .theme-toggle:hover {
+    background: var(--login-surface-2, #f2f7fb);
+    border-color: var(--login-blue, #0a6fb5);
+}
+
+.login-page .theme-toggle:focus-visible {
+    outline-color: var(--login-blue, #0a6fb5);
+}

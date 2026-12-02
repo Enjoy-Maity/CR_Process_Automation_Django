@@ -1424,36 +1424,17 @@ def download_task_output(request, task_id):
 
     runtime = RUN_REGISTRY.peek(request.user.id, task_id)
 
-    # Private/legacy per-run copies stay tied to this user's login session.
-    if runtime:
-        owned = TaskRun.objects.using("default").filter(
-            triggered_by=request.user,
-            session_key=request.session.session_key or "",
-            run_key=runtime["run_key"],
-        ).exists()
-        if not owned:
-            raise NotFoundException(
-                "You do not have access to this file.",
-                title="Access Denied"
-            )
-
     # CR Planning carries the filters on the link, so a simultaneous user can
     # resolve the shared artefact without a run of their own in RUN_REGISTRY.
     requested_date = request.GET.get("date", "").strip()
     # A download link may narrow the persisted selection, but a hand-edited URL
     # must never widen it into regions the user has not selected.
     requested_regions = effective_regions(request, request.GET.get("regions", ""))
-    current_selection = get_selected_regions(request)
-    runtime_regions_raw = _parse_regions(runtime.get("regions")) if runtime else []
-    unselected_run_regions = [
-        r for r in runtime_regions_raw if r not in current_selection
-    ]
-    if unselected_run_regions:
-        raise NotFoundException(
-            "That run used region(s) no longer selected on CR Planning: "
-            + ", ".join(unselected_run_regions) + ".",
-            title="Region Not Selected",
-        )
+
+    # A shared region artefact is owned by the run that produced it, not by the
+    # session downloading it. Resolve it before any per-run ownership check so
+    # a stale/different session cannot turn a valid shared file into "Access
+    # Denied".
     shared_path = None
     if (
         task_id in region_paths.REGION_TASK_IDS
@@ -1479,6 +1460,32 @@ def download_task_output(request, task_id):
                 "No active run found for this task. Please start the task again.",
                 title="No Active Run"
             )
+
+        # Private/legacy per-run copies stay tied to this user's login session.
+        owned = TaskRun.objects.using("default").filter(
+            triggered_by=request.user,
+            session_key=request.session.session_key or "",
+            run_key=runtime["run_key"],
+        ).exists()
+        if not owned:
+            raise NotFoundException(
+                "You do not have access to this file.",
+                title="Access Denied"
+            )
+
+        # A run may not be reused in a session where its regions were unchecked.
+        runtime_regions_raw = _parse_regions(runtime.get("regions"))
+        current_selection = get_selected_regions(request)
+        unselected_run_regions = [
+            r for r in runtime_regions_raw if r not in current_selection
+        ]
+        if unselected_run_regions:
+            raise NotFoundException(
+                "That run used region(s) no longer selected on CR Planning: "
+                + ", ".join(unselected_run_regions) + ".",
+                title="Region Not Selected",
+            )
+
         file_path = runtime.get("download_name")
         if not file_path or not runtime.get("download_ready"):
             raise NotFoundException(

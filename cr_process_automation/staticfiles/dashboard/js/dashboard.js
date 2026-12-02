@@ -24,16 +24,31 @@ function formatLogItem(log) {
     return `<li class="task-log-entry"><span class="task-log-message">${log.message}</span>${timestamp}</li>`;
 }
 
+const LIVE_TASK_STATUSES = new Set([
+    'Running',
+    'Waiting for Password',
+    'Waiting for OTP',
+    'Waiting for Sign-in Approval',
+]);
+
 function updateDownloadArea(row, task) {
     const link = row.querySelector('.js-download-link');
     const placeholder = row.querySelector('.js-download-placeholder');
     if (!link) return;
+    const wasReady = !link.classList.contains('hidden');
     if (task.download_ready) {
         link.href = task.download_url;
         link.classList.remove('hidden');
         if (placeholder) placeholder.classList.add('hidden');
+        if (!wasReady) {
+            link.classList.remove('just-ready');
+            void link.offsetWidth;
+            link.classList.add('just-ready');
+            window.setTimeout(function () { link.classList.remove('just-ready'); }, 900);
+        }
     } else {
         link.classList.add('hidden');
+        link.classList.remove('just-ready');
         if (placeholder) placeholder.classList.remove('hidden');
     }
 }
@@ -41,13 +56,22 @@ function updateDownloadArea(row, task) {
 function updateStatusCell(row, status) {
     const statusCell = row.querySelector('.js-task-status');
     if (!statusCell) return;
+
+    const live = LIVE_TASK_STATUSES.has(status);
+    let tone = '';
+    if (status === 'Completed') tone = 'status-success';
+    else if (status === 'Failed' || status === 'Unsuccessful') tone = 'status-failed';
+    else if (live) tone = 'status-progress';
+
     statusCell.textContent = status;
-    statusCell.className = 'status-badge compact-status js-task-status';
-    if (status === 'Completed') statusCell.classList.add('status-success');
-    else if (status === 'Running') statusCell.classList.add('status-progress');
-    else if (status === 'Failed') statusCell.classList.add('status-failed');
-    else if (status === 'Waiting for OTP') statusCell.classList.add('status-progress'); // Treat as progress visually
-    else if (status === 'Waiting for Password') statusCell.classList.add('status-progress'); // Treat as progress visually
+    statusCell.dataset.status = status;
+    statusCell.className = [
+        'status-badge',
+        'compact-status',
+        'js-task-status',
+        tone,
+        live ? 'is-live' : '',
+    ].filter(Boolean).join(' ');
 }
 
 function updateCountCells(row, task) {
@@ -70,28 +94,38 @@ function updateCountCells(row, task) {
     });
 }
 
-// Track which task currently has an iframe open, and what type,
-// so we don't reset the iframe src while the user is typing.
+// Track which task/run currently has an iframe open, and what type,
+// so we don't reset the iframe src while the user is typing. The run_key is
+// part of the contract: a stale iframe must never set another run's event.
 let activeIframeTaskId = null;
-let activeIframeType = null;   // 'otp' | 'password' | 'notice'
+let activeIframeType = null;   // 'otp' | 'password' | 'notice' | 'alert'
+let activeIframeRunKey = null;
 
-function openAuthIframe(taskId, type) {
+function openAuthIframe(taskId, type, runKey = '') {
     const authOverlay = document.getElementById('auth-overlay');
     const authIframe = document.getElementById('auth-iframe');
     if (!authOverlay || !authIframe) return;
 
-    // Only (re)load the iframe when the task OR the type changes
+    // Only (re)load the iframe when the task, run or type changes
     // (don't reload while user is typing)
-    if (activeIframeTaskId !== taskId || activeIframeType !== type) {
+    if (
+        activeIframeTaskId !== taskId ||
+        activeIframeType !== type ||
+        activeIframeRunKey !== runKey
+    ) {
+        const query = new URLSearchParams({
+            task_id: String(taskId),
+            run_key: String(runKey || ''),
+        }).toString();
         let url;
         if (type === 'password') {
-            url = `/playwright-password-iframe/?task_id=${taskId}`;
+            url = `/playwright-password-iframe/?${query}`;
         } else if (type === 'notice') {
-            url = `/playwright-notice-iframe/?task_id=${taskId}`;
+            url = `/playwright-notice-iframe/?${query}`;
         } else if (type === 'alert') {
-            url = `/playwright-alert-iframe/?task_id=${taskId}`;
+            url = `/playwright-alert-iframe/?${query}`;
         } else {
-            url = `/playwright-auth-iframe/?task_id=${taskId}`;
+            url = `/playwright-auth-iframe/?${query}`;
         }
         authIframe.src = url;
         // The sign-in code needs a little more room than the auth form.
@@ -100,20 +134,28 @@ function openAuthIframe(taskId, type) {
             (type === 'alert') ? '320px' : '';
         activeIframeTaskId = taskId;
         activeIframeType = type;
+        activeIframeRunKey = runKey;
     }
     authOverlay.style.display = 'flex';
+    authOverlay.classList.add('is-open');
+    authOverlay.setAttribute('aria-hidden', 'false');
 }
 
 function closeAuthIframe() {
     const authOverlay = document.getElementById('auth-overlay');
     const authIframe = document.getElementById('auth-iframe');
-    if (authOverlay) authOverlay.style.display = 'none';
+    if (authOverlay) {
+        authOverlay.style.display = 'none';
+        authOverlay.classList.remove('is-open');
+        authOverlay.setAttribute('aria-hidden', 'true');
+    }
     if (authIframe) {
         authIframe.src = '';
         authIframe.style.height = '';
     }
     activeIframeTaskId = null;
     activeIframeType = null;
+    activeIframeRunKey = null;
 }
 
 // The shared overlay lives in base_main.html; bind its close button once the
@@ -158,7 +200,7 @@ function showPendingAlert(tasks) {
     });
     if (!alertTask) return;
     if (!document.getElementById('auth-overlay')) return;
-    openAuthIframe(alertTask.id, 'alert');
+    openAuthIframe(alertTask.id, 'alert', alertTask.run_key || '');
     // The iframe now owns the dialog; only reopen it for a NEW alert
     // (different run / alert_seq), not on every poll.
     seenAlertKeys.add(alertKey);
@@ -195,8 +237,14 @@ async function refreshTaskPanels() {
 
         if (runningBox) runningBox.textContent = data.running_task;
         if (logBox) {
-            const items = (data.logs || []).map(formatLogItem).join('');
-            logBox.innerHTML = `<ul class="log-list">${items}</ul>`;
+            const logs = data.logs || [];
+            const signature = logs.slice(0, 3).map(item => item.message).join('|');
+            if (logBox.dataset.signature !== signature) {
+                logBox.dataset.signature = signature;
+                logBox.innerHTML = `<ul class="log-list">${logs.map(formatLogItem).join('')}</ul>`;
+                const newest = logBox.querySelector('.task-log-entry');
+                if (newest) newest.classList.add('log-enter');
+            }
         }
 
         // Track whether ANY task still needs input this cycle
@@ -214,7 +262,7 @@ async function refreshTaskPanels() {
 
         if (noticeTask) {
             anyInputRequired = true;
-            openAuthIframe(noticeTask.id, 'notice');
+            openAuthIframe(noticeTask.id, 'notice', noticeTask.run_key || '');
         }
 
         document.querySelectorAll('tr[data-task-id]').forEach(row => {
@@ -245,10 +293,10 @@ async function refreshTaskPanels() {
 
         if (passwordNeeded) {
             anyInputRequired = true;
-            openAuthIframe(task.id, 'password');
+            openAuthIframe(task.id, 'password', task.run_key || '');
         } else if (otpNeeded) {
             anyInputRequired = true;
-            openAuthIframe(task.id, 'otp');
+            openAuthIframe(task.id, 'otp', task.run_key || '');
         }
     });
 
@@ -288,6 +336,9 @@ async function startTask(taskId, row) {
 
     const formData = new FormData();
     formData.append('date', selectedDate);
+    // Send both spellings during the rollout: the backend now treats the
+    // plural value as authoritative, while older handlers still read singular.
+    formData.append('regions', regionValues);
     formData.append('region', regionValues);
 
     try {

@@ -21,7 +21,7 @@ import sys
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from dateutil import parser as date_parser
 from django.conf import settings
@@ -117,6 +117,11 @@ class _RuntimeRegistry:
                 for (uid, task_id), ctx in self._contexts.items()
                 if uid == user_id
             }
+
+    def all_contexts(self) -> List[Dict[str, Any]]:
+        """Snapshot every live run context, for startup reconciliation."""
+        with self._lock:
+            return list(self._contexts.values())
 
     def set(self, user_id: Any, task_id: int, ctx: Dict[str, Any]) -> None:
         with self._lock:

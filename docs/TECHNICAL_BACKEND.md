@@ -35,6 +35,7 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 |  | `cr_process_automation/dashboard/Night_Execution/` | Separate job-based night-execution flow. |
 |  | `cr_process_automation/dashboard/vendor_dashboard/` | Present in tree; routes are commented out in `urls.py`. |
 | Frontend | `cr_process_automation/dashboard/static/dashboard/js/dashboard.js` | Task polling/start/auth overlay. |
+|  | `cr_process_automation/dashboard/static/dashboard/js/date_display.js` | Display-only `2-Nov-2026` formatting over native date inputs; values stay ISO. |
 |  | `cr_process_automation/dashboard/static/dashboard/js/region_locks.js` | Region lock heartbeat. |
 |  | `cr_process_automation/dashboard/static/dashboard/js/night_execution.js` | Night Execution polling/auth. |
 |  | `cr_process_automation/dashboard/templates/dashboard/` | Pages and iframe templates, including `niam_template_db.html`. |
@@ -380,6 +381,10 @@ Defined in `task_modules/dependencies/extra_dependencies.py`:
 | `static/dashboard/js/region_locks.js` | `REGION_KEYS` north/west/east/south; polls `/api/region-locks/status/` every `3000` ms; posts `regions` to acquire/release; reacquires selected regions on each heartbeat; releases via `navigator.sendBeacon` on unload/pagehide. |
 | `static/dashboard/js/night_execution.js` | Polls `/night-execution/status-result/` every `2000` ms for up to `150` attempts; uses `job_id` for password/OTP iframes. |
 | `templates/dashboard/niam_template_db.html` | `FETCH_NIAM_URL`, `DOWNLOAD_NIAM_URL`, `SAVE_NIAM_URL`, `CAN_EDIT_NIAM`. Fetches rows with `date` or `range`; posts `api/niam/fetch-crs/` and starts task 8, polling `/api/task/dashboard-data/` every `3000` ms until task 8 completes; save posts JSON `{date, rows}`; generator starts task 9 and polls until `download_ready`. |
+| `static/dashboard/js/theme.js` | Reads/writes `localStorage["cr-theme"]` (`light`/`dark`), falls back to `prefers-color-scheme`, updates every `[data-theme-toggle]` button, and listens for `storage` events so open tabs agree. The inline head script in `base_main.html`/`login.html` applies the same value before first paint. |
+| `static/dashboard/css/theme.css` | Shared `.theme-toggle` control (36 px button, sun/moon cross-fade, login-panel variant). |
+| `templates/dashboard/theme_toggle.html` | Shared accessible toggle markup: real `<button>`, `aria-pressed`, label/title, decorative SVGs. |
+| Static delivery | In development, WhiteNoise finders serve source assets without `collectstatic`; production still runs `collectstatic` through the normal launcher. |
 | CSRF | Browser reads `csrftoken` cookie and sends `X-CSRFToken`; JSON endpoints also set `Content-Type: application/json`. |
 | Response handling | JSON errors use `{ok:false,title,message,status_code}`; successful task starts return `ok/task_id/run_key/message/status/requires_auth/otp_required/password_required`. |
 

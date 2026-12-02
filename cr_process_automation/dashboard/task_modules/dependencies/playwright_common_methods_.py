@@ -145,16 +145,16 @@ def _niam_sign_in_code(page: Page) -> str:
         except Exception:
             continue
 
-    # Generic fallback: a visible element whose entire (trimmed) text is a
-    # short number. On the approve view the number-matching code is the only
-    # such element; only the first few candidates are checked.
+    # Generic fallback: a visible element whose whole rendered text is a short
+    # number. Using normalize-space(.) (not text()) also catches numbers wrapped
+    # in nested spans, which is how the newer Approve view renders "81".
     try:
         candidates = page.locator(
-            "//*[normalize-space(text()) != '' "
-            "and string-length(normalize-space(text())) <= 3 "
-            "and translate(normalize-space(text()), '0123456789', '') = '']"
+            "//*[normalize-space(.) != '' "
+            "and string-length(normalize-space(.)) <= 3 "
+            "and translate(normalize-space(.), '0123456789', '') = '']"
         )
-        for i in range(min(candidates.count(), 10)):
+        for i in range(min(candidates.count(), 20)):
             element = candidates.nth(i)
             if element.is_visible():
                 text = (element.text_content() or "").strip()
@@ -2347,21 +2347,16 @@ def _wait_for_authenticator_approval(
             )
             raise RuntimeError(message)
 
-        # "Verify your identity" first offers this chooser. Advance it so the
-        # number-matching page (which has the verification-code fallback) is
-        # reached for every MFA variant.
+        # "Verify your identity" first offers this chooser. Give priority to
+        # "Approve a request on my Microsoft Authenticator app" and do NOT click
+        # "I can't use my Microsoft Authenticator app right now" while the
+        # number-matching code is available / being awaited.
         _click_authenticator_request(page, logs, task_name, timestamp_fn)
-
-        # Microsoft can offer the code option a moment after the push prompt.
-        if _choose_verification_code(page, logs, task_name, timestamp_fn, wait_ms=1500):
-            _timing_mark(
-                logs, task_name, "verification code selected after push prompt",
-                started, timestamp_fn,
-            )
-            return True
 
         code = _niam_sign_in_code(page)
         if code and code != last_notice_code:
+            # The iframe must show the actual short number (e.g. 81), not the
+            # prompt label "Approve sign in request".
             show_user_notice(
                 runtime,
                 task,
@@ -2372,6 +2367,9 @@ def _wait_for_authenticator_approval(
                 timing_start=started,
             )
             last_notice_code = code
+            logs.append(
+                f"{task_name}: sign-in approval number shown to user (code={code}) ---- {timestamp_fn()}"
+            )
 
         # Only a real approval signal clears the notice. A hidden template or a
         # momentary re-render must not make the code disappear for the user.
@@ -2416,44 +2414,25 @@ def handle_authenticator(
 ):
     # pythoncom.PumpWaitingMessages()
     
-    """Handle MFA / 2FA authentication flow."""
+    """Handle MFA / 2FA authentication flow.
+
+    Default: prefer Approve sign-in (number matching) shown via notice/iframe flow.
+    If code entry is presented or needed, allow up to 5 attempts to submit a
+    6-digit verification code; after 5 failures fall back to Approve and loop.
+    """
     logs = logs if logs is not None else []
     timestamp_fn = timestamp_fn or (lambda: "")
     task_name = task["name"] if task else "Task"
 
     try:
         page.bring_to_front()
-        # Wait for either the password field or the security key prompt to be visible
         page.wait_for_selector(
             "//*[text()='Enter password']",
             state="visible",
             timeout=20000,
         )
-
     except Exception as e:
-        print(f"Password prompt not found (may already be past it): {e}")
-        # Optional: alternative sign-in path
-        # try:
-        #     page.wait_for_selector(
-        #         "//*[text()='We couldn't sign you in']",
-        #         state="visible",
-        #         timeout=10000,
-        #     )
-
-        #     page.locator("//*[text()='Sign in another way']").click(button="left")
-
-        #     page.wait_for_load_state("load")
-        #     page.wait_for_load_state("domcontentloaded")
-
-        #     page.wait_for_selector(
-        #         "//*[text()='Use my password']", state="visible", timeout=10000
-        #     )
-
-        #     page.locator("//*[text()='Use my password']").click(button="left")
-
-        # except Exception as e:
-        #     page.wait_for_timeout(30000)
-
+        logs.append(f"{task_name}: password prompt wait note: {e} ---- {timestamp_fn()}")
         try:
             if page.get_by_text("We couldn't sign you in").is_visible():
                 page.locator("//*[text()='Sign in another way']").click(button="left")
@@ -2463,7 +2442,7 @@ def handle_authenticator(
                 )
                 page.locator("//*[text()='Use my password']").click(button="left")
         except Exception as inner:
-            print(f"Alternative auth flow skipped: {inner}")
+            logs.append(f"{task_name}: alternative auth flow skipped: {inner} ---- {timestamp_fn()}")
     
     try:
         password_input_locator = page.locator('//div/input[@id="i0118"]')
@@ -2493,100 +2472,122 @@ def handle_authenticator(
         )
     except RuntimeError:
         raise
-    except Exception:
-        pass
-
-    # Whichever MFA variant Microsoft chose, prefer verification-code entry so
-    # the OTP iframe is available to every user instead of only one branch.
-    if _choose_verification_code(page, logs, task_name, timestamp_fn):
-        _timing_mark(
-            logs, task_name, "verification code selected from first MFA page",
-            time.monotonic(), timestamp_fn,
-        )
-        _submit_verification_code(page, runtime, task, logs, timestamp_fn)
-        return
-
-
-    # Wait for a *visible* MFA prompt. Hidden Microsoft templates can match the
-    # old exact-text locator and never become visible, which left one run stuck
-    # in this wait while another reached the OTP iframe.
-    prompt_kind = ""
-    prompt_deadline = time.time() + 15
-    while time.time() < prompt_deadline:
-        prompt_kind, _ = _visible_mfa_prompt(page)
-        if prompt_kind:
-            break
-        error = _visible_niam_login_error(page)
-        if error:
-            message = f"Microsoft rejected the ITSM sign-in: {error}"
-            show_user_alert(
-                runtime,
-                task,
-                logs,
-                timestamp_fn,
-                title="ITSM sign-in failed",
-                text=message,
-            )
-            raise RuntimeError(message)
-        page.wait_for_timeout(500)
-
-    if not prompt_kind:
-        logs.append(
-            f"{task_name}: MFA prompt check skipped (no visible prompt) "
-            f"---- {timestamp_fn()}"
-        )
-        return
-
-    try:
-        if prompt_kind == "approve":
-            logs.append(
-                f"{task_name}: MFA branch = Approve sign in request "
-                f"(user_id={runtime.get('user_id', '')}, "
-                f"run_key={runtime.get('run_key', '')}) ---- {timestamp_fn()}"
-            )
-            try:
-                # The first attempt above may have raced the MFA page load.
-                if _choose_verification_code(page, logs, task_name, timestamp_fn):
-                    _submit_verification_code(page, runtime, task, logs, timestamp_fn)
-                    return
-                if _wait_for_authenticator_approval(
-                    page, runtime, task, logs, timestamp_fn
-                ):
-                    _submit_verification_code(page, runtime, task, logs, timestamp_fn)
-            except Exception as exc:
-                logs.append(
-                    f"{task_name}: OTP handling error: {exc} ---- {timestamp_fn()}"
-                )
-                raise
-
-        elif prompt_kind == "verify":
-            logs.append(
-                f"{task_name}: MFA branch = Verify your identity "
-                f"(user_id={runtime.get('user_id', '')}, "
-                f"run_key={runtime.get('run_key', '')}) ---- {timestamp_fn()}"
-            )
-            if _wait_for_authenticator_approval(
-                page, runtime, task, logs, timestamp_fn
-            ):
-                _submit_verification_code(page, runtime, task, logs, timestamp_fn)
-
-        elif prompt_kind == "face":
-            logs.append(
-                f"{task_name}: MFA branch = Face/fingerprint/PIN/security key "
-                f"(user_id={runtime.get('user_id', '')}, "
-                f"run_key={runtime.get('run_key', '')}) ---- {timestamp_fn()}"
-            )
-            if _wait_for_authenticator_approval(
-                page, runtime, task, logs, timestamp_fn
-            ):
-                _submit_verification_code(page, runtime, task, logs, timestamp_fn)
-
-    except (RuntimeError, TimeoutError):
-        raise
     except Exception as exc:
-        logs.append(
-            f"{task_name}: MFA handling error: {exc} ---- {timestamp_fn()}"
-        )
+        logs.append(f"{task_name}: password submit note: {exc} ---- {timestamp_fn()}")
+
+    max_code_attempts = 5
+    code_attempts = 0
+
+    while True:
+        # If already authenticated / redirected away, stop.
+        if not _on_microsoft_sign_in(page):
+            logs.append(f"{task_name}: left Microsoft sign-in page; assuming MFA complete ---- {timestamp_fn()}")
+            return
+
+        # Prefer Approve (number matching) flow by default.
+        prompt_kind, _ = _visible_mfa_prompt(page)
+        otp_visible = False
+        try:
+            otp_visible = page.locator('#idTxtBx_SAOTCC_OTC').is_visible()
+        except Exception:
+            otp_visible = False
+
+        # If a verification code input is already visible, handle code entry with retry limit.
+        if otp_visible:
+            if code_attempts >= max_code_attempts:
+                logs.append(
+                    f"{task_name}: reached {max_code_attempts} verification code attempts; "
+                    f"falling back to Approve sign-in request ---- {timestamp_fn()}"
+                )
+                # Try to navigate back to approve flow
+                try:
+                    page.go_back(timeout=10000)
+                except Exception:
+                    pass
+                page.wait_for_timeout(1500)
+                # Force attempt to choose approve
+                _click_first_visible(page.get_by_text("I can't use my Microsoft Authenticator app right now", exact=False), "I can't use...", logs, task_name, timestamp_fn)
+                _click_authenticator_request(page, logs, task_name, timestamp_fn)
+                continue
+            try:
+                code_attempts += 1
+                logs.append(
+                    f"{task_name}: verification code entry attempt {code_attempts}/{max_code_attempts} ---- {timestamp_fn()}"
+                )
+                _submit_verification_code(page, runtime, task, logs, timestamp_fn)
+                return
+            except Exception as exc:
+                logs.append(f"{task_name}: verification code attempt failed: {exc} ---- {timestamp_fn()}")
+                page.wait_for_timeout(1000)
+                continue
+
+        # Try to switch to code entry only if explicitly needed? No: default is approve.
+        # But if Microsoft forces code-only page with no approve option, we must enter code.
+        if prompt_kind == "":
+            # Wait briefly for prompts
+            deadline = time.time() + 10
+            while time.time() < deadline:
+                prompt_kind, _ = _visible_mfa_prompt(page)
+                if prompt_kind:
+                    break
+                if page.locator('#idTxtBx_SAOTCC_OTC').is_visible():
+                    break
+                err = _visible_niam_login_error(page)
+                if err:
+                    raise RuntimeError(f"Microsoft rejected the ITSM sign-in: {err}")
+                page.wait_for_timeout(500)
+            if prompt_kind == "" and not page.locator('#idTxtBx_SAOTCC_OTC').is_visible():
+                logs.append(f"{task_name}: no visible MFA prompt after wait; continuing ---- {timestamp_fn()}")
+                return
+
+        try:
+            if prompt_kind == "approve":
+                logs.append(
+                    f"{task_name}: MFA branch = Approve sign in request "
+                    f"(user_id={runtime.get('user_id', '')}, run_key={runtime.get('run_key', '')}) ---- {timestamp_fn()}"
+                )
+                # Do not open the iframe with a generic label. It is opened only
+                # once the real number-matching code is detected.
+                switched_to_code = _wait_for_authenticator_approval(page, runtime, task, logs, timestamp_fn)
+                if switched_to_code:
+                    continue
+                return
+            elif prompt_kind in ("verify", "face"):
+                logs.append(
+                    f"{task_name}: MFA branch = {prompt_kind} ---- {timestamp_fn()}"
+                )
+                # "Verify your identity" is handled inside
+                # _wait_for_authenticator_approval, which clicks
+                # "Approve a request on my Microsoft Authenticator app" first.
+                switched_to_code = _wait_for_authenticator_approval(page, runtime, task, logs, timestamp_fn)
+                if switched_to_code:
+                    continue
+                return
+            else:
+                # Unknown prompt: try approve first
+                _click_authenticator_request(page, logs, task_name, timestamp_fn)
+                page.wait_for_timeout(1000)
+                continue
+        except (RuntimeError, TimeoutError) as exc:
+            logs.append(f"{task_name}: MFA step error: {exc} ---- {timestamp_fn()}")
+            # Only as a last resort after the Approve flow failed. Never click
+            # "I can't use..." while a number-matching code is still displayed.
+            otp_visible_now = False
+            try:
+                otp_visible_now = page.locator('#idTxtBx_SAOTCC_OTC').is_visible()
+            except Exception:
+                pass
+            if (
+                code_attempts < max_code_attempts
+                and not otp_visible_now
+                and not _niam_sign_in_code(page)
+                and _choose_verification_code(page, logs, task_name, timestamp_fn)
+            ):
+                continue
+            raise
+        except Exception as exc:
+            logs.append(f"{task_name}: MFA handling error: {exc} ---- {timestamp_fn()}")
+            raise
 
 
 def search_for_cr(page: Page, cr: str, logs: list):
