@@ -955,16 +955,15 @@ def start_task(request, task_id):
         )
 
     # Refuse to overwrite a live runtime: the old thread would keep waiting on
-    # its original events while the UI/iframe now points at the new run.
-    existing = RUN_REGISTRY.peek(user_id, task_id)
-    if existing and existing.get("status") in ACTIVE_RUN_STATUSES:
+    # its original events while the UI/iframe now points at the new run. The
+    # check and insert happen atomically so two simultaneous start requests
+    # cannot both pass the check and clobber each other's context.
+    runtime = RUN_REGISTRY.begin_if_idle(user_id, task_id, ACTIVE_RUN_STATUSES)
+    if runtime is None:
         raise ValidationException(
             "This task is already running. Wait for it to finish before starting it again.",
             title="Task Already Running",
         )
-
-    # Isolated, per-(user, task) runtime context.
-    runtime = RUN_REGISTRY.begin(user_id, task_id)
     runtime["status"] = "Running"
     if task_id in region_paths.REGION_TASK_IDS and selected_date and region_values:
         region_status.publish(

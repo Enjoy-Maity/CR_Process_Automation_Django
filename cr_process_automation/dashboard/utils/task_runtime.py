@@ -91,6 +91,25 @@ class _RuntimeRegistry:
             self._contexts[(user_id, task_id)] = ctx
         return ctx
 
+    def begin_if_idle(
+        self, user_id: Any, task_id: int, active_statuses
+    ) -> Optional[Dict[str, Any]]:
+        """Start a run only when this (user, task) has no active context.
+
+        ``peek`` followed by ``begin`` is racy: two simultaneous start requests
+        can both pass the check, and the second context then replaces the first
+        while its thread is still running. Check, mark Running, and insert under
+        one lock so a second request cannot slip in while the first is Pending.
+        """
+        with self._lock:
+            existing = self._contexts.get((user_id, task_id))
+            if existing and existing.get("status") in active_statuses:
+                return None
+            ctx = make_runtime(task_id)
+            ctx["status"] = "Running"
+            self._contexts[(user_id, task_id)] = ctx
+            return ctx
+
     def peek(self, user_id: Any, task_id: int) -> Optional[Dict[str, Any]]:
         with self._lock:
             return self._contexts.get((user_id, task_id))

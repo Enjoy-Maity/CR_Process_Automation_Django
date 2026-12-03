@@ -302,6 +302,7 @@ Configuration is read from the process environment or `cr_process_automation/das
 | NIAM sign-in alert iframe appears | Check the saved OLM ID/password in NIAM Credentials, acknowledge the alert, and retry. Wrong ID and wrong password have distinct log messages. |
 | Sign-in code iframe is open | This is normal during Authenticator approval. Match the code on the phone, approve, and wait for the notice to clear. |
 | Password/OTP iframe does not respond | The runtime is process-local and each submission must carry the current `run_key`. Confirm a single WSGI worker, hard-refresh the page so the iframe has the new `run_key`, keep the tab on the same app process, and check `errors.log` for `Stale Run` / `Stale OTP` / `Stale Password`. |
+| Task 2 fails with `Locator.fill: Timeout` on `arid_WIN_3_1000000182` | The BMC Remedy search box stayed read-only. Only one context may use an ITSM account at a time: task 2 runs its batches sequentially and `itsm_account_lock()` blocks a second run for the same account. Check the log for `ITSM session lock acquired` and `ITSM batch N/M failed`. |
 | Browser task fails on headless Linux | Install Xvfb or provide a `DISPLAY`; verify the Chromium folder under `pw-browsers` and run `python setup_browsers.py`. |
 | Stale UI after deployment | Restart the WSGI server and hard-refresh the browser to bypass cached static files. |
 | DB startup fails on Windows line endings | In PostgreSQL mode, `db_start.py` normalizes `.sh` files; container scripts are forced to LF, host scripts to CRLF on Windows. |

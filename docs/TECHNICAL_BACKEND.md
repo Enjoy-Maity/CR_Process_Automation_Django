@@ -359,7 +359,7 @@ Defined in `task_modules/dependencies/extra_dependencies.py`:
 
 | Concern | Mechanism in this project |
 |---|---|
-| Per-user run state | `RUN_REGISTRY` keyed by `(user_id, task_id)`; private logs, OTP/password events, status, and run key. Auth submissions are routed by exact `run_key`. |
+| Per-user run state | `RUN_REGISTRY` keyed by `(user_id, task_id)`; `begin_if_idle()` checks and inserts under one lock so simultaneous starts cannot replace a live run. Private logs, OTP/password events, status, and run key. Auth submissions are routed by exact `run_key`. |
 | Per-user module globals | `load_fresh_module()` re-executes task modules as `_cr_run_<uuid>`; removed from `sys.modules` in `finally`. |
 | User identity on persisted data | `TaskRun.triggered_by` + `session_key` + `run_key`; `_user_logs()` and download ownership queries use them. |
 | Shared workbook/file writes | `utils/file_locks.file_lock(path, timeout=300.0, poll=0.1)` uses `<path>.lock`, a per-path `threading.Lock`, and OS advisory locking (`msvcrt` on Windows, `fcntl` on POSIX). Used by tasks 1, 2, 4, and 7/8. |
@@ -367,7 +367,7 @@ Defined in `task_modules/dependencies/extra_dependencies.py`:
 | Region selection conflicts | DB-backed `RegionLock` with TTL, heartbeat, `select_for_update()`, and `IntegrityError` race handling. |
 | DB consistency | `transaction.atomic(using="default")` in CoW saves, NIAM save, region lock acquisition, and scoped selected-date rebuild. |
 | NIAM browser sessions | One storage file per `run_key`; credentials stored per Django user. |
-| ITSM browser sessions | `get_itsm_session_file_path(runtime)` writes `itsm_session_<run_key>.json`; `session_breaker(runtime=...)` logs out/deletes only that file. Threads inherit the same per-run path. |
+| ITSM browser sessions | `get_itsm_session_file_path(runtime)` writes `itsm_session_<run_key>.json`; `session_breaker(runtime=...)` logs out/deletes only that file. `itsm_account_lock(email)` serialises the whole login → work → logout cycle for one account, and task 2 runs its batches sequentially because every context created from one storage state shares the same BMC Remedy session. |
 | ITSM MFA | All three Microsoft prompts try verification-code entry; push approval shows the sign-in code and detects rejection/timeout. Visible prompts are selected per variant so hidden Microsoft templates cannot stall one run. OTP is requested only when `#idTxtBx_SAOTCC_OTC` is visible. The notice is cleared only on a real approval signal (ServiceNow app list, "Stay signed in?", or leaving the Microsoft login domain with no MFA prompt), never on a transient hidden template. |
 | Idle sessions | `SessionIdleTimeoutMiddleware` logs out after `USER_IDLE_TIMEOUT_SECONDS` and excludes polling URLs in `NON_ACTIVITY_PATHS`. Region-lock acquire/release heartbeats are activity; on expiry it clears runtimes, deletes that user's locks, and flushes the session. |
 | Process model | One WSGI process with many threads is required; multiple worker processes split `RUN_REGISTRY`. `wsgi_app.py` now forces `WSGI_WORKERS=1` when a larger value is configured. |

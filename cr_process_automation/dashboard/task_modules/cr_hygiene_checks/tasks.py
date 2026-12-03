@@ -26,8 +26,6 @@ from dashboard.utils.file_locks import file_lock
 from dashboard.utils.region_paths import format_env_path, primary_region, task_date_label
 import dashboard.task_modules.dependencies.batch_methods as bm
 from datetime import datetime, timedelta
-from concurrent.futures import ThreadPoolExecutor
-from threading import Event
 from playwright.sync_api import sync_playwright
 
 glogs = None
@@ -518,68 +516,122 @@ def interdomain_kpi_activity_name_interdomain_kpi_required_check(df: pd.DataFram
 
 
 def itsm_thread_task(cr_batch: List[AnyStr], session_file: Optional[str] = None):
+    """Process one CR batch in its own browser/context.
+
+    Batches are run one at a time by ``itsm_job_starter``: contexts created
+    from the same ITSM storage state share one BMC Remedy session, so parallel
+    contexts would reset each other's search form. A failure inside the batch is
+    logged and the remaining CRs are still attempted; the batch is reported as
+    failed afterwards so the caller can continue with the next batch.
+    """
     global glogs
     global relationship_nodes_queue
     global work_detail_queue
-    stop_Event = Event()
     text_contents = None
+    thread_page = None
+    thread_context = None
+    browser = None
+    logs = []
+    state_path = session_file or os.getenv("ITSM_SESSION_FILE")
     with sync_playwright() as thread_playwright_instance:
-        browser = thread_playwright_instance.chromium.launch(
-            headless=False,
-            executable_path=pcm.get_browser(),
-        )
-        thread_context = browser.new_context(
-            storage_state=session_file or os.getenv("ITSM_SESSION_FILE")
-        )
-        logs = []
         try:
+            browser = thread_playwright_instance.chromium.launch(
+                headless=False,
+                executable_path=pcm.get_browser(),
+            )
+            thread_context = browser.new_context(storage_state=state_path)
             thread_page, logs = pcm.new_page_opener(thread_context, logs)
+            if thread_page is None:
+                raise RuntimeError(
+                    "Could not open the ITSM change management page"
+                )
 
             if text_contents is None:
                 text_contents = pcm.get_service_plus_list(thread_page)
-            i = 0
-            while i < len(cr_batch):
-                cr = cr_batch[i]
-                logs = pcm.search_for_cr(thread_page, cr, logs)
-                
-                work_detail_queue.put(
-                    pcm.work_detail_table_reader(thread_page, cr)
+
+            failed_crs = []
+            consecutive_failures = 0
+            for cr in cr_batch:
+                try:
+                    logs = pcm.search_for_cr(thread_page, cr, logs)
+
+                    work_detail_queue.put(
+                        pcm.work_detail_table_reader(thread_page, cr)
+                    )
+
+                    relationship_nodes_queue.put(
+                        pcm.relationship_nodes_handler(thread_page, cr, text_contents)
+                    )
+                    consecutive_failures = 0
+                except Exception as cr_exc:
+                    failed_crs.append((cr, cr_exc))
+                    consecutive_failures += 1
+                    logs.append(
+                        f"{_timestamp()} -- CR '{cr}' failed: "
+                        f"{type(cr_exc).__name__}: {cr_exc}"
+                    )
+                    # Try to put the shared search window back into a clean
+                    # state before the next CR in this batch.
+                    try:
+                        pcm.navigate_to_change_management(thread_page)
+                    except Exception as recovery_exc:
+                        logs.append(
+                            f"{_timestamp()} -- Could not recover the ITSM page "
+                            f"after CR '{cr}' failed: "
+                            f"{type(recovery_exc).__name__}: {recovery_exc}"
+                        )
+                    if pcm.itsm_session_lost(thread_page):
+                        raise RuntimeError(
+                            "ITSM session was lost while processing the batch"
+                        ) from cr_exc
+                    if consecutive_failures >= 2:
+                        raise RuntimeError(
+                            "Aborting ITSM batch after "
+                            f"{consecutive_failures} consecutive CR failure(s)"
+                        ) from cr_exc
+
+            if failed_crs:
+                raise RuntimeError(
+                    f"{len(failed_crs)} CR(s) failed in this batch: "
+                    + ", ".join(str(cr) for cr, _ in failed_crs)
                 )
-                
-                relationship_nodes_queue.put(
-                    pcm.relationship_nodes_handler(thread_page, cr, text_contents)
-                )
-        
-                i += 1
-            
-            for element in logs:
-                glogs.put(_make_serializable(element))
 
         except Exception as e:
-            glogs.put(
-                f"Exception Occurred ({e.__class__.__name__})",
-                f"{traceback.format_exc()}\n\n{e}",
+            logs.append(
+                f"{_timestamp()} -- Exception Occurred "
+                f"({e.__class__.__name__}): {e}\n{traceback.format_exc()}"
             )
             raise
 
         finally:
+            if glogs is not None:
+                for element in logs:
+                    glogs.put(_make_serializable(element))
+
             if thread_page:
-                thread_page.close()
-                del thread_page
-            
+                try:
+                    thread_page.close()
+                except Exception:
+                    pass
+
             if thread_context:
-                thread_context.close()
-                del thread_context
-            
+                # Persist refreshed cookies so the next sequential batch does
+                # not reuse an older session id from the login step.
+                if state_path:
+                    try:
+                        thread_context.storage_state(path=state_path)
+                    except Exception:
+                        pass
+                try:
+                    thread_context.close()
+                except Exception:
+                    pass
+
             if browser:
-                browser.close()
-                del browser
-            
-            if thread_playwright_instance:
-                thread_playwright_instance.stop()
-                del thread_playwright_instance
-            
-            stop_Event.set()
+                try:
+                    browser.close()
+                except Exception:
+                    pass
 
 
 # def itsm_job_starter(df: pd.DataFrame, runtime:dict, logs: list, timestamp_fn: Callable, user_email: str, task:dict) -> list:
@@ -597,42 +649,81 @@ def itsm_job_starter(df: pd.DataFrame, runtime, logs, timestamp_fn, user_email, 
 
     logs.append(f"Created {len(batches)} batches from {unique_crs_in_df.size} CRs")
 
-    session_created = False
-    max_attempts = 3
-    attempt = 0
     session_file = pcm.get_itsm_session_file_path(runtime)
+    batch_failures = []
 
-    while not session_created and attempt < max_attempts:
-        attempt += 1
-        logs.append(f"Session creation attempt {attempt}/{max_attempts} ---- {timestamp_fn()}")
-        session_created, logs = pcm.session_maker(
-            logs, task, False, runtime, timestamp_fn, user_email
+    # Hold the account lock for the whole login -> work -> logout cycle. Two
+    # runs for the same ITSM account would otherwise share one BMC Remedy
+    # session and invalidate each other's search form.
+    account_label = (
+        runtime.get("username") or user_email or "shared ITSM account"
+    )
+    logs.append(
+        f"Waiting for the ITSM session lock ({account_label}) "
+        f"---- {timestamp_fn()}"
+    )
+    with pcm.itsm_account_lock(user_email):
+        logs.append(
+            f"ITSM session lock acquired ({account_label}) "
+            f"---- {timestamp_fn()}"
         )
+        session_created = False
+        max_attempts = 3
+        attempt = 0
 
-    if not session_created:
-        logs.append(f"Failed to create ITSM session after {max_attempts} attempts.")
-        # Reset flags so the iframe closes
-        runtime["password_required"] = False
-        runtime["otp_required"] = False
-        runtime["status"] = "Failed"
+        try:
+            while not session_created and attempt < max_attempts:
+                attempt += 1
+                logs.append(f"Session creation attempt {attempt}/{max_attempts} ---- {timestamp_fn()}")
+                session_created, logs = pcm.session_maker(
+                    logs, task, False, runtime, timestamp_fn, user_email
+                )
+
+            if not session_created:
+                logs.append(f"Failed to create ITSM session after {max_attempts} attempts.")
+                # Reset flags so the iframe closes
+                runtime["password_required"] = False
+                runtime["otp_required"] = False
+                runtime["status"] = "Failed"
+                raise CustomException(
+                    "ITSM Session Creation Failed",
+                    f"Could not create session after {max_attempts} attempts."
+                )
+
+            # Sequential on purpose: every batch reuses the one Remedy session
+            # created above. Parallel contexts made the shared search box
+            # read-only and aborted unrelated batches.
+            for batch_number, batch in enumerate(batches, start=1):
+                logs.append(
+                    f"Processing ITSM batch {batch_number}/{len(batches)} "
+                    f"({len(batch)} CRs) ---- {timestamp_fn()}"
+                )
+                try:
+                    itsm_thread_task(batch, session_file)
+                except Exception as exc:
+                    batch_failures.append((batch_number, exc))
+                    logs.append(
+                        f"ITSM batch {batch_number}/{len(batches)} failed: "
+                        f"{type(exc).__name__}: {exc}"
+                    )
+        finally:
+            # Always release the ITSM session, even when a batch failed, so the
+            # next run for this account starts from a clean login.
+            try:
+                if session_created or os.path.exists(session_file):
+                    pcm.session_breaker(runtime=runtime)
+            finally:
+                if glogs is not None:
+                    while not glogs.empty():
+                        logs.append(glogs.get())
+
+    if batch_failures:
+        failed_numbers = ", ".join(str(number) for number, _ in batch_failures)
         raise CustomException(
-            "ITSM Session Creation Failed",
-            f"Could not create session after {max_attempts} attempts."
+            "ITSM Batch Failed",
+            f"{len(batch_failures)} of {len(batches)} ITSM batch(es) failed "
+            f"(batch {failed_numbers}). See the task log for details."
         )
-
-    with ThreadPoolExecutor(max_workers=5) as executor:
-        futures = [
-            executor.submit(itsm_thread_task, batch, session_file)
-            for batch in batches
-        ]
-        for future in futures:
-            future.result()
-
-    pcm.session_breaker(runtime=runtime)
-
-    # Drain glogs (your original code has a bug: while glogs.is_empty() is wrong)
-    while not glogs.empty():
-        logs.append(glogs.get())
 
     return logs
 

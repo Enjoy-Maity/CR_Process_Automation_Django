@@ -2,12 +2,15 @@ import json
 import os
 import threading
 import tempfile
+import time
 from contextlib import nullcontext
 from datetime import timedelta
+from queue import Queue
 from threading import Event
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from types import SimpleNamespace
+import pandas as pd
 
 from db_backend import POSTGRESQL, SQLITE, normalise_backend, resolve_backend
 from django.test import RequestFactory, SimpleTestCase
@@ -17,8 +20,10 @@ from dashboard import views
 from dashboard.apps import reconcile_stale_task_runs
 from dashboard.Night_Execution import views as night_views
 from dashboard.Region_CRs import views as region_views
+from dashboard.exceptions import CustomException
 from dashboard.forms import PasswordAuthForm, TwoFactorAuthForm
 from dashboard.middleware import SessionIdleTimeoutMiddleware
+from dashboard.task_modules.cr_hygiene_checks import tasks as task2
 from dashboard.task_modules.dependencies import playwright_common_methods_ as pcm
 from dashboard.utils.niam_region import region_from_node_text
 from dashboard.utils.selected_regions import (
@@ -86,6 +91,171 @@ class AuthRoutingTests(SimpleTestCase):
                     pcm.get_itsm_session_file_path({"run_key": "bad/key!123"}),
                     os.path.join(root, "itsm_session_badkey123.json"),
                 )
+
+
+class ItsmAccountLockTests(SimpleTestCase):
+    """One BMC Remedy session may only be used by one run at a time."""
+
+    def test_same_account_is_serialised(self):
+        order = []
+        first_has_lock = threading.Event()
+        second_attempting = threading.Event()
+        release_first = threading.Event()
+
+        def first():
+            with pcm.itsm_account_lock("Shared.User@Example.com"):
+                order.append("first-enter")
+                first_has_lock.set()
+                release_first.wait(5)
+                order.append("first-exit")
+
+        def second():
+            first_has_lock.wait(5)
+            second_attempting.set()
+            with pcm.itsm_account_lock("shared.user@example.com"):
+                order.append("second-enter")
+
+        first_thread = threading.Thread(target=first)
+        second_thread = threading.Thread(target=second)
+        first_thread.start()
+        second_thread.start()
+
+        self.assertTrue(second_attempting.wait(5))
+        time.sleep(0.1)
+        self.assertEqual(order, ["first-enter"])
+
+        release_first.set()
+        first_thread.join(5)
+        second_thread.join(5)
+        self.assertEqual(order, ["first-enter", "first-exit", "second-enter"])
+
+    def test_itsm_session_lost_detects_closed_page_and_microsoft_redirect(self):
+        page = MagicMock()
+        page.is_closed.return_value = True
+        self.assertTrue(pcm.itsm_session_lost(page))
+
+        page.is_closed.return_value = False
+        page.url = "https://login.microsoftonline.com/common/oauth2/authorize"
+        self.assertTrue(pcm.itsm_session_lost(page))
+
+        page.url = "https://ticketing-in.example.com/arsys/forms/change"
+        self.assertFalse(pcm.itsm_session_lost(page))
+
+    def test_different_accounts_do_not_block_each_other(self):
+        barrier = threading.Barrier(2)
+        errors = []
+
+        def worker(email):
+            try:
+                with pcm.itsm_account_lock(email):
+                    barrier.wait(5)
+            except Exception as exc:  # BrokenBarrierError means the lock blocked
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=worker, args=(email,))
+            for email in ("first@example.com", "second@example.com")
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(5)
+
+        self.assertEqual(errors, [])
+
+
+class RunRegistryAtomicityTests(SimpleTestCase):
+    """Starting the same (user, task) twice must not replace the live run."""
+
+    USER_ID = 9941
+    TASK_ID = 2
+
+    def tearDown(self):
+        RUN_REGISTRY.clear(self.USER_ID, self.TASK_ID)
+
+    def test_begin_if_idle_rejects_second_active_run(self):
+        first = RUN_REGISTRY.begin_if_idle(self.USER_ID, self.TASK_ID, {"Running"})
+        self.assertIsNotNone(first)
+        self.assertEqual(first["status"], "Running")
+
+        self.assertIsNone(
+            RUN_REGISTRY.begin_if_idle(self.USER_ID, self.TASK_ID, {"Running"})
+        )
+
+        first["status"] = "Completed"
+        second = RUN_REGISTRY.begin_if_idle(self.USER_ID, self.TASK_ID, {"Running"})
+        self.assertIsNotNone(second)
+        self.assertIsNot(first, second)
+
+
+class Task2BatchIsolationTests(SimpleTestCase):
+    """A failed ITSM batch must not skip the remaining batches or leak login."""
+
+    def test_batches_run_sequentially_and_continue_after_failure(self):
+        calls = []
+        worker_threads = set()
+
+        def fake_batch_worker(batch, session_file=None):
+            worker_threads.add(threading.get_ident())
+            calls.append(("start", tuple(batch)))
+            if batch[0] == "CRQ-1":
+                raise RuntimeError("read-only search box")
+            calls.append(("done", tuple(batch)))
+
+        logs = []
+        runtime = {"run_key": "task2-test-run", "status": "Running"}
+        task = {"name": "CR Hygiene Checks"}
+        df = pd.DataFrame({"CR No": ["CRQ-1", "CRQ-2", "CRQ-3"]})
+
+        task2.glogs = Queue()
+        try:
+            with (
+                patch.object(
+                    task2.pcm,
+                    "get_itsm_session_file_path",
+                    return_value=os.path.join(
+                        tempfile.gettempdir(), "task2-test-session.json"
+                    ),
+                ),
+                patch.object(
+                    task2.pcm,
+                    "session_maker",
+                    side_effect=lambda logs, *args, **kwargs: (True, logs),
+                ),
+                patch.object(task2.pcm, "session_breaker") as breaker,
+                patch.object(
+                    task2, "itsm_thread_task", side_effect=fake_batch_worker
+                ),
+                patch.object(
+                    task2.bm,
+                    "main_method",
+                    return_value=(
+                        True,
+                        [["CRQ-1"], ["CRQ-2"], ["CRQ-3"]],
+                        logs,
+                    ),
+                ),
+            ):
+                with self.assertRaises(CustomException) as raised:
+                    task2.itsm_job_starter(
+                        df, runtime, logs, lambda: "now", "user@example.com", task
+                    )
+        finally:
+            task2.glogs = None
+
+        self.assertEqual(raised.exception.title, "ITSM Batch Failed")
+        self.assertEqual(
+            calls,
+            [
+                ("start", ("CRQ-1",)),
+                ("start", ("CRQ-2",)),
+                ("done", ("CRQ-2",)),
+                ("start", ("CRQ-3",)),
+                ("done", ("CRQ-3",)),
+            ],
+        )
+        self.assertEqual(len(worker_threads), 1)
+        breaker.assert_called_once_with(runtime=runtime)
 
 
 class ConcurrentAuthSubmissionTests(SimpleTestCase):

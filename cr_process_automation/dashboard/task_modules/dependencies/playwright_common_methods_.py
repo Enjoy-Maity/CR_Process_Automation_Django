@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import time
+from contextlib import contextmanager
 import pandas as pd
 from io import StringIO
 import traceback
@@ -640,6 +641,40 @@ def get_itsm_session_file_path(runtime_or_key=None) -> str:
     )
     os.makedirs(os.path.dirname(session_path), exist_ok=True)
     return session_path
+
+
+# One BMC Remedy session per account. Playwright contexts created from the same
+# storage-state file share the same server-side JSESSIONID, so two runs using
+# the same ITSM login (or several batch workers inside one run) can reset each
+# other's search form and leave it read-only. This registry serialises the whole
+# login -> work -> logout cycle for an account while different accounts keep
+# running in parallel.
+_ITSM_ACCOUNT_LOCKS: Dict[str, threading.RLock] = {}
+_ITSM_ACCOUNT_LOCKS_GUARD = threading.Lock()
+
+
+def itsm_session_lost(page: Page) -> bool:
+    """True when the ITSM page is closed or sent back to Microsoft sign-in."""
+    try:
+        return page.is_closed() or _on_microsoft_sign_in(page)
+    except Exception:
+        return True
+
+
+@contextmanager
+def itsm_account_lock(user_email: str | None):
+    """Serialise ITSM browser work for one account (case-insensitive).
+
+    Callers must hold the lock for the complete session lifecycle, not just the
+    login, otherwise another run can reuse the same Remedy session while the
+    first is still searching. Accounts without an email share one conservative
+    fallback lock.
+    """
+    key = str(user_email or "").strip().lower() or "__shared_itsm_account__"
+    with _ITSM_ACCOUNT_LOCKS_GUARD:
+        lock = _ITSM_ACCOUNT_LOCKS.setdefault(key, threading.RLock())
+    with lock:
+        yield lock
 
 
 def call_with_modal_ack(func, *args, max_retries=3, **kwargs):
@@ -2592,14 +2627,38 @@ def handle_authenticator(
 
 def search_for_cr(page: Page, cr: str, logs: list):
     logs.append(f"{_timestamp()} -- Starting the Search for the CR: '{cr}'")
-    page.locator(
+    new_search = page.locator(
         "//div[@arid='304255502']/div/div/table[@class='Toolbar']/tbody/tr/td[@class='TBGroup TBGroup1']/a[@class='newsearch btn btn3d tbbtn']/span"
-    ).click()
+    )
+    search_box = page.locator(
+        "//div[@class='PageBody pbChrome']/div[@id='WIN_3_303683700']/fieldset[@class=' pnl ']/div[@arwindowid='3']/textarea[@class='text sr ' and @id= 'arid_WIN_3_1000000182']"
+    )
+
+    # BMC Remedy marks the search box read-only while the search pane is
+    # initialising or while another session owns the form. Click "New Search"
+    # and wait for it to become editable instead of burning the full fill
+    # timeout on a read-only field.
+    last_error = None
+    for attempt in range(1, 3):
+        new_search.click()
+        try:
+            expect(search_box).to_be_editable(timeout=15000)
+            break
+        except TimeoutError as exc:
+            last_error = exc
+            logs.append(
+                f"{_timestamp()} -- ITSM search field stayed read-only after "
+                f"'New Search' (attempt {attempt}/2) for CR '{cr}'"
+            )
+            page.wait_for_timeout(1000)
+    else:
+        raise RuntimeError(
+            f"ITSM search field stayed read-only for CR '{cr}' at {page.url}. "
+            "Another ITSM session may still be open for this account."
+        ) from last_error
 
     # Adding the CR to the search field
-    page.locator(
-        "//div[@class='PageBody pbChrome']/div[@id='WIN_3_303683700']/fieldset[@class=' pnl ']/div[@arwindowid='3']/textarea[@class='text sr ' and @id= 'arid_WIN_3_1000000182']"
-    ).fill(cr)
+    search_box.fill(cr)
 
     page.locator(
         "//div[@id='WIN_0_304255502' and @arid='304255502']/div[@id='FormApp']/div[@id='Toolbar' and @arwindowid='3']/table[@class='Toolbar']/tbody/tr/td[@class='TBGroup TBGroup0']/a[@arwindowid='3']/div[@id = 'TBsearchsavechanges' and text()='Search']"
@@ -2806,14 +2865,17 @@ def navigate_to_change_management(page:Page):
         '//div/img[@id="reg_img_304316340" and @artxt="Show Application List"]'
     ).click()
 
-    while True:
-        if page.locator(
-            "//div[@class='root root_menu' and @arid='app1600']",
-            has_text="Change Management",
-        ).is_visible():
-            break
-        else:
-            page.wait_for_timeout(1000)
+    deadline = time.time() + 60
+    while not page.locator(
+        "//div[@class='root root_menu' and @arid='app1600']",
+        has_text="Change Management",
+    ).is_visible():
+        if time.time() > deadline:
+            raise TimeoutError(
+                "Change Management did not appear in the ITSM application "
+                "list within 60s"
+            )
+        page.wait_for_timeout(1000)
 
     page.locator(
         "//div[@class='root root_menu' and @arid='app1600']",
