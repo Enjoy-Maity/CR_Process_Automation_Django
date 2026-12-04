@@ -133,8 +133,20 @@ function getStatusCellClass(column, value) {
     if (!STATUS_HIGHLIGHT_COLUMNS.includes(column)) return '';
     const normalized = String(value ?? '').trim().toLowerCase();
 
-    if (normalized === 'successful') return 'status-cell-success';
-    if (normalized === 'unsuccessful') return 'status-cell-unsuccessful';
+    // Task writers store "Success"/"Unsuccess"/"Failed"; older rows may use
+    // the longer forms, so accept both spellings.
+    if (normalized === 'success' || normalized === 'successful') {
+        return 'status-cell-success';
+    }
+    if (
+        normalized === 'unsuccess' ||
+        normalized === 'unsuccessful' ||
+        normalized === 'fail' ||
+        normalized === 'failed' ||
+        normalized === 'failure'
+    ) {
+        return 'status-cell-unsuccessful';
+    }
     if (normalized === 'pending') return 'status-cell-pending';
     if (!normalized) return '';
     return 'status-cell-unsuccessful';

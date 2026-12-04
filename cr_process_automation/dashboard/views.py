@@ -747,9 +747,9 @@ def region_lock_status(request):
 def region_selection(request):
     """Read or replace the persisted region selection for this session.
 
-    Only the CR Planning checkboxes call POST. Locks are acquired/released
-    separately, so closing a tab or losing a lock never clears the selection;
-    logout (explicit or idle) flushes the session and clears it.
+    CR Planning checkboxes and the Region CRs region tabs call POST. Locks are
+    acquired/released separately, so closing a tab or losing a lock never clears
+    the selection; logout (explicit or idle) flushes the session and clears it.
     """
     if request.method == "GET":
         return JsonResponse({
@@ -4276,6 +4276,7 @@ def fetch_niam_template_data(request):
         columns_meta = _niam_template_columns()
         columns = [c["name"] for c in columns_meta]
 
+        locks = _region_lock_map(request.user)
         rows = []
         for obj in sorted(qs, key=_niam_table_order):
             d = model_to_dict(obj)
@@ -4283,10 +4284,16 @@ def fetch_niam_template_data(request):
             row.update({name: d.get(name) for name in columns})
             # NIAM rows have no DB region column: derive it from node details
             # (with the CR's region as a fallback) and mark only rows in the
-            # user's persisted selection as editable.
+            # user's persisted selection as editable. A selected region is still
+            # read-only while another user holds its temporary lock.
             row_region = region_for_niam_row(obj)
+            lock_info = locks.get(row_region) or {}
+            locked_by_other = bool(lock_info.get("locked")) and not lock_info.get("mine")
             row["region"] = row_region
-            row["editable"] = region_is_selected(request, row_region)
+            row["editable"] = (
+                region_is_selected(request, row_region) and not locked_by_other
+            )
+            row["locked_by"] = lock_info.get("by", "") if locked_by_other else ""
             # Datetime columns are returned as naive IST wall-clock strings —
             # the same values the RITM workbook holds, without any timezone.
             for field in NIAM_DATETIME_FIELDS:
@@ -4306,6 +4313,7 @@ def fetch_niam_template_data(request):
             "options": _niam_dropdown_config()["options"],
             "can_edit": _user_can_edit_region_crs(request.user),
             "selected_regions": get_selected_regions(request),
+            "locks": locks,
             "rows": rows,
             "count": len(rows),
             "range": used_range,
@@ -4556,6 +4564,11 @@ def save_niam_template_changes(request):
             status=403,
         )
 
+    lock_conflicts = {
+        conflict["region"]: conflict["locked_by"]
+        for conflict in _locked_by_others(request.user, selected_regions)
+    }
+
     try:
         payload = json.loads(request.body.decode("utf-8") or "{}")
     except (ValueError, UnicodeDecodeError):
@@ -4612,6 +4625,16 @@ def save_niam_template_changes(request):
                     "This row belongs to an unselected region"
                     + (f" ({row_region})" if row_region else "")
                     + ". Select it on CR Planning first."
+                ),
+            })
+            continue
+
+        if row_region in lock_conflicts:
+            errors.append({
+                "row": idx,
+                "message": (
+                    "This row's region is currently locked by "
+                    f"{lock_conflicts[row_region]}."
                 ),
             })
             continue

@@ -487,10 +487,11 @@ class RegionReadOnlyEnforcementTests(SimpleTestCase):
         )
         request.user = self.user
         request.session = {"selected_regions": ["north"]}
-        active_row = SimpleNamespace(pk=7, region="east")
+        active_row = SimpleNamespace(pk=7, region="east", circle="WB")
 
         with patch.object(region_views, "_user_can_edit_region_crs", return_value=True), \
                 patch.object(region_views.transaction, "atomic", return_value=nullcontext()), \
+                patch("dashboard.views._locked_by_others", return_value=[]), \
                 patch.object(region_views.MasterCRDatabase, "objects") as objects:
             objects.using.return_value.select_for_update.return_value\
                 .filter.return_value.first.return_value = active_row
@@ -500,6 +501,173 @@ class RegionReadOnlyEnforcementTests(SimpleTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(body["ok"])
         self.assertIn("unselected region", body["errors"][0]["message"])
+
+    def test_region_cr_save_rejects_row_locked_by_another_user(self):
+        request = self.factory.post(
+            "/region-crs/save/",
+            data=json.dumps({
+                "changes": [{"id": 8, "fields": {"activity_status": "Completed"}}]
+            }),
+            content_type="application/json",
+        )
+        request.user = self.user
+        request.session = {"selected_regions": ["north"]}
+        active_row = SimpleNamespace(pk=8, region="north", circle="DL")
+
+        with patch.object(region_views, "_user_can_edit_region_crs", return_value=True), \
+                patch.object(region_views.transaction, "atomic", return_value=nullcontext()), \
+                patch(
+                    "dashboard.views._locked_by_others",
+                    return_value=[{"region": "north", "locked_by": "Karan"}],
+                ), \
+                patch.object(region_views.MasterCRDatabase, "objects") as objects:
+            objects.using.return_value.select_for_update.return_value\
+                .filter.return_value.first.return_value = active_row
+            response = region_views.save_region_cr_details(request)
+
+        body = json.loads(response.content)
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(body["ok"])
+        self.assertIn("locked by Karan", body["errors"][0]["message"])
+
+    def test_region_cr_save_allows_unassigned_row_without_selection(self):
+        request = self.factory.post(
+            "/region-crs/save/",
+            data=json.dumps({
+                "changes": [{
+                    "id": 9,
+                    "fields": {"region": "north", "circle": "DL"},
+                }]
+            }),
+            content_type="application/json",
+        )
+        request.user = SimpleNamespace(
+            id=9202, is_authenticated=True, role="Executor"
+        )
+        request.session = {}
+        active_row = SimpleNamespace(
+            pk=9,
+            region="",
+            circle="",
+            cr_no="CR0009",
+            niam_ticket_required="No",
+            execution_date=None,
+        )
+        new_row = SimpleNamespace(
+            pk=None,
+            id=None,
+            is_active=True,
+            cr_no="CR0009",
+            niam_ticket_required="No",
+            execution_date=None,
+            save=MagicMock(),
+        )
+
+        with patch.object(
+            region_views, "_user_can_edit_region_crs", return_value=False
+        ), patch.object(
+            region_views.transaction, "atomic", return_value=nullcontext()
+        ), patch(
+            "dashboard.views._locked_by_others", return_value=[]
+        ), patch(
+            "dashboard.Region_CRs.views.copy.deepcopy", return_value=new_row
+        ), patch.object(
+            region_views, "_trigger_replica_sync_on_commit"
+        ) as sync, patch.object(region_views.MasterCRDatabase, "objects") as objects:
+            objects.using.return_value.select_for_update.return_value\
+                .filter.return_value.first.return_value = active_row
+            objects.using.return_value.filter.return_value.update\
+                .return_value = 1
+            response = region_views.save_region_cr_details(request)
+
+        body = json.loads(response.content)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(body["ok"])
+        new_row.save.assert_called_once()
+        sync.assert_called_once()
+
+    def test_region_cr_save_allows_partially_assigned_row_for_any_user(self):
+        request = self.factory.post(
+            "/region-crs/save/",
+            data=json.dumps({
+                "changes": [{"id": 10, "fields": {"circle": "DL"}}]
+            }),
+            content_type="application/json",
+        )
+        request.user = SimpleNamespace(
+            id=9203, is_authenticated=True, role="Executor"
+        )
+        request.session = {}
+        active_row = SimpleNamespace(
+            pk=10,
+            region="north",
+            circle="",
+            cr_no="CR0010",
+            niam_ticket_required="No",
+            execution_date=None,
+        )
+        new_row = SimpleNamespace(
+            pk=None,
+            id=None,
+            is_active=True,
+            cr_no="CR0010",
+            niam_ticket_required="No",
+            execution_date=None,
+            save=MagicMock(),
+        )
+
+        with patch.object(
+            region_views, "_user_can_edit_region_crs", return_value=False
+        ), patch.object(
+            region_views.transaction, "atomic", return_value=nullcontext()
+        ), patch(
+            "dashboard.views._locked_by_others",
+            return_value=[{"region": "north", "locked_by": "Karan"}],
+        ), patch(
+            "dashboard.Region_CRs.views.copy.deepcopy", return_value=new_row
+        ), patch.object(
+            region_views, "_trigger_replica_sync_on_commit"
+        ), patch.object(region_views.MasterCRDatabase, "objects") as objects:
+            objects.using.return_value.select_for_update.return_value\
+                .filter.return_value.first.return_value = active_row
+            objects.using.return_value.filter.return_value.update\
+                .return_value = 1
+            response = region_views.save_region_cr_details(request)
+
+        body = json.loads(response.content)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(body["ok"])
+        new_row.save.assert_called_once()
+
+    def test_region_cr_save_rejects_assigned_row_for_non_role_user(self):
+        request = self.factory.post(
+            "/region-crs/save/",
+            data=json.dumps({
+                "changes": [{"id": 11, "fields": {"activity_status": "Completed"}}]
+            }),
+            content_type="application/json",
+        )
+        request.user = SimpleNamespace(
+            id=9204, is_authenticated=True, role="Executor"
+        )
+        request.session = {}
+        active_row = SimpleNamespace(pk=11, region="north", circle="DL")
+
+        with patch.object(
+            region_views, "_user_can_edit_region_crs", return_value=False
+        ), patch.object(
+            region_views.transaction, "atomic", return_value=nullcontext()
+        ), patch(
+            "dashboard.views._locked_by_others", return_value=[]
+        ), patch.object(region_views.MasterCRDatabase, "objects") as objects:
+            objects.using.return_value.select_for_update.return_value\
+                .filter.return_value.first.return_value = active_row
+            response = region_views.save_region_cr_details(request)
+
+        body = json.loads(response.content)
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(body["ok"])
+        self.assertIn("region and circle", body["errors"][0]["message"])
 
     def test_niam_save_rejects_unselected_row(self):
         request = self.factory.post(
@@ -521,6 +689,8 @@ class RegionReadOnlyEnforcementTests(SimpleTestCase):
             return_value={},
         ), patch(
             "dashboard.views.region_for_niam_row", return_value="east"
+        ), patch(
+            "dashboard.views._locked_by_others", return_value=[]
         ), patch("dashboard.models.NIAMTicketGenerationTable.objects") as objects:
             objects.filter.return_value = [
                 SimpleNamespace(pk=12, sr_or_change_number="CR0001", node_name="N1")
@@ -531,6 +701,50 @@ class RegionReadOnlyEnforcementTests(SimpleTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(body["ok"])
         self.assertIn("unselected region", body["errors"][0]["message"])
+
+    def test_niam_save_rejects_row_locked_by_another_user(self):
+        request = self.factory.post(
+            "/niam/save/",
+            data=json.dumps({
+                "date": "2026-11-27",
+                "rows": [{"id": 13, "access_type": "READWRITE"}],
+            }),
+            content_type="application/json",
+        )
+        request.user = self.user
+        request.session = {"selected_regions": ["north"]}
+        stored_row = SimpleNamespace(
+            pk=13,
+            sr_or_change_number="CR0001",
+            node_name="N1",
+            request_ip="",
+            requested_for_email="",
+            activity_name="",
+            project_name="",
+            request_for="",
+            domain="",
+            access_type="",
+        )
+
+        with patch(
+            "dashboard.Region_CRs.views._user_can_edit_region_crs",
+            return_value=True,
+        ), patch(
+            "dashboard.task_modules.dependencies.extra_dependencies.niam_dropdown_options",
+            return_value={},
+        ), patch(
+            "dashboard.views.region_for_niam_row", return_value="north"
+        ), patch(
+            "dashboard.views._locked_by_others",
+            return_value=[{"region": "north", "locked_by": "Karan"}],
+        ), patch("dashboard.models.NIAMTicketGenerationTable.objects") as objects:
+            objects.using.return_value.filter.return_value = [stored_row]
+            response = views.save_niam_template_changes(request)
+
+        body = json.loads(response.content)
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(body["ok"])
+        self.assertIn("locked by Karan", body["errors"][0]["message"])
 
 
 class DatabaseBackendSelectionTests(SimpleTestCase):

@@ -33,7 +33,7 @@ All routes are registered in `dashboard/urls.py`; the menu labels come from `das
 | `/home/` | CR Planning | Select a **night date** and one or more regions; run tasks 1–5, watch status/logs, and download shared artefacts. |
 | `/night-execution/` | Night Execution | Select the **execution date**, fetch CRs assigned to the logged-in user, and start per-CR buttons: Automation Template, Activity HC, Activity CLI, CR Implementation Task, CR Closure. |
 | `/night-spoc/` | Night-SPOC | Intentionally blank for now. |
-| `/region-crs/` | Region CRs | Fetch/save CR rows by **execution date** and region. Save permission is limited to Admin, Validator, and Night-SPOC roles. Clicking a region tab selects that region and makes its rows editable. |
+| `/region-crs/` | Region CRs | Fetch/save CR rows by **execution date** and region. Save permission is limited to Admin, Validator, and Night-SPOC roles, except rows missing region/circle, which any logged-in user can edit until both values are saved. Clicking a region tab selects that region and makes its rows editable. |
 | `/cr_wise_status/` | CR-Wise Status | Fetch a status table by **execution date** (PAN-INDIA). |
 | `/cr_history/` | CR History | Fetch by execution date or 1/3/6-month ranges (PAN-INDIA); supports download. |
 | `/niam-template-db/` | NIAM Template Database | Fetch CRs (task 8), view/edit NIAM rows, download the RITM Input template, and raise NIAM tickets (task 9). |
@@ -116,8 +116,8 @@ Defined in `dashboard/views.py`.
 - These pages use the **execution date** directly.
 - Night Execution filters active `MasterCRDatabase` rows by `activity_executor` matching the logged-in user's employee name, username, or full name **and** by the persisted region selection. Statuses/task buttons reject CRs outside that selection.
 - CR-Wise Status and CR History are read-only but also filter rows server-side to the persisted selection, including exports.
-- Region CRs and NIAM Template Database share the same edit-role check (`Admin`, `Validator`, `Night-SPOC`) and additionally mark unselected-region rows read-only.
-- On Region CRs, the region tabs drive editability: clicking **North/West/East/South** selects that region (writing the same persisted session selection as CR Planning) and turns its rows into editable controls. Unselected regions stay muted and read-only, and the Save button stays disabled until at least one region is selected.
+- Region CRs and NIAM Template Database share the same edit-role check (`Admin`, `Validator`, `Night-SPOC`) and additionally mark unselected-region rows read-only. Exception: Region CRs rows missing region or circle are editable by any logged-in user until both values are saved.
+- On Region CRs, the region tabs drive editability: clicking **North/West/East/South** acquires that region's lock, writes the same persisted session selection as CR Planning, and turns its rows into editable controls. A tab whose region is locked by another user stays muted/read-only and shows the holder. Unselected regions stay muted and read-only. The Save button is enabled when at least one loaded row is editable — a selected unlocked region or a row missing region/circle.
 - Region CR saves can rebuild `SelectedDateTable` for affected execution dates and renumber NIAM rows.
 
 ## 6. Region locks and shared artefacts
@@ -129,6 +129,7 @@ Defined in `dashboard/views.py`.
 - TTL is `REGION_LOCK_TTL_SECONDS = 120`.
 - `region_locks.js` polls status every `3000` ms and renews the selected regions on each heartbeat. Locks are released on uncheck, page unload, or logout; expired rows are purged lazily. Heartbeats are real activity and keep the session alive.
 - Another user's region checkbox is disabled and shows the holder's full name or username. If the region is still in your saved selection it remains checked, so losing a lock does not silently clear the selection.
+- Region CRs and NIAM use the same heartbeat: a selected region whose lock is held by another user renders read-only there too. Clicking a locked Region CRs tab is refused until the holder releases it or the TTL expires.
 - `start_task()` rechecks conflicts and rejects the start with title `Region Locked` if any selected region is held by someone else.
 - Acquire is transactional (`select_for_update` plus an `IntegrityError` retry) so simultaneous selections of the same region cannot both win.
 
@@ -292,7 +293,7 @@ Configuration is read from the process environment or `cr_process_automation/das
 | Symptom | Check |
 | --- | --- |
 | Region checkbox disabled with another user's name | The holder owns the lock. Wait for the 120 s TTL to expire or ask the holder to uncheck/close the page/log out. Your saved selection is not cleared by this. |
-| Save Changes disabled / rows read-only | The row's region is not in your persisted selection. Click that region's tab on the Region CRs page (or check it on CR Planning) to make its rows editable; an empty selection means no region is editable. |
+| Save Changes disabled / rows read-only | The row's region is not in your persisted selection, or another user holds its region lock. Select/click the region on CR Planning or Region CRs; a locked tab shows the holder and stays read-only until released. Rows missing region or circle are the exception: any logged-in user can edit them until both values are saved. An empty selection means no assigned region is editable. |
 | Task start fails with `Region Locked` | A selected region was acquired by someone else between selection and start. Refresh and reselect. |
 | Status stays `Pending` but files exist | The selected regions must all have the expected artefact. Check the per-region folder and `.task_status/<task>/<date>/<region>.json`. A `Running` marker reduces to `Pending`. |
 | Download button hidden | Download requires the artefact in **every** selected region folder, not just one. Verify the task-owned date label (`%d-%b-%y` vs `%d_%b_%Y`). |

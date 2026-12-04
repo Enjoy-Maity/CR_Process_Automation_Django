@@ -1,4 +1,5 @@
 {% extends 'dashboard/base_module.html' %}
+{% load static %}
 {% block module_content %}
 {% csrf_token %}
 <div class="content-card compact-content-card">
@@ -57,6 +58,8 @@ const NIAM_OPTIONS = NIAM_EDITABLE_CONFIG.options || {};
 
 // Tracks the period currently shown (used by "Download Template").
 let currentPeriod = { date: null, range: null };
+let LAST_NIAM_PARAMS = null;
+let LAST_NIAM_LOCK_SIGNATURE = null;
 
 function escapeHtml(text) {
     if (text === null || text === undefined) return '';
@@ -122,7 +125,9 @@ function buildEditableCell(field, value, row) {
 
     if (!CAN_EDIT_NIAM || !row || !row.editable) {
         select.disabled = true;
-        td.title = 'Region not selected - read-only';
+        td.title = (row && row.locked_by)
+            ? 'Region in use by ' + row.locked_by + ' - read-only'
+            : 'Region not selected - read-only';
     }
     td.appendChild(select);
     return td;
@@ -168,7 +173,11 @@ function renderNiamTable(data) {
             } else {
                 const td = document.createElement('td');
                 td.innerHTML = escapeHtml(row[name] ?? '');
-                if (!row.editable) td.title = 'Region not selected - read-only';
+                if (!row.editable) {
+                    td.title = row.locked_by
+                        ? 'Region in use by ' + row.locked_by + ' - read-only'
+                        : 'Region not selected - read-only';
+                }
                 tr.appendChild(td);
             }
         });
@@ -200,6 +209,7 @@ function selectedNiamDate() {
 }
 
 function loadNiam(params) {
+    LAST_NIAM_PARAMS = Object.assign({}, params);
     const search = new URLSearchParams(params);
     fetch(FETCH_NIAM_URL + '?' + search.toString())
         .then(res => res.json())
@@ -480,6 +490,33 @@ document.getElementById('niam_generate_ticket_btn').addEventListener('click', fu
         });
 });
 
+// The shared heartbeat reads this to renew/release this page's region locks.
+// Read-only roles must not hold locks they cannot use.
+window.getRegionLockRegions = function () {
+    return CAN_EDIT_NIAM ? Array.from(SELECTED_REGIONS) : [];
+};
+
+function niamLockConflictSignature(locks) {
+    return Array.from(SELECTED_REGIONS)
+        .sort()
+        .map(function (region) {
+            const info = (locks && locks[region]) || {};
+            const lockedByOther = !!info.locked && !info.mine;
+            return region + ':' + (lockedByOther ? (info.by || 'other') : '');
+        })
+        .join('|');
+}
+
+document.addEventListener('region-locks:updated', function (event) {
+    const locks = (event.detail && event.detail.locks) || {};
+    const signature = niamLockConflictSignature(locks);
+    if (signature === LAST_NIAM_LOCK_SIGNATURE) return;
+    LAST_NIAM_LOCK_SIGNATURE = signature;
+    if (!LAST_NIAM_PARAMS) return;
+    setNiamStatus('Region lock changed; refreshing the table...');
+    loadNiam(LAST_NIAM_PARAMS);
+});
+
 // Render DB column skeleton on page load (before any fetch).
 renderNiamSkeleton(NIAM_COLUMNS);
 setSaveEnabled(false);
@@ -488,4 +525,5 @@ if (!CAN_EDIT_NIAM || !SELECTED_REGIONS.size) {
     if (saveBtn) saveBtn.style.display = 'none';
 }
 </script>
+<script src="{% static 'dashboard/js/region_locks.js' %}"></script>
 {% endblock %}

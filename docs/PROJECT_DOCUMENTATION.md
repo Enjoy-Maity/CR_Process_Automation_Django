@@ -124,13 +124,19 @@ Related documents:
   returning to CR Planning.
 - **Region locks:** `RegionLock` with a 120-second TTL and heartbeat prevents two
   users running the same region. A lock is temporary concurrency state; losing or
-  releasing a lock never clears the persistent selection.
+  releasing a lock never clears the persistent selection. The Region CRs and NIAM
+  pages share the same heartbeat; clicking a Region CRs tab acquires the lock
+  before adding the region to the selection, and both save endpoints reject rows
+  whose region is locked by another user.
 - **Selected-region gating:** Region CRs and NIAM rows outside the persisted
-  selection are read-only; Night Execution, CR-Wise Status and CR History filter
-  rows/actions server-side so a hand-edited request cannot widen the selection.
-  On Region CRs the region tabs update the persisted selection via
-  `POST /api/region-selection/` before the save is submitted, so an edit and its
-  region selection stay consistent.
+  selection are read-only, and a selected region stays read-only while another
+  user holds its lock. Exception: Region CRs rows missing region or circle are
+  editable by any logged-in user until both values are saved; afterwards the
+  normal role, selection and lock rules apply. Night Execution, CR-Wise Status
+  and CR History filter rows/actions server-side so a hand-edited request cannot
+  widen the selection. On Region CRs the region tabs update the persisted
+  selection via `POST /api/region-selection/` before the save is submitted, so an
+  edit and its region selection stay consistent.
 - **Region outputs:** shared artefacts live at
   `settings.HOST_DOWNLOAD_FOLDER/{date}/{Task-Wise folder}/{Region-name}/`.
   A download button appears only when the artefact exists for **all** selected

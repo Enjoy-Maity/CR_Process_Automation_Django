@@ -111,21 +111,48 @@ variables:
 
 ### Region editability (Region CRs)
 
-The Region CRs table renders a cell as a control only when the row's region is in
-the persisted selection. The region tabs (`North`/`West`/`East`/`South`) drive
-that selection from this page:
+The Region CRs table renders a cell as a control when either:
 
-- Clicking a tab adds the region to the session selection via
-  `POST /api/region-selection/` and re-renders its rows as editable controls,
-  so edit access no longer requires returning to CR Planning.
+- the row is missing its **region** or **circle** — every logged-in user may edit
+  it so that metadata can be completed; once both values are saved the row
+  follows the normal region rules; or
+- the row's region is in the persisted selection and nobody else holds its lock.
+
+The region tabs (`North`/`West`/`East`/`South`) drive that selection from this page:
+
+- Clicking a tab first acquires the region's cross-user lock, then adds the
+  region to the session selection via `POST /api/region-selection/` and
+  re-renders its rows as editable controls, so edit access no longer requires
+  returning to CR Planning. If another user holds the lock, the tab and its rows
+  stay read-only and the holder's name is shown.
+- The page renews its locks on the same 3s heartbeat as CR Planning. The Save
+  button is enabled when at least one loaded row is editable (a selected region
+  that is not locked by someone else, or a row missing region/circle). The save
+  endpoint rejects assigned rows whose region is locked by another user.
 - Tabs for regions that are not editable stay muted (`unselected-region-tab`) and
   their rows render as plain text; a tooltip explains how to enable them.
-- The Save button stays disabled until at least one region is selected. A
-  read-only role sees every tab muted and the note "Your role has read-only access
-  to Region CRs".
+- A read-only role sees every tab muted but can still edit rows missing region or
+  circle; the note explains this exception.
 - When edits are saved, the page first awaits the pending selection write before
-  posting, because the save endpoint authorises each row against the server-side
-  selection.
+  posting, because the save endpoint authorises each assigned row against the
+  server-side selection.
+
+### Status highlighting (CR Wise Status)
+
+The CR Wise Status table highlights the four task-status columns
+(`CR_Hygiene_Checks`, `Install_Test_Plan_Downloads`, `MOP_Attachment`,
+`CR_Approvals`) in both themes:
+
+| Value | Light theme | Dark theme |
+|---|---|---|
+| `Success` / `Successful` | Green background, dark green text | Dark green background, success text |
+| `Unsuccess` / `Unsuccessful` / `Fail` / `Failed` / `Failure` | Red background, dark red text | Dark red background, danger text |
+| `Pending` | Amber background, brown text | Dark amber background, warning text |
+
+The cell class is applied only to those columns, and the table-cell selectors
+(`.region-cr-table td.status-cell-*`) override the default cell background.
+Unknown non-empty values keep the red failure treatment so unexpected states
+are not silently presented as healthy.
 
 ### Date display
 

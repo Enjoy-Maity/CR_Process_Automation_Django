@@ -362,6 +362,11 @@ def region_crs_view(request):
     ctx["field_labels"] = MASTER_CR_FIELDS
     ctx["editable_region_cr_fields"] = EDITABLE_REGION_CR_FIELDS
     ctx["can_edit_region_crs"] = getattr(request.user, "role", "") in ALLOWED_REGION_CR_EDIT_ROLES
+    # Rows missing region/circle are editable by every logged-in user so their
+    # metadata can be completed before normal region locking takes over.
+    ctx["can_edit_unassigned_region_crs"] = bool(
+        getattr(request.user, "is_authenticated", False)
+    )
     # Skeletal table shown on page load: only the CR-history view columns
     # (CR_HISTORY_EXPORT_FIELDS_VIEW), not every model field.
     ctx["region_cr_columns"] = _view_cr_columns()
@@ -600,6 +605,17 @@ def _user_can_edit_region_crs(user):
     )
 
 
+def _row_is_unassigned(region, circle):
+    """True while a row still needs its region/circle metadata filled in.
+
+    Such rows cannot be mapped to a region tab, so the normal selection and
+    lock gates would make them permanently read-only. Any logged-in user may
+    edit them until both values are saved; afterwards the normal region rules
+    apply.
+    """
+    return not str(region or "").strip() or not str(circle or "").strip()
+
+
 def bootstrap_selected_date_table():
     """
     Full bootstrap: if SelectedDateTable is entirely empty (table not populated),
@@ -687,22 +703,30 @@ def _remove_niam_rows_for_crs(cr_numbers):
 @require_POST
 @login_required(login_url="login")
 def save_region_cr_details(request):
-    if not _user_can_edit_region_crs(request.user):  # your existing auth check
+    user_can_edit_all = _user_can_edit_region_crs(request.user)
+    user_can_edit_unassigned = bool(
+        getattr(request.user, "is_authenticated", False)
+    )
+    if not (user_can_edit_all or user_can_edit_unassigned):
         return JsonResponse(
             {"ok": False, "message": "Not authorized.", "errors": []},
             status=403,
         )
 
     selected_regions = get_selected_regions(request)
-    if not selected_regions:
-        return JsonResponse(
-            {
-                "ok": False,
-                "message": "Select at least one region on CR Planning before editing.",
-                "errors": [],
-            },
-            status=403,
-        )
+    # An empty selection is allowed here: rows missing region/circle are
+    # editable by any logged-in user. Assigned rows are still rejected per row
+    # below when their region is not selected.
+
+    # A region can be in the persisted selection while another user holds its
+    # temporary lock (for example after this page's heartbeat stopped). Never
+    # trust the browser: reject edits to regions locked by someone else.
+    from dashboard.views import _locked_by_others
+
+    lock_conflicts = {
+        conflict["region"]: conflict["locked_by"]
+        for conflict in _locked_by_others(request.user, selected_regions)
+    }
 
     # --- Parse payload ---
     try:
@@ -830,17 +854,45 @@ def save_region_cr_details(request):
                     })
                     continue
 
-                # Only rows in the persisted selection may be edited. This is
-                # checked against the stored row, never browser-supplied data.
-                if not region_is_selected(request, active_obj.region):
-                    errors.append({
-                        "id": row_id,
-                        "message": (
-                            "This row belongs to an unselected region "
-                            f"({active_obj.region or 'unknown'})."
-                        ),
-                    })
-                    continue
+                # Rows missing region/circle are editable by any logged-in user
+                # so the metadata can be completed. Once both are present the
+                # normal role, selection and lock gates apply.
+                row_is_unassigned = _row_is_unassigned(
+                    active_obj.region, getattr(active_obj, "circle", "")
+                )
+                if not row_is_unassigned:
+                    if not user_can_edit_all:
+                        errors.append({
+                            "id": row_id,
+                            "message": (
+                                "Your role cannot edit rows that already have "
+                                "a region and circle."
+                            ),
+                        })
+                        continue
+
+                    # Only rows in the persisted selection may be edited. This
+                    # is checked against the stored row, never browser data.
+                    if not region_is_selected(request, active_obj.region):
+                        errors.append({
+                            "id": row_id,
+                            "message": (
+                                "This row belongs to an unselected region "
+                                f"({active_obj.region or 'unknown'})."
+                            ),
+                        })
+                        continue
+
+                    row_region = str(active_obj.region or "").strip().lower()
+                    if row_region in lock_conflicts:
+                        errors.append({
+                            "id": row_id,
+                            "message": (
+                                "This row's region is currently locked by "
+                                f"{lock_conflicts[row_region]}."
+                            ),
+                        })
+                        continue
 
                 # --- CoW step 1: deactivate current active row (guarded) ---
                 deactivated = (

@@ -1,4 +1,5 @@
 {% extends 'dashboard/base_module.html' %}
+{% load static %}
 {% block module_content %}
 {% csrf_token %}
 <div class="region-crs-page">
@@ -70,9 +71,16 @@ let PENDING_SELECTION_WRITE = Promise.resolve();
 
 const EDITABLE_FIELDS = {{ editable_region_cr_fields|safe }};
 const CAN_EDIT = {{ can_edit_region_crs|yesno:"true,false" }};
+const CAN_EDIT_UNASSIGNED = {{ can_edit_unassigned_region_crs|yesno:"true,false" }};
 const SELECTED_REGIONS = new Set(
     (window.SELECTED_REGIONS || []).map(region => String(region).toLowerCase())
 );
+// Regions currently locked by another user. Selection is durable; the lock is
+// temporary, so a selected region stays selected but its rows render read-only
+// until the holder releases it (or the 120s TTL expires).
+const LOCKED_BY_OTHERS = new Set();
+const LOCK_HOLDERS = {};
+let LAST_EDITABLE_LOCK_SIGNATURE = null;
 
 const REGION_CR_SESSION_KEY = 'region_crs_page_state';
 
@@ -288,8 +296,49 @@ function rowRegion(row) {
     return String((row && row.region) || '').trim().toLowerCase();
 }
 
+// A row is "unassigned" while either its region or circle is missing. Such
+// rows cannot be reached through a region tab, so every logged-in user may
+// edit them until both values are saved; normal lock/selection rules apply
+// once the metadata is complete.
+function rowNeedsAssignment(row) {
+    const region = String((row && row.region) || '').trim();
+    const circle = String((row && row.circle) || '').trim();
+    return !region || !circle;
+}
+
 function canEditRow(row) {
-    return CAN_EDIT && SELECTED_REGIONS.has(rowRegion(row));
+    if (CAN_EDIT_UNASSIGNED && rowNeedsAssignment(row)) return true;
+    const region = rowRegion(row);
+    return CAN_EDIT && SELECTED_REGIONS.has(region) && !LOCKED_BY_OTHERS.has(region);
+}
+
+function editableLockSignature() {
+    return Array.from(SELECTED_REGIONS)
+        .sort()
+        .map(region => region + ':' + (LOCKED_BY_OTHERS.has(region) ? 'locked' : 'free'))
+        .join('|');
+}
+
+function applyLockState(locks) {
+    const previousSignature = LAST_EDITABLE_LOCK_SIGNATURE;
+    LOCKED_BY_OTHERS.clear();
+    Object.keys(LOCK_HOLDERS).forEach(key => delete LOCK_HOLDERS[key]);
+
+    Object.keys(locks || {}).forEach(function (region) {
+        const info = locks[region] || {};
+        if (!info.locked || info.mine) return;
+        const key = String(region).toLowerCase();
+        LOCKED_BY_OTHERS.add(key);
+        LOCK_HOLDERS[key] = info.by || 'another user';
+    });
+
+    LAST_EDITABLE_LOCK_SIGNATURE = editableLockSignature();
+    updateRegionSelectionUi();
+    // Re-render only when a selected region's editable/read-only state changed;
+    // an unrelated region's lock must not discard unsaved edits.
+    if (ALL_ROWS.length && LAST_EDITABLE_LOCK_SIGNATURE !== previousSignature) {
+        applyRegionFilter();
+    }
 }
 
 function isEditableColumn(column, row) {
@@ -626,6 +675,7 @@ function fetchAllForDate() {
 
             applyRegionFilter();
             bindDirtyTracking();
+            updateRegionSelectionUi();
             saveRegionCrSessionState();
             
             if (typeof onLoaded === 'function') onLoaded();
@@ -701,17 +751,14 @@ function fetchUserOptions() {
 }
 
 function saveChanges() {
-    if (!CAN_EDIT) {
+    if (!CAN_EDIT && !CAN_EDIT_UNASSIGNED) {
         showStatus('You are not authorized to save changes.', 'error');
         return;
     }
-    if (!SELECTED_REGIONS.size) {
-        showStatus('Click a region tab to make its rows editable before saving.', 'error');
-        return;
-    }
 
-    // Make sure the latest region selection reached the server before we send
-    // changes: the save endpoint authorises each row against that selection.
+    // collectChanges() only returns rows this user may edit. Assigned rows are
+    // still authorised against the persisted selection and region locks by the
+    // save endpoint; rows missing region/circle are allowed for every user.
     PENDING_SELECTION_WRITE.finally(submitChanges);
 }
 
@@ -784,8 +831,8 @@ function submitChanges() {
             showStatus('Failed to save record.', 'error');
         })
         .finally(() => {
-            saveBtn.disabled = !CAN_EDIT || !SELECTED_REGIONS.size;
             saveBtn.textContent = 'Save Changes';
+            updateRegionSelectionUi();
         });
 }
 
@@ -799,16 +846,24 @@ function bindDirtyTracking() {
 }
 
 // ── Region editability ──────────────────────────────────────────────
-// A region is editable once it is part of the persisted session selection.
-// Clicking a region tab adds that region to the selection (the same value CR
-// Planning writes), so this page no longer depends on CR Planning to grant
-// edit access. Regions that were never selected stay read-only.
+// A row is editable when it is missing region/circle (any logged-in user can
+// complete that metadata), or when its region is in the persisted selection
+// AND nobody else holds its temporary region lock. Clicking a region tab
+// acquires that lock before adding the region to the selection (the same value
+// CR Planning writes); a conflict leaves the tab and its rows read-only.
 function updateRegionSelectionUi() {
     document.querySelectorAll('.region-tab-btn').forEach(btn => {
-        const editable = CAN_EDIT && SELECTED_REGIONS.has(String(btn.dataset.region || '').toLowerCase());
+        const region = String(btn.dataset.region || '').toLowerCase();
+        const lockedByOther = LOCKED_BY_OTHERS.has(region);
+        const editable = CAN_EDIT && SELECTED_REGIONS.has(region) && !lockedByOther;
         btn.classList.toggle('unselected-region-tab', !editable);
         if (!CAN_EDIT) {
-            btn.title = 'Your role has read-only access to Region CRs';
+            btn.title = CAN_EDIT_UNASSIGNED
+                ? 'Your role can edit rows missing region or circle'
+                : 'Your role has read-only access to Region CRs';
+        } else if (lockedByOther) {
+            btn.title = 'Region in use by ' +
+                (LOCK_HOLDERS[region] || 'another user') + ' - rows are read-only';
         } else {
             btn.title = editable
                 ? 'Selected region - rows are editable'
@@ -819,17 +874,32 @@ function updateRegionSelectionUi() {
     const note = document.getElementById('region-cr-selection-note');
     if (note) {
         if (!CAN_EDIT) {
-            note.textContent = 'Your role has read-only access to Region CRs.';
+            note.textContent = CAN_EDIT_UNASSIGNED
+                ? 'Your role can edit rows missing region or circle; other rows are read-only.'
+                : 'Your role has read-only access to Region CRs.';
         } else {
             const current = Array.from(SELECTED_REGIONS).join(', ') || 'none';
-            note.textContent =
-                'Selected regions are editable; other regions are read-only. Current selection: ' + current;
+            let text =
+                'Selected regions are editable; other regions are read-only. Current selection: ' +
+                current;
+            if (LOCKED_BY_OTHERS.size) {
+                const locked = Array.from(LOCKED_BY_OTHERS)
+                    .map(region =>
+                        region + ' (in use by ' + (LOCK_HOLDERS[region] || 'another user') + ')'
+                    )
+                    .join(', ');
+                text += '. Locked by another user: ' + locked;
+            }
+            text += '. Rows missing region or circle are editable by all logged-in users.';
+            note.textContent = text;
         }
     }
 
     const saveBtn = document.getElementById('save-region-cr-btn');
     if (saveBtn) {
-        saveBtn.disabled = !CAN_EDIT || !SELECTED_REGIONS.size;
+        // Enable whenever at least one currently loaded row is editable; this
+        // covers unassigned rows even with no region selected.
+        saveBtn.disabled = !ALL_ROWS.some(row => canEditRow(row));
     }
 }
 
@@ -847,6 +917,7 @@ function persistSelectedRegions() {
             if (data.ok && Array.isArray(data.regions)) {
                 SELECTED_REGIONS.clear();
                 data.regions.forEach(region => SELECTED_REGIONS.add(String(region).toLowerCase()));
+                LAST_EDITABLE_LOCK_SIGNATURE = editableLockSignature();
                 updateRegionSelectionUi();
             }
         })
@@ -859,8 +930,10 @@ function persistSelectedRegions() {
 function promoteRegionToEditable(region) {
     const key = String(region || '').trim().toLowerCase();
     if (!CAN_EDIT || !key || SELECTED_REGIONS.has(key)) return false;
+    if (LOCKED_BY_OTHERS.has(key)) return false;
 
     SELECTED_REGIONS.add(key);
+    LAST_EDITABLE_LOCK_SIGNATURE = editableLockSignature();
     updateRegionSelectionUi();
     persistSelectedRegions();
 
@@ -888,18 +961,51 @@ updateRegionSelectionUi();
 
 document.querySelectorAll('.region-tab-btn').forEach(btn => {
     btn.addEventListener('click', function () {
-        document.querySelectorAll('.region-tab-btn').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        SELECTED_REGION = btn.dataset.region;
+        const region = String(btn.dataset.region || '').toLowerCase();
 
-        // Clicking a region tab makes that region editable for this session.
-        const promoted = promoteRegionToEditable(btn.dataset.region);
+        const activate = function () {
+            document.querySelectorAll('.region-tab-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            SELECTED_REGION = region;
 
-        if (!ALL_ROWS.length) {
-            fetchAllForDate();
-        } else if (!promoted) {
-            applyRegionFilter();
-            saveRegionCrSessionState();
+            // Clicking a region tab makes that region editable for this session.
+            const promoted = promoteRegionToEditable(region);
+
+            if (!ALL_ROWS.length) {
+                fetchAllForDate();
+            } else if (!promoted) {
+                applyRegionFilter();
+                saveRegionCrSessionState();
+            }
+        };
+
+        // Read-only roles can still switch tabs to filter rows; they just never
+        // acquire a lock or make anything editable.
+        if (!CAN_EDIT) {
+            activate();
+            return;
+        }
+
+        // Always acquire (or renew) the lock before making the region editable.
+        // This is the same lock the CR Planning checkboxes use, so a region
+        // cannot be edited by two users at once - including a region that is
+        // already in the persisted selection but not currently locked.
+        if (window.RegionLocks && typeof window.RegionLocks.acquire === 'function') {
+            window.RegionLocks.acquire([region], false).then(function (ok) {
+                if (!ok) {
+                    const locks = window.RegionLocks.getLocks() || {};
+                    const info = locks[region] || {};
+                    const holder = info.by || LOCK_HOLDERS[region] || 'another user';
+                    showStatus(
+                        'Could not select ' + region + ': it is in use by ' + holder + '.',
+                        'error'
+                    );
+                    return;
+                }
+                activate();
+            });
+        } else {
+            activate();
         }
     });
 });
@@ -928,5 +1034,16 @@ document.getElementById("sort-planned-first-btn").addEventListener("click", func
 
     showStatus("Planned CRs moved to the top.", "success");
 });
+
+// The shared heartbeat reads this to renew/release this page's region locks.
+// Read-only roles must not hold locks they cannot use.
+window.getRegionLockRegions = function () {
+    return CAN_EDIT ? Array.from(SELECTED_REGIONS) : [];
+};
+
+document.addEventListener('region-locks:updated', function (event) {
+    applyLockState((event.detail && event.detail.locks) || {});
+});
 </script>
+<script src="{% static 'dashboard/js/region_locks.js' %}"></script>
 {% endblock %}

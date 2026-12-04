@@ -1,10 +1,11 @@
 /*
- * Cross-user region locking for the CR Planning page.
+ * Cross-user region locking shared by CR Planning, Region CRs and NIAM.
  *
  * When a user selects a region it is locked in the database; every other
  * logged-in user polls (every 3s, same cadence as the task dashboard) and sees
  * that region disabled with the holder's name. A user's own selection is
  * renewed on every heartbeat and released on uncheck, page unload or logout.
+ * Pages without CR Planning checkboxes expose window.getRegionLockRegions().
  */
 (function () {
     "use strict";
@@ -16,6 +17,8 @@
     const HEARTBEAT_MS = 3000;
 
     let suppressChange = false;
+    let currentLocks = {};
+    let lastLockSignature = null;
 
     function csrfToken() {
         return (typeof getCookie === "function") ? getCookie("csrftoken") : "";
@@ -44,8 +47,9 @@
     }
 
     function applyLockMap(locks) {
+        currentLocks = locks || {};
         REGION_KEYS.forEach(function (region) {
-            const info = (locks && locks[region]) || { locked: false };
+            const info = currentLocks[region] || { locked: false };
             const cb = regionCheckbox(region);
             if (!cb) return;
 
@@ -66,12 +70,43 @@
                 setNote(region, "");
             }
         });
+
+        // Pages without CR Planning checkboxes (Region CRs, NIAM) subscribe to
+        // this event to re-render their rows as read-only while another user
+        // holds a selected region. Only notify when the lock state actually
+        // changes; the heartbeat otherwise fires every 3 seconds.
+        const signature = JSON.stringify(currentLocks);
+        if (signature !== lastLockSignature) {
+            lastLockSignature = signature;
+            document.dispatchEvent(new CustomEvent("region-locks:updated", {
+                detail: { locks: currentLocks },
+            }));
+        }
     }
 
     function selectedRegions() {
         return Array.prototype.slice
             .call(document.querySelectorAll(".region-checkbox:checked"))
             .map(function (cb) { return cb.value; });
+    }
+
+    function managedRegions() {
+        // Region CRs and NIAM have no CR Planning checkboxes; they expose their
+        // persisted selection through window.getRegionLockRegions so the same
+        // heartbeat can renew and release their locks.
+        if (typeof window.getRegionLockRegions === "function") {
+            try {
+                const provided = window.getRegionLockRegions();
+                if (Array.isArray(provided)) {
+                    return provided
+                        .map(function (value) { return String(value).toLowerCase(); })
+                        .filter(function (value, index, all) {
+                            return value && all.indexOf(value) === index;
+                        });
+                }
+            } catch (e) { /* fall back to the checkbox selection */ }
+        }
+        return selectedRegions();
     }
 
     function isPersistedSelection(region) {
@@ -132,7 +167,7 @@
     }
 
     function heartbeat() {
-        const regions = selectedRegions();
+        const regions = managedRegions();
         if (regions.length) {
             acquire(regions, false);
         } else {
@@ -156,7 +191,7 @@
     }
 
     function releaseOnUnload() {
-        const regions = selectedRegions();
+        const regions = managedRegions();
         if (!regions.length) return;
         const body = new FormData();
         body.append("regions", regions.join(","));
@@ -185,5 +220,7 @@
         refreshStatus: refreshStatus,
         acquire: acquire,
         release: release,
+        managedRegions: managedRegions,
+        getLocks: function () { return currentLocks; },
     };
 })();
