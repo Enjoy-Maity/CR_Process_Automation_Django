@@ -95,16 +95,18 @@ Related documents:
 | ID | Exact name | Started from | Auth group | Artefact/result |
 |---|---|---|---|---|
 | 1 | RAW Report to Template | CR Planning | ITSM | Shared raw report and planning sheet per night/region. |
-| 2 | CR Hygiene Checks | CR Planning | ITSM | `CR_Hygiene_Checks.xlsx` per night/region. |
-| 3 | Install/Test Plan Downloads | CR Planning | ITSM | `Plan_Files_Download_<label>.zip` per night/region. |
-| 4 | BPMS CR Hygiene Checks | CR Planning | ITSM | `BPMS_CR_Hygiene_Checks.xlsx` per night/region. |
-| 5 | MOP Attachment & Approvals | CR Planning | ITSM | `MOP_Attachment_Approval_status.xlsx` per night/region. |
+| 2 | CR Hygiene Checks | CR Planning | ITSM | `{date}/{region}/CR_Hygiene_Checks_{region}.xlsx` per selected region; Download consolidates to `Users/<user>/<date>/CR Hygiene Checks/CR_Hygiene_Checks_<regions and>.xlsx` (sheet `Non_BPMS_CR_Hygiene_Checks`). |
+| 3 | Install/Test Plan Downloads | CR Planning | ITSM | Plan files per CR under `{date}/Plan_Files_Download/{region}/{CR}_{Circle}/`; Download zips the selected regions' CR folders to `Users/<user>/<date>/Install_Test_Plan_Downloads/Plan_Files_Download_<regions and>.zip`. |
+| 4 | BPMS CR Hygiene Checks | CR Planning | ITSM | `{date}/{region}/BPMS_CR_Hygiene_Checks_{region}.xlsx` per selected region; Download consolidates to `Users/<user>/<date>/BPMS CR Hygiene Checks/BPMS_CR_Hygiene_Checks_<regions and>.xlsx` (sheet `BPMS_CR_Hygiene_Checks`). |
+| 5 | MOP Attachment & Approvals | CR Planning | ITSM | `{date}/{region}/MOP_Attachment_Approval_status_{region}.xlsx` per selected region; Download consolidates to `Users/<user>/<date>/MOP_Attachment_Approvals/MOP_Attachment_Approval_status_<regions and>.xlsx`. |
 | 6 | Final Email Package | CR Planning table only | — | Declared but module is absent; starting it fails at import. |
 | 7 | NIAM Ticket Generation | generic task API | NIAM | Strict NIAM input generation. |
 | 8 | Fetch CRs | NIAM Template Database | NIAM | Rebuilds selected-date rows, adds eligible NIAM rows. |
 | 9 | Raise NIAM Tickets | NIAM Template Database | NIAM | Writes `RITM Output_PS_Core_<night>.xlsx`. |
 
-`TASKS_REQUIRING_AUTH = {1, 2, 3, 4, 5}`. `REGION_TASK_IDS = (1, 2, 3, 4, 5, 9)`.
+`TASKS_REQUIRING_AUTH = {1, 2, 3, 4, 5}`. `REGION_TASK_IDS = (1, 2, 3, 4, 5, 9)`;
+tasks 2–5 write one artefact per selected region themselves, while the
+views layer fans the task-1/9 artefact out to every selected region.
 
 ### 2.4 Cross-cutting behaviour
 
@@ -115,7 +117,13 @@ Related documents:
   overrides and written to `default`; reads normally use `replica`.
 - **Task execution:** each start creates a per-user runtime via `RUN_REGISTRY`,
   a `TaskRun`, a background thread, a fresh copy of the task module, and persisted
-  `TaskLog` rows.
+  `TaskLog` rows. Task runs stay on-demand (Start button) and are isolated per
+  user/task: one user's run never touches another's state or ITSM session.
+- **Task logs:** every log line is persisted as a `TaskLog` row and mirrored to
+  `LOGS_DIR/user_logs/<username>.log` as `datetime [username] message`. The
+  website's Task Log Events panel shows only the logged-in user's logs (filtered
+  by `triggered_by` + session), each line prefixed with the username — no common
+  or cross-user logs ever appear.
 - **Persistent region selection:** CR Planning checkboxes are saved to
   `request.session["selected_regions"]`. The exact checked set is replaced on every
   change; the selection survives navigation/page reload and is cleared only by the
@@ -124,10 +132,14 @@ Related documents:
   returning to CR Planning.
 - **Region locks:** `RegionLock` with a 120-second TTL and heartbeat prevents two
   users running the same region. A lock is temporary concurrency state; losing or
-  releasing a lock never clears the persistent selection. The Region CRs and NIAM
-  pages share the same heartbeat; clicking a Region CRs tab acquires the lock
-  before adding the region to the selection, and both save endpoints reject rows
-  whose region is locked by another user.
+  releasing a lock never clears the persistent selection. The lock heartbeat runs
+  on every logged-in page (`region_locks.js` is loaded by `base_main.html`) and
+  renews the persisted session selection, so navigating between pages no longer
+  releases a user's locks (which used to make another user's checkboxes flicker).
+  Locks are released only by an explicit uncheck, logout, or the idle timeout; a
+  browser close simply lets the TTL expire. Clicking a Region CRs tab acquires the
+  lock before adding the region to the selection, and both save endpoints reject
+  rows whose region is locked by another user.
 - **Selected-region gating:** Region CRs and NIAM rows outside the persisted
   selection are read-only, and a selected region stays read-only while another
   user holds its lock. Exception: Region CRs rows missing region or circle are
@@ -137,11 +149,13 @@ Related documents:
   widen the selection. On Region CRs the region tabs update the persisted
   selection via `POST /api/region-selection/` before the save is submitted, so an
   edit and its region selection stay consistent.
-- **Region outputs:** shared artefacts live at
-  `settings.HOST_DOWNLOAD_FOLDER/{date}/{Task-Wise folder}/{Region-name}/`.
-  A download button appears only when the artefact exists for **all** selected
-  regions, independent of status. Shared artefacts can be downloaded by any
-  logged-in user.
+- **Region outputs:** tasks 2–5 write one artefact per selected region under
+  `settings.HOST_DOWNLOAD_FOLDER/{date}/{region}/` (task 3 uses
+  `{date}/Plan_Files_Download/{region}/{CR}_{Circle}/...`). A download button
+  appears only when the artefact exists for **all** selected regions, independent
+  of status. Clicking Download builds a consolidated file/zip under
+  `settings.HOST_DOWNLOAD_FOLDER/Users/<username>/{date}/<Task-Name>/` and serves
+  that; shared region artefacts can be downloaded by any logged-in user.
 - **Shared status:** `.task_status/<task>/<date>/<region>.json` markers are reduced
   with AND: Completed only if all selected regions are Completed, Failed if any
   is Failed, otherwise Pending. Older artefacts without markers fall back to
@@ -177,7 +191,8 @@ Related documents:
 | File | Abstract responsibility | Key symbols/contracts |
 |---|---|---|
 | `utils/task_runtime.py` | Per-user, per-task in-memory run contexts and fresh module loading. | `TASK_REQUIRES_AUTH`, `requires_auth`, `make_runtime`, `RUN_REGISTRY`, `load_fresh_module`, `run_output_dir`, `shared_input_paths`, `isolate_output`. Runtime is keyed by `(user_id, task_id)` and includes `run_key`, status, logs, auth/notice/alert fields and counts. |
-| `utils/region_paths.py` | Region-safe artefact paths, date labels, readiness and fan-out. | `REGION_KEYS`, `DEFAULT_REGION`, `REGION_TASK_IDS`, `TASK_FOLDER_ENV`, `safe_region`, `primary_region`, `task_date_label`, `format_env_path`, `task_output_path`, `all_region_files_ready`, `publish_region_output`. |
+| `utils/region_paths.py` | Region-safe artefact paths, date labels, readiness, fan-out and per-user consolidated paths. | `REGION_KEYS`, `DEFAULT_REGION`, `REGION_TASK_IDS`, `REGION_FANOUT_TASK_IDS`, `TASK_FOLDER_ENV`, `USER_TASK_FOLDER_NAMES`, `safe_region`, `safe_user_name`, `selected_region_names`, `regions_joined_with_and`, `primary_region`, `task_date_label`, `format_env_path`, `user_output_dir`, `consolidated_output_name`, `task_output_path`, `all_region_files_ready`, `publish_region_output`. |
+| `utils/consolidated_downloads.py` | Builds the per-user Download artefacts for tasks 2–5 from the per-region files. | `CONSOLIDATED_SHEET_NAMES`, `build_status_consolidated` (2/4/5), `build_plan_files_zip` (3), `build_consolidated_output`. Outputs land under `Users/<username>/<date>/<Task-Name>/`. |
 | `utils/region_status.py` | Shared per-region status markers and AND reduction. | `status_path`, `publish`, `combined_status`; markers under `HOST_DOWNLOAD_FOLDER/.task_status/<task>/<date>/<region>.json`. `Failed` wins, then all `Completed`, then legacy artefact fallback, otherwise `Pending`. |
 | `utils/niam_paths.py` | Region-scoped NIAM workbook paths. | `niam_date_folder`, `niam_region_root`, `niam_template_path_for`, `niam_output_path_for`; `<root>/<night>/NIAM_Excel_files/<region>/`. |
 | `utils/selected_regions.py` | Authoritative per-session selection and narrowing rules. | `SESSION_KEY`, `parse_regions`, `get_selected_regions`, `set_selected_regions`, `effective_regions`, `region_is_selected`. Empty means "no region may be edited", never "all". |
@@ -195,7 +210,7 @@ Related documents:
 | `raw_report_to_template/Test.py` | Empty script with no entry point. | None. |
 | `raw_report_to_template/tasks.py` | Task 1 entry point. Downloads raw report, converts to planning sheet under `file_lock`, syncs regional SQLite DBs. | `run_task`, `raw_report_to_planning_sheet_converter`, `sync_cr_databases`. |
 | `cr_hygiene_checks/tasks.py` | Task 2 entry point. CR hygiene workbook plus planning-sheet updates. | `run_task`, `file_reader_and_checker`, `itsm_job_starter`, `validation_summary_writer_and_planning_sheet_updater`. |
-| `install_test_plan_downloads/tasks.py` | Task 3 entry point. Downloads install/backout/test-plan files and zips them. | `run_task`, `plan_files_downloader`, `zip_maker`, `cr_wise_status_modifier_update_func`. |
+| `install_test_plan_downloads/tasks.py` | Task 3 entry point. Downloads install/backout/test-plan files per CR into the CR's own region folder; the Download endpoint zips them. | `run_task`, `plan_files_downloader`, `cr_wise_status_modifier_update_func`. |
 | `bpms_cr_hygiene_checks/tasks.py` | Task 4 entry point. BPMS validation workbook; reuses hygiene helpers. | `run_task`, `bpms_manual_cr_design_handler`, `bpms_auto_cr_design_handler`, `first_itsm_job_starter`, `second_itsm_job_starter`. |
 | `mop_attachment_approvals/tasks.py` | Task 5 entry point. MOP attachment/approval validation workbook. | `run_task`, `mop_attachment_func`, `cr_protocol_to_mop_attachment_dict_maker`; `cr_approval_func` exists but its call in `run_task` is commented out. |
 | `niam_ticket_generation/tasks.py` | Tasks 7 and 8. Strict NIAM input generation and Fetch CRs rebuild. | `run_task`, `generate_niam_input`, `fetch_crs_for_date`, `niam_input_initiator`, `niam_workbook_template_maker`, `_reuse_existing_niam_rows`, `_remove_placeholder_niam_rows`, `niam_workbook_path_for`. |
@@ -225,9 +240,11 @@ Related documents:
 - `region_paths.task_date_label()` uses `%d_%b_%Y` for tasks 7–9 and
   `%d-%b-%y` otherwise. `TASK_FOLDER_ENV` maps tasks 1–5; task 9 delegates to
   `niam_paths.niam_output_path_for()`.
-- `all_region_files_ready()` is the download AND-gate;
+- `all_region_files_ready()` is the download AND-gate (for task 3 it checks
+  that each selected region folder contains at least one CR folder);
   `publish_region_output()` copies the primary artefact into all selected
-  region folders.
+  region folders for tasks 1 and 9 only — tasks 2–5 write per-region files
+  themselves and never need the fan-out.
 - Auth dialog contract: tasks 1–5 set `password_required`/`otp_required` and
   wait on `pwd_event`/`otp_event`. Every iframe URL and hidden auth form carries
   `run_key`, and submissions must match the live `(user_id, task_id, run_key)`
@@ -297,9 +314,10 @@ these into the JSON shape above. Some NIAM endpoints instead return ad-hoc
 4. A daemon thread calls `run_task(request, task, runtime, GLOBAL_LOGS, timestamp_fn,
    selected_date, user_email, user_name, regions)` on a freshly loaded module.
 5. The result updates runtime status, logs, counts and download metadata.
-6. Region artefacts are copied to every selected region folder by
-   `publish_region_output()`; final status markers are published; private outputs
-   use `task_runtime.isolate_output()`.
+6. Tasks 2–5 have already written their per-region files; tasks 1/9 get their
+   artefact copied to every selected region folder by `publish_region_output()`.
+   Final status markers are published; private outputs use
+   `task_runtime.isolate_output()`.
 7. `TaskRun` is closed out with `Successful`/`Unsuccessful`; auth/notice flags are
    cleared; the temporary module is removed from `sys.modules`.
 
@@ -360,7 +378,7 @@ All templates extending `dashboard/base_main.html` inherit `dashboard/css/style.
 |---|---|---|
 | `base_main.html` | Shared app shell, navigation, footer panels, auth/notice/alert overlay. | Pre-paint theme bootstrap; loads `style.css`, `theme.css`, `date_display.js`, `dashboard.js`, `theme.js`; header theme toggle; overlay driven by task payload flags. |
 | `base_module.html` | Adds left module menu and `module_content` block. | Extends `base_main.html`; builds links from `menu_items`. |
-| `home.html` | CR Planning task table, date/region filters, counts, downloads, locks. | Loads `region_locks.js`; calls `/filter-region-crs/` and `download_task_output`. |
+| `home.html` | CR Planning task table, date/region filters, counts, downloads, locks. | Calls `/filter-region-crs/` and `download_task_output`; region checkboxes render server-side with the persisted state, and `restoreHomeSessionState()` delegates checkbox mutation to `RegionLocks.syncPersistedSelection()`. |
 | `dashboard.html` | Analytics workspace cards. | Links to four active analysis routes. |
 | `dashboard_copy.html` | Older copy of analytics workspace. | Dormant; references commented `vendor_dashboard_view`. |
 | `automation_cr_analysis.html` | Automation CR filters, tables, charts. | Chart.js CDN; `fetch-automation-cr-analysis`. |
@@ -390,7 +408,7 @@ All templates extending `dashboard/base_main.html` inherit `dashboard/css/style.
 | `static/dashboard/js/dashboard.js` | Global polling, status/download rendering, auth overlay, task start, replica-sync polling. |
 | `static/dashboard/js/date_display.js` | Formats every native date input as `2-Nov-2026` while preserving the `YYYY-MM-DD` value used by forms and restore logic. |
 | `static/dashboard/js/theme.js` | Light/dark choice, `localStorage` persistence, system fallback, toggle state, cross-tab sync. |
-| `static/dashboard/js/region_locks.js` | CR Planning region lock heartbeat. |
+| `static/dashboard/js/region_locks.js` | Region lock heartbeat on every logged-in page (see §8). |
 | `static/dashboard/js/night_execution.js` | Night Execution fetch/status/auth flow. |
 | `static/dashboard/css/style.css` | Shared dashboard styling: tokens, dark theme, motion, modern tables/buttons, date field, NIAM panels, status and planning-filter classes. |
 | `static/dashboard/css/theme.css` | Shared theme-toggle control for the app shell and login page. |
@@ -424,10 +442,20 @@ All templates extending `dashboard/base_main.html` inherit `dashboard/css/style.
 
 ### `region_locks.js`
 
-- Loaded only by `home.html`; keys are `north`, `west`, `east`, `south`.
+- Loaded by `base_main.html`, so the heartbeat runs on every logged-in page;
+  keys are `north`, `west`, `east`, `south`.
 - `POST /api/region-locks/acquire/`, `POST /api/region-locks/release/`, `GET /api/region-locks/status/`.
-- Heartbeat is **3000 ms**; releases via `navigator.sendBeacon` on unload/pagehide.
-- Exposes `window.RegionLocks = {refreshStatus, acquire, release}`.
+- Heartbeat is **3000 ms**. Pages with CR Planning checkboxes manage the checked
+  set; Region CRs/NIAM supply `window.getRegionLockRegions()`; every other page
+  renews the persisted `window.SELECTED_REGIONS`, so locks survive navigation.
+- Locks are released only by an explicit uncheck, logout, or idle timeout — no
+  release on unload/pagehide (that gap used to let a second user take a region
+  while its owner browsed elsewhere, flickering the checkboxes).
+- `syncPersistedSelection(regions)` reconciles the checkboxes with the session
+  after the async `/api/region-selection/` fetch, under the same suppress flag
+  as the lock map, so the restore can never fight the heartbeat.
+- Exposes `window.RegionLocks = {refreshStatus, acquire, release, managedRegions,
+  syncPersistedSelection, getLocks}`.
 
 ### `night_execution.js`
 

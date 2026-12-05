@@ -4,11 +4,13 @@ import threading
 import tempfile
 import time
 from contextlib import nullcontext
-from datetime import timedelta
+from datetime import datetime, timedelta
+from pathlib import Path
 from queue import Queue
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from zipfile import ZipFile
 
 import pandas as pd
 
@@ -25,6 +27,7 @@ from dashboard.forms import PasswordAuthForm, TwoFactorAuthForm
 from dashboard.middleware import SessionIdleTimeoutMiddleware
 from dashboard.task_modules.cr_hygiene_checks import tasks as task2
 from dashboard.task_modules.dependencies import playwright_common_methods_ as pcm
+from dashboard.utils import consolidated_downloads, region_paths
 from dashboard.utils.niam_region import region_from_node_text
 from dashboard.utils.selected_regions import (
     effective_regions,
@@ -913,3 +916,217 @@ class StaleTaskRunRecoveryTests(SimpleTestCase):
 
         self.assertEqual(count, 2)
         queryset.exclude.assert_not_called()
+
+
+class RegionPathAndConsolidationTests(SimpleTestCase):
+    """Per-region outputs and the consolidated user downloads."""
+
+    def test_task_output_paths_are_per_region(self):
+        with tempfile.TemporaryDirectory() as root:
+            with patch("dashboard.utils.region_paths.settings.HOST_DOWNLOAD_FOLDER", root):
+                with patch.dict(os.environ, {
+                    "CR_HYGIENE_CHECKS_FILE": os.path.join(
+                        root, "{date}", "{region}", "CR_Hygiene_Checks_{region}.xlsx"
+                    ),
+                }):
+                    path = region_paths.task_output_path(2, "2026-12-01", "North")
+        self.assertTrue(
+            str(path).endswith(os.path.join("01-Dec-26", "north", "CR_Hygiene_Checks_north.xlsx"))
+        )
+        self.assertEqual(path.parent.name, "north")
+
+    def test_consolidated_names_join_regions_with_and(self):
+        self.assertEqual(region_paths.regions_joined_with_and(["north", "west"]), "north_and_west")
+        self.assertEqual(
+            region_paths.consolidated_output_name(2, ["north", "west"]),
+            "CR_Hygiene_Checks_north_and_west.xlsx",
+        )
+        self.assertEqual(
+            region_paths.consolidated_output_name(4, ["south"]),
+            "BPMS_CR_Hygiene_Checks_south.xlsx",
+        )
+        self.assertEqual(
+            region_paths.consolidated_output_name(3, ["east", "south"]),
+            "Plan_Files_Download_east_and_south.zip",
+        )
+        self.assertEqual(
+            region_paths.consolidated_output_name(5, ["north"]),
+            "MOP_Attachment_Approval_status_north.xlsx",
+        )
+
+    def test_all_region_files_ready_uses_region_folders_for_task3(self):
+        with tempfile.TemporaryDirectory() as root:
+            with patch("dashboard.utils.region_paths.settings.HOST_DOWNLOAD_FOLDER", root):
+                with patch.dict(os.environ, {
+                    "PLAN_FILES_DOWNLOAD_FOLDER": os.path.join(
+                        root, "{date}", "Plan_Files_Download", "{region}"
+                    ),
+                }):
+                    folder = region_paths.task_output_path(3, "2026-12-01", "north")
+                    folder.mkdir(parents=True)
+                    self.assertFalse(region_paths.all_region_files_ready(3, "2026-12-01", ["north"]))
+                    (folder / "CR-1_WB").mkdir()
+                    self.assertTrue(region_paths.all_region_files_ready(3, "2026-12-01", ["north"]))
+
+    def test_user_output_dir_places_files_under_users_tree(self):
+        with tempfile.TemporaryDirectory() as root:
+            with patch("dashboard.utils.region_paths.settings.HOST_DOWNLOAD_FOLDER", root):
+                target = region_paths.user_output_dir("tester@corp", 2, "2026-12-01")
+        self.assertEqual(
+            target,
+            Path(root) / "Users" / "tester_corp" / "01-Dec-26" / "CR Hygiene Checks",
+        )
+
+    def test_status_consolidation_merges_per_region_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            with patch("dashboard.utils.region_paths.settings.HOST_DOWNLOAD_FOLDER", root):
+                with patch.dict(os.environ, {
+                    "CR_HYGIENE_CHECKS_FILE": os.path.join(
+                        root, "{date}", "{region}", "CR_Hygiene_Checks_{region}.xlsx"
+                    ),
+                }):
+                    date = "2026-12-01"
+                    for region, cr in (("north", "CR-1"), ("west", "CR-2")):
+                        path = region_paths.task_output_path(2, date, region)
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        pd.DataFrame({"CR No": [cr], "Circle": ["WB"]}).to_excel(
+                            path, index=False
+                        )
+                    target = consolidated_downloads.build_status_consolidated(
+                        2, date, ["north", "west"], "tester"
+                    )
+                    self.assertIsNotNone(target)
+                    self.assertTrue(target.exists())
+                    self.assertEqual(target.name, "CR_Hygiene_Checks_north_and_west.xlsx")
+                    self.assertEqual(pd.ExcelFile(target).sheet_names, ["Non_BPMS_CR_Hygiene_Checks"])
+                    merged = pd.read_excel(target, engine="openpyxl")
+                    self.assertEqual(set(merged["CR No"].astype(str)), {"CR-1", "CR-2"})
+
+    def test_plan_files_zip_preserves_cr_folder_hierarchy(self):
+        with tempfile.TemporaryDirectory() as root:
+            with patch("dashboard.utils.region_paths.settings.HOST_DOWNLOAD_FOLDER", root):
+                with patch.dict(os.environ, {
+                    "PLAN_FILES_DOWNLOAD_FOLDER": os.path.join(
+                        root, "{date}", "Plan_Files_Download", "{region}"
+                    ),
+                }):
+                    date = "2026-12-01"
+                    cr_dir = (
+                        region_paths.task_output_path(3, date, "north")
+                        / "CR-9_WB"
+                        / "Install Plans"
+                    )
+                    cr_dir.mkdir(parents=True)
+                    (cr_dir / "install.pdf").write_text("data", encoding="utf-8")
+                    target = consolidated_downloads.build_plan_files_zip(
+                        date, ["north"], "tester"
+                    )
+                    self.assertIsNotNone(target)
+                    names = ZipFile(target).namelist()
+                    self.assertIn("CR-9_WB/Install Plans/install.pdf", names)
+                    self.assertIn("CR-9_WB/Install Plans/", names)
+
+    def test_status_consolidation_refuses_missing_region_file(self):
+        with tempfile.TemporaryDirectory() as root:
+            with patch("dashboard.utils.region_paths.settings.HOST_DOWNLOAD_FOLDER", root):
+                with patch.dict(os.environ, {
+                    "CR_HYGIENE_CHECKS_FILE": os.path.join(
+                        root, "{date}", "{region}", "CR_Hygiene_Checks_{region}.xlsx"
+                    ),
+                }):
+                    target = consolidated_downloads.build_status_consolidated(
+                        2, "2026-12-01", ["north", "west"], "tester"
+                    )
+        self.assertIsNone(target)
+
+
+class ConsolidatedDownloadViewTests(SimpleTestCase):
+    """The Download endpoint builds the per-user consolidated artefact."""
+
+    TASK_ID = 2
+    USER_ID = 9941
+
+    def setUp(self):
+        self.factory = RequestFactory()
+        RUN_REGISTRY.clear(self.USER_ID, self.TASK_ID)
+
+    def _request(self):
+        request = self.factory.get(
+            f"/download/task/{self.TASK_ID}/?date=2026-12-01&regions=north"
+        )
+        request.user = SimpleNamespace(
+            id=self.USER_ID, is_authenticated=True, username="consolidated-tester"
+        )
+        request.session = SimpleNamespace(
+            session_key="session-1",
+            get=lambda key, default=None: {"selected_regions": ["north"]}.get(
+                key, default
+            ),
+        )
+        return request
+
+    def test_consolidated_file_is_built_and_served(self):
+        with tempfile.TemporaryDirectory() as root:
+            consolidated = Path(root) / "CR_Hygiene_Checks_north.xlsx"
+            pd.DataFrame({"CR No": ["CR-1"]}).to_excel(consolidated, index=False)
+            with (
+                patch("dashboard.views.settings.HOST_DOWNLOAD_FOLDER", root),
+                patch(
+                    "dashboard.views.region_paths.all_region_files_ready",
+                    return_value=True,
+                ),
+                patch(
+                    "dashboard.views.consolidated_downloads.build_consolidated_output",
+                    return_value=consolidated,
+                ),
+            ):
+                response = views.download_task_output(self._request(), self.TASK_ID)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(
+                "CR_Hygiene_Checks_north.xlsx",
+                response.headers["Content-Disposition"],
+            )
+            response.close()
+
+    def test_consolidated_download_fails_when_build_returns_none(self):
+        with patch(
+            "dashboard.views.region_paths.all_region_files_ready",
+            return_value=True,
+        ), patch(
+            "dashboard.views.consolidated_downloads.build_consolidated_output",
+            return_value=None,
+        ):
+            response = views.download_task_output(self._request(), self.TASK_ID)
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(json.loads(response.content)["title"], "File Not Ready")
+
+
+class UserLogFileTests(SimpleTestCase):
+    """Per-user log file lines carry username + datetime."""
+
+    def test_write_user_log_file_includes_username_and_timestamp(self):
+        with tempfile.TemporaryDirectory() as root:
+            with patch("dashboard.views.settings.LOGS_DIR", Path(root)):
+                views._write_user_log_file("tester", "hello world")
+                log_file = Path(root) / "user_logs" / "tester.log"
+                self.assertTrue(log_file.exists())
+                line = log_file.read_text(encoding="utf-8").strip()
+        self.assertRegex(
+            line,
+            r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \[tester\] hello world$",
+        )
+
+    def test_user_logs_are_prefixed_with_username(self):
+        entry = SimpleNamespace(
+            message="task started", created_at=datetime(2026, 12, 1, 10, 0, 0)
+        )
+        ordered = MagicMock()
+        ordered.__getitem__.return_value = [entry]
+        with patch.object(views.TaskLog.objects, "using") as using:
+            using.return_value.filter.return_value.order_by.return_value = ordered
+            request = SimpleNamespace(
+                user=SimpleNamespace(is_authenticated=True, username="tester"),
+                session=SimpleNamespace(session_key="s1"),
+            )
+            logs = views._user_logs(request)
+        self.assertEqual(logs, ["[tester] task started ---- 2026-12-01 10:00:00"])

@@ -21,12 +21,16 @@ from dashboard.views import _make_serializable, _timestamp
 from dashboard.models import MasterCRDatabase, SelectedDateTable, CRWiseStatus
 from dashboard.task_modules.dependencies.extra_dependencies import selected_date_df_maker
 from dashboard.task_modules.dependencies.extra_dependencies import cr_wise_status_df_maker, _norm_series
-from dashboard.utils.region_paths import format_env_path, primary_region, task_date_label
+from dashboard.utils.region_paths import (
+    format_env_path,
+    primary_region,
+    selected_region_names,
+    task_date_label,
+)
 
 
 queue_ = Queue()
 glogs = Queue()
-workbook_parent = ""
 
 
 
@@ -100,6 +104,7 @@ def page_tasks(
     batch_number,
     cr_batch: List[str],
     cr_to_circle_dict: Dict[str, str],
+    cr_to_region_dict: Dict[str, str],
     date_: datetime,
     session_file: Optional[str] = None,
 ):
@@ -128,6 +133,15 @@ def page_tasks(
                 while i < len(cr_batch):
                     cr = cr_batch[i]
                     try:
+                        # Each CR's plans go under the CR's own region folder.
+                        cr_folder = str(
+                            format_env_path(
+                                "PLAN_FILES_DOWNLOAD_FOLDER",
+                                task_date_label(3, date_),
+                                cr_to_region_dict.get(cr, "all"),
+                            )
+                        )
+                        os.makedirs(cr_folder, exist_ok=True)
                         cr_work_table = None
                         # print(cr)
                         logs = pcm.search_for_cr(page, cr, logs)
@@ -178,7 +192,7 @@ def page_tasks(
                                 pcm.call_with_modal_ack(
                                     pcm.install_plan_downloader,
                                     page,
-                                    workbook_parent,
+                                    cr_folder,
                                     cr,
                                     cr_to_circle_dict[cr],
                                     True,
@@ -205,7 +219,7 @@ def page_tasks(
                                 pcm.call_with_modal_ack(
                                     pcm.backout_plan_downloader,
                                     page,
-                                    workbook_parent,
+                                    cr_folder,
                                     cr,
                                     cr_to_circle_dict[cr],
                                     token_for_locking,
@@ -231,7 +245,7 @@ def page_tasks(
                                 pcm.call_with_modal_ack(
                                     pcm.test_plan_downloader,
                                     page,
-                                    workbook_parent,
+                                    cr_folder,
                                     cr,
                                     cr_to_circle_dict[cr],
                                     token_for_locking,
@@ -301,6 +315,7 @@ def page_tasks(
 def run_download_tasks(
     batches: List[List[str|AnyStr]],
     cr_to_circle_dict: Dict[AnyStr, AnyStr],
+    cr_to_region_dict: Dict[AnyStr, AnyStr],
     logs: List[AnyStr],
     user_email: AnyStr,
     runtime: Dict[Any, Any],
@@ -333,6 +348,7 @@ def run_download_tasks(
                     i,
                     batch_dict[f"batch_{i}"],
                     cr_to_circle_dict,
+                    cr_to_region_dict,
                     date_,
                     session_file,
                 )
@@ -352,7 +368,8 @@ def run_download_tasks(
 
 def plan_files_downloader(
     unique_crs: List[str], 
-    cr_to_circle_dict: Dict[str, str], 
+    cr_to_circle_dict: Dict[str, str],
+    cr_to_region_dict: Dict[str, str],
     logs: List[str], 
     user_email: AnyStr,
     runtime: Dict[Any, Any],
@@ -371,7 +388,7 @@ def plan_files_downloader(
         number_of_batches = len(batches)
         logs.append(f"Got {number_of_batches} batches and now downloading the backout plans and install plans in batches")
 
-    logs = run_download_tasks(batches, cr_to_circle_dict, logs, user_email, runtime, task, timestamp_fn, date_)
+    logs = run_download_tasks(batches, cr_to_circle_dict, cr_to_region_dict, logs, user_email, runtime, task, timestamp_fn, date_)
     
     return logs
 
@@ -388,7 +405,6 @@ def run_task(
     regions=None
 ):
     global glogs
-    global workbook_parent
     global queue_
 
     queue_ = Queue()
@@ -411,6 +427,7 @@ def run_task(
         parsed_date = dp.parse(selected_date)
         date_ = parsed_date
         region_name = primary_region(regions)
+        selected_region_keys = selected_region_names(regions)
 
         if regions is not None:
             regions = [str(region).upper() for region in regions]
@@ -472,6 +489,17 @@ def run_task(
             selected_data_df["CR No"].astype(str).str.strip().isin(to_be_filter_crs)
         ]
 
+        # Only the selected regions participate; a CR is downloaded only under
+        # the region folder that it belongs to.
+        if selected_region_keys:
+            selected_data_df = selected_data_df.loc[
+                selected_data_df["Region"]
+                .astype(str)
+                .str.strip()
+                .str.lower()
+                .isin(selected_region_keys)
+            ]
+
         planning_sheet_df = selected_data_df
         # Filling NA values with "TempNA"
         planning_sheet_df = planning_sheet_df.where(
@@ -504,26 +532,34 @@ def run_task(
             )
         )
 
-        workbook_parent = str(
-            format_env_path("PLAN_FILES_DOWNLOAD_FOLDER", task_date_label(3, date_), region_name)
+        cr_to_region_dict = dict(
+            zip(
+                planning_sheet_df["CR No"].astype(str).str.strip(),
+                planning_sheet_df["Region"].astype(str).str.strip(),
+            )
         )
-        os.makedirs(workbook_parent,exist_ok=True)
-        
-        GLOBAL_LOGS = plan_files_downloader(
-            unique_crs, cr_to_circle_dict, GLOBAL_LOGS, user_email, runtime, task, timestamp_fn, date_
-        )
-        
-        GLOBAL_LOGS = zip_maker(
-            os.path.join(workbook_parent, "Install_and_Backout_Plan_Files"),
-            GLOBAL_LOGS,
-            str(
+
+        # Create every selected region folder up front.
+        for region_key in selected_region_keys:
+            region_folder = str(
                 format_env_path(
-                    "PLAN_FILES_ZIP_FILE",
+                    "PLAN_FILES_DOWNLOAD_FOLDER",
                     task_date_label(3, date_),
-                    region_name,
-                    label=date_.strftime("%d-%B-%Y"),
+                    region_key,
                 )
             )
+            os.makedirs(region_folder, exist_ok=True)
+
+        GLOBAL_LOGS = plan_files_downloader(
+            unique_crs,
+            cr_to_circle_dict,
+            cr_to_region_dict,
+            GLOBAL_LOGS,
+            user_email,
+            runtime,
+            task,
+            timestamp_fn,
+            date_,
         )
     
     except Exception as e:
@@ -542,12 +578,14 @@ def run_task(
             "status": "Completed",
             "message": f"{task['name']} completed successfully.",
             "download_ready": True,
+            # The Download endpoint builds the consolidated zip from the
+            # per-region folders; point the private fallback at the primary
+            # region folder.
             "download_name": str(
                 format_env_path(
-                    "PLAN_FILES_ZIP_FILE",
+                    "PLAN_FILES_DOWNLOAD_FOLDER",
                     task_date_label(3, date_),
                     region_name,
-                    label=date_.strftime("%d-%B-%Y"),
                 )
             ),
             "counts": {},

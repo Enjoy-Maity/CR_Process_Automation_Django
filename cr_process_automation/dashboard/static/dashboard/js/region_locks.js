@@ -1,11 +1,15 @@
 /*
- * Cross-user region locking shared by CR Planning, Region CRs and NIAM.
+ * Cross-user region locking shared by every logged-in page.
  *
  * When a user selects a region it is locked in the database; every other
  * logged-in user polls (every 3s, same cadence as the task dashboard) and sees
- * that region disabled with the holder's name. A user's own selection is
- * renewed on every heartbeat and released on uncheck, page unload or logout.
- * Pages without CR Planning checkboxes expose window.getRegionLockRegions().
+ * that region disabled with the holder's name. A user's persisted selection is
+ * renewed on every heartbeat on every page, so navigating between pages does
+ * not release the locks (that used to make another user's checkboxes flicker).
+ * Locks are released only by an explicit uncheck, logout, or the idle timeout;
+ * a browser close simply lets the 120s TTL expire. Pages without CR Planning
+ * checkboxes may expose window.getRegionLockRegions() to manage locks on
+ * behalf of their own UI.
  */
 (function () {
     "use strict";
@@ -90,10 +94,23 @@
             .map(function (cb) { return cb.value; });
     }
 
+    function persistedSelection() {
+        const persisted = Array.isArray(window.SELECTED_REGIONS)
+            ? window.SELECTED_REGIONS
+            : [];
+        return persisted
+            .map(function (value) { return String(value).toLowerCase(); })
+            .filter(function (value, index, all) {
+                return value && REGION_KEYS.indexOf(value) !== -1 &&
+                    all.indexOf(value) === index;
+            });
+    }
+
     function managedRegions() {
         // Region CRs and NIAM have no CR Planning checkboxes; they expose their
         // persisted selection through window.getRegionLockRegions so the same
-        // heartbeat can renew and release their locks.
+        // heartbeat can renew and release their locks. An explicit empty list
+        // (e.g. a read-only role) is respected and never falls back.
         if (typeof window.getRegionLockRegions === "function") {
             try {
                 const provided = window.getRegionLockRegions();
@@ -104,9 +121,16 @@
                             return value && all.indexOf(value) === index;
                         });
                 }
-            } catch (e) { /* fall back to the checkbox selection */ }
+            } catch (e) { /* fall back below */ }
         }
-        return selectedRegions();
+        if (document.querySelector(".region-checkbox")) {
+            return selectedRegions();
+        }
+        // Every other page renews the persisted session selection so locks
+        // survive navigation; without this, moving from CR Planning to any
+        // other page released every lock and let a second user take regions
+        // in the gap, which made the checkboxes flicker on return.
+        return persistedSelection();
     }
 
     function isPersistedSelection(region) {
@@ -190,22 +214,27 @@
         }
     }
 
-    function releaseOnUnload() {
-        const regions = managedRegions();
-        if (!regions.length) return;
-        const body = new FormData();
-        body.append("regions", regions.join(","));
-        body.append("csrfmiddlewaretoken", csrfToken());
-        try {
-            navigator.sendBeacon(RELEASE_URL, body);
-        } catch (e) { /* best effort */ }
+    // Reconcile the checkbox state with the persisted session selection after
+    // the async /api/region-selection/ fetch. Single writer (this script) plus
+    // suppressChange avoids the change-event feedback loop that flickered the
+    // checkboxes when the page restore raced the lock heartbeat.
+    function syncPersistedSelection(regions) {
+        window.SELECTED_REGIONS = Array.isArray(regions) ? regions : [];
+        applyLockMap(currentLocks || {});
+        REGION_KEYS.forEach(function (region) {
+            const cb = regionCheckbox(region);
+            if (!cb) return;
+            const info = currentLocks[region] || { locked: false };
+            if (!!info.locked && !info.mine) return; // keep the conflict state
+            suppressChange = true;
+            cb.checked = isPersistedSelection(region);
+            suppressChange = false;
+        });
     }
 
     function boot() {
         refreshStatus();
         document.addEventListener("change", onChange, true);
-        window.addEventListener("beforeunload", releaseOnUnload);
-        window.addEventListener("pagehide", releaseOnUnload);
         setInterval(heartbeat, HEARTBEAT_MS);
     }
 
@@ -221,6 +250,7 @@
         acquire: acquire,
         release: release,
         managedRegions: managedRegions,
+        syncPersistedSelection: syncPersistedSelection,
         getLocks: function () { return currentLocks; },
     };
 })();

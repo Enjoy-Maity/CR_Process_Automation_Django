@@ -18,13 +18,13 @@
                 <label for="cr_filter_date">Date</label>
                 <input type="date" id="cr_filter_date" name="cr_filter_date">
             </div>
-            <fieldset class="planning-filter-regions">
-                <legend>Regions</legend>
-                <label><input type="checkbox" class="region-checkbox" value="north"> North</label>
-                <label><input type="checkbox" class="region-checkbox" value="west"> West</label>
-                <label><input type="checkbox" class="region-checkbox" value="east"> East</label>
-                <label><input type="checkbox" class="region-checkbox" value="south"> South</label>
-            </fieldset>
+            <div class="planning-filter-regions" role="group" aria-label="Regions">
+                <span class="planning-regions-label">Regions</span>
+                <label><input type="checkbox" class="region-checkbox" value="north"{% if 'north' in selected_regions %} checked{% endif %}> North</label>
+                <label><input type="checkbox" class="region-checkbox" value="west"{% if 'west' in selected_regions %} checked{% endif %}> West</label>
+                <label><input type="checkbox" class="region-checkbox" value="east"{% if 'east' in selected_regions %} checked{% endif %}> East</label>
+                <label><input type="checkbox" class="region-checkbox" value="south"{% if 'south' in selected_regions %} checked{% endif %}> South</label>
+            </div>
             <button type="button" id="apply_region_filter_btn" class="action-btn compact-btn apply-filter-btn">Apply Filter</button>
         </div>
     </div>
@@ -219,20 +219,26 @@ async function restoreHomeSessionState() {
     if (saved && saved.date && dateInput) dateInput.value = saved.date;
 
     // The Django session is the source of truth: it survives navigation and
-    // is cleared by logout/inactivity, unlike sessionStorage.
+    // is cleared by logout/inactivity, unlike sessionStorage. The checkboxes
+    // are also rendered server-side with their persisted state, so the fetch
+    // below only reconciles selections changed in another tab of this same
+    // session. All checkbox mutation goes through the shared lock map so the
+    // 3s lock heartbeat never fights the restore (which used to flicker the
+    // selected regions when several users navigated between pages).
     let regions = [];
     try {
         const response = await fetch("/api/region-selection/");
         const data = await response.json();
         if (data.ok && Array.isArray(data.regions)) regions = data.regions;
     } catch (e) {
-        // Fall back to no selection; the user can re-check regions.
+        // Fall back to the server-rendered selection.
+        regions = Array.isArray(window.SELECTED_REGIONS) ? window.SELECTED_REGIONS : [];
     }
     window.SELECTED_REGIONS = regions;
 
-    document.querySelectorAll(".region-checkbox").forEach(cb => {
-        cb.checked = regions.includes(cb.value);
-    });
+    if (window.RegionLocks && typeof window.RegionLocks.syncPersistedSelection === "function") {
+        window.RegionLocks.syncPersistedSelection(regions);
+    }
     saveHomeSessionState(dateInput ? dateInput.value.trim() : '', regions, {}, {});
 
     // Re-fetch from the backend instead of trusting the cached counts.
@@ -263,6 +269,5 @@ document.querySelectorAll(".region-checkbox").forEach(function (checkbox) {
 // Restore when the page loads
 restoreHomeSessionState();
 </script>
-<script src="{% static 'dashboard/js/region_locks.js' %}"></script>
 {% endblock %}
 

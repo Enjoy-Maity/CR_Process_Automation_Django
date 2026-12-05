@@ -1752,11 +1752,19 @@ label:has(> .region-checkbox:disabled) {
 }
 
 .planning-filter-date label,
-.planning-filter-regions legend {
+.planning-filter-regions legend,
+.planning-regions-label {
     padding: 0;
     color: var(--text);
     font-size: 13px;
     font-weight: 700;
+}
+
+/* The Regions label is an ordinary flex item (a <legend> inside a flex
+ * <fieldset> does not reliably join the flex layout across browsers), so the
+ * gap between the label and the checkboxes is now deterministic. */
+.planning-regions-label {
+    flex-shrink: 0;
 }
 
 .planning-filter-date input {

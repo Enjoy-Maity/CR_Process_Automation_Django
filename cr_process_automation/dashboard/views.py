@@ -41,6 +41,7 @@ from .utils.task_runtime import RUN_REGISTRY
 from .utils.niam_paths import niam_output_path_for, niam_template_path_for
 from .utils import region_paths
 from .utils import region_status
+from .utils import consolidated_downloads
 from .utils.region_paths import primary_region
 from .utils.selected_regions import (
     get_selected_regions,
@@ -289,6 +290,9 @@ def _write_on_db_thread(write):
 def _persist_user_log(runtime, message):
     """Persist one log line against the owning user's TaskRun."""
     run_id = runtime.get("task_run_id")
+    username = runtime.get("username")
+    if username:
+        _write_user_log_file(username, message)
     if not run_id:
         return
     try:
@@ -301,6 +305,28 @@ def _persist_user_log(runtime, message):
         )
     except Exception:
         logger.exception("Failed to persist user task log for run %s", run_id)
+
+
+# One log file per user under LOGS_DIR/user_logs/<username>.log; every line
+# carries the timestamp and the username so simultaneous users can be told
+# apart in the file.
+_USER_LOG_FILE_LOCK = threading.Lock()
+
+
+def _write_user_log_file(username, message):
+    try:
+        safe_name = re.sub(r"[^a-zA-Z0-9_.-]+", "_", str(username).strip()).strip("_.")
+        if not safe_name:
+            return
+        log_path = Path(settings.LOGS_DIR) / "user_logs" / f"{safe_name}.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        line = f"{_timestamp()} [{username}] {message}\n"
+        with _USER_LOG_FILE_LOCK:
+            with open(log_path, "a", encoding="utf-8") as handle:
+                handle.write(line)
+    except Exception:
+        # Log-file failures must never break the task itself.
+        logger.exception("Failed to write user log file for %s", username)
 
 
 class UserLogList(list):
@@ -454,11 +480,13 @@ def _user_logs(request, limit=20):
 
     TaskRun/triggered_by + session_key are the source of truth, so the result
     cannot leak across users even if the process restarts or is restarted with
-    more than one worker.
+    more than one worker.  Every line is prefixed with the owning username so
+    the panel is explicit about whose log a line is.
     """
     if not request.user.is_authenticated:
         return []
 
+    username = request.user.username
     qs = (
         TaskLog.objects.using("default")
         .filter(
@@ -468,7 +496,7 @@ def _user_logs(request, limit=20):
         .order_by("-created_at")[:limit]
     )
     return [
-        f"{entry.message} ---- {entry.created_at:%Y-%m-%d %H:%M:%S}"
+        f"[{username}] {entry.message} ---- {entry.created_at:%Y-%m-%d %H:%M:%S}"
         for entry in reversed(list(qs))
     ]
 
@@ -1435,23 +1463,40 @@ def download_task_output(request, task_id):
     # a stale/different session cannot turn a valid shared file into "Access
     # Denied".
     shared_path = None
+    consolidated_path = None
     if (
         task_id in region_paths.REGION_TASK_IDS
         and requested_date
         and requested_regions
     ):
-        shared_path = region_paths.task_output_path(
-            task_id, requested_date, requested_regions[0]
-        )
-        if shared_path is None or not region_paths.all_region_files_ready(
+        if not region_paths.all_region_files_ready(
             task_id, requested_date, requested_regions
         ):
             raise NotFoundException(
                 "The output file is not available for all selected regions.",
                 title="File Not Ready"
             )
+        if task_id in (2, 3, 4, 5):
+            # These tasks write one artefact per selected region; the Download
+            # button asks for a consolidated file/zip under the requesting
+            # user's own folder tree.
+            consolidated_path = consolidated_downloads.build_consolidated_output(
+                task_id, requested_date, requested_regions, request.user.username
+            )
+            if consolidated_path is None:
+                raise NotFoundException(
+                    "The consolidated output could not be built. "
+                    "Make sure every selected region has completed files.",
+                    title="File Not Ready"
+                )
+        else:
+            shared_path = region_paths.task_output_path(
+                task_id, requested_date, requested_regions[0]
+            )
 
-    if shared_path is not None:
+    if consolidated_path is not None:
+        file_path = str(consolidated_path)
+    elif shared_path is not None:
         file_path = str(shared_path)
     else:
         if not runtime:
@@ -1508,7 +1553,7 @@ def download_task_output(request, task_id):
             )
 
     path_obj = Path(file_path)
-    if not path_obj.exists():
+    if not path_obj.exists() or path_obj.is_dir():
         raise NotFoundException(
             "The requested file could not be found on the server.",
             title="File Not Found"

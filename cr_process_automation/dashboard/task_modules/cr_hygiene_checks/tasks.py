@@ -23,7 +23,13 @@ from django.http import JsonResponse
 from django_pandas.io import read_frame
 from dashboard.models import MasterCRDatabase, SelectedDateTable, CRWiseStatus
 from dashboard.utils.file_locks import file_lock
-from dashboard.utils.region_paths import format_env_path, primary_region, task_date_label
+from dashboard.utils.region_paths import (
+    DEFAULT_REGION,
+    format_env_path,
+    primary_region,
+    selected_region_names,
+    task_date_label,
+)
 import dashboard.task_modules.dependencies.batch_methods as bm
 from datetime import datetime, timedelta
 from playwright.sync_api import sync_playwright
@@ -183,18 +189,45 @@ def interdomain_measuring_kpis_remarks_lambda_func(x:str) -> str:
     return "Not Mentioned" if pd.isna(x) or str(x).strip().lower().__contains__('none|na|n/a') else str(x).strip()
 
 
-def validation_summary_writer_and_planning_sheet_updater(filtered_df: pd.DataFrame, logs: list, date_: datetime, region=None) -> list:
-    """Serialise writes to the region's planning-sheet workbook."""
-    workbook = str(
-        format_env_path(
-            "PLANNING_SHEET_DOWNLOAD_FOLDER",
-            task_date_label(2, date_),
-            region,
+# Column order of the per-region status workbook; also used to emit a
+# header-only file for a selected region that has no CRs.
+CR_HYGIENE_SUMMARY_COLUMNS = [
+    "CR No", "Circle", "Risk", "Activity Description", "Impact",
+    "Test Plan Notes", "Node Details", "Node Count", "Node Count Remarks",
+    "Install Plan Attached", "Test Plan Attached", "Backout Plan Attached",
+    "Inter-Domain Activity", "Inter-Domain KPI Required",
+    "Inter-Domain Measuring KPIs", "Risk Remarks",
+]
+
+
+def validation_summary_writer_and_planning_sheet_updater(filtered_df: pd.DataFrame, logs: list, date_: datetime, regions=None) -> list:
+    """Write one status file per selected region, holding only that region's CRs."""
+    region_list = selected_region_names(regions) or [DEFAULT_REGION]
+    region_column = "Region" if "Region" in filtered_df.columns else None
+    for region in region_list:
+        if region_column:
+            sub_df = filtered_df.loc[
+                filtered_df[region_column]
+                .astype(str)
+                .str.strip()
+                .str.lower()
+                .eq(region)
+            ]
+        else:
+            sub_df = filtered_df
+        workbook = str(
+            format_env_path(
+                "PLANNING_SHEET_DOWNLOAD_FOLDER",
+                task_date_label(2, date_),
+                region,
+            )
+            / os.getenv("PLANNING_SHEET_WORKBOOK_NAME")
         )
-        / os.getenv("PLANNING_SHEET_WORKBOOK_NAME")
-    )
-    with file_lock(workbook):
-        return _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df, logs, date_, region)
+        with file_lock(workbook):
+            logs = _validation_summary_writer_and_planning_sheet_updater_locked(
+                sub_df, logs, date_, region
+            )
+    return logs
 
 
 def _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df: pd.DataFrame, logs: list, date_: datetime, region=None) -> list:
@@ -221,8 +254,7 @@ def _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df: pd
     if not os.path.exists(summary_excel_folder):
         os.makedirs(summary_excel_folder, exist_ok=True)
 
-    sheet_name = "Non_BPMS CR Validation Summary"
-    df = pd.DataFrame()
+    sheet_name = "Non_BPMS_CR_Hygiene_Checks"
 
     dictionary_for_df = defaultdict(list)
     
@@ -239,117 +271,121 @@ def _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df: pd
             summary_excel_file_path, engine="openpyxl", mode="w"
         )
         
-    excel_modifier_obj = ExcelModifier(workbook, "Planning_Sheet", wrap_text=True)
-    
-    activity_description_column = filtered_df.columns.get_loc("Activity Description")
-    circle_column = filtered_df.columns.get_loc('Circle')
-    # impact_column = filtered_df.columns.get_loc('Impact')
-    risk_column = filtered_df.columns.get_loc('Risk')
-    interdomain_activity_column = filtered_df.columns.get_loc('Inter-Domain Activity')
-    interdomain_kpi_required_column = filtered_df.columns.get_loc('Inter-Domain KPI Required')
-    interdomain_measuring_kpis_column = filtered_df.columns.get_loc('Inter-Domain Measuring KPIs')
-    node_count_column = filtered_df.columns.get_loc("Node Count")
-    cr_column = filtered_df.columns.get_loc("CR No")
-    
-    unique_crs = filtered_df['CR No'].astype(str).unique()
-    
-    i = 0
-    while i < unique_crs.size:
-        cr = filtered_df.iloc[i, cr_column]
-        temp_df = filtered_df.loc[filtered_df['CR No'].astype(str).str.strip() == cr]
+    if not filtered_df.empty:
+        excel_modifier_obj = ExcelModifier(workbook, "Planning_Sheet", wrap_text=True)
         
-        dictionary_for_df["CR No"].append(cr)
+        activity_description_column = filtered_df.columns.get_loc("Activity Description")
+        circle_column = filtered_df.columns.get_loc('Circle')
+        # impact_column = filtered_df.columns.get_loc('Impact')
+        risk_column = filtered_df.columns.get_loc('Risk')
+        interdomain_activity_column = filtered_df.columns.get_loc('Inter-Domain Activity')
+        interdomain_kpi_required_column = filtered_df.columns.get_loc('Inter-Domain KPI Required')
+        interdomain_measuring_kpis_column = filtered_df.columns.get_loc('Inter-Domain Measuring KPIs')
+        node_count_column = filtered_df.columns.get_loc("Node Count")
+        cr_column = filtered_df.columns.get_loc("CR No")
         
-        dictionary_for_df["Circle"].append(
-            str(temp_df.iloc[0, circle_column]).strip()
-        )
+        unique_crs = filtered_df['CR No'].astype(str).unique()
         
-        dictionary_for_df["Risk"].append(
-            str(temp_df.iloc[0, risk_column]).strip()
-        )
-                
-        dictionary_for_df["Activity Description"].append(
-            str(temp_df.iloc[0, activity_description_column]).strip())
-        
-        dictionary_for_df["Impact"].append(
-            work_details_cr_hygiene_dictionary[cr]["Service_impact_assessment_notes"]
-        )
-        
-        dictionary_for_df["Test Plan Notes"].append(
-            work_details_cr_hygiene_dictionary[cr]["Test_plan_notes"]
-        )
-        
-        dictionary_for_df["Node Details"].append(
-            ',\n'.join(cr_itsm_details_dictionary[cr]["relationship_nodes"])
-            if cr in cr_itsm_details_dictionary 
-            else ""
-        )
+        i = 0
+        while i < unique_crs.size:
+            cr = filtered_df.iloc[i, cr_column]
+            temp_df = filtered_df.loc[filtered_df['CR No'].astype(str).str.strip() == cr]
 
-        dictionary_for_df["Node Count"].append(
-            temp_df.iloc[0, node_count_column]
-        )
-        
-        dictionary_for_df["Node Count Remarks"].append(
-            node_counts_remarks_maker(cr)
-        )
-        
-        dictionary_for_df["Install Plan Attached"].append(
-            "Yes" 
-            if cr in work_details_cr_hygiene_dictionary and work_details_cr_hygiene_dictionary[cr]["Install_plan_availability"] 
-            else "No"
-        )
-        
-        dictionary_for_df["Test Plan Attached"].append(
-            "Yes" 
-            if cr in work_details_cr_hygiene_dictionary and work_details_cr_hygiene_dictionary[cr]["Test_plan_availability"] 
-            else "No"
-        )
-        
-        dictionary_for_df["Backout Plan Attached"].append(
-            "Yes" 
-            if cr in work_details_cr_hygiene_dictionary and work_details_cr_hygiene_dictionary[cr]["Backout_plan_availability"] 
-            else "No"
-        )
-        
-        dictionary_for_df["Inter-Domain Activity"].append(
-            str(temp_df.iloc[0, interdomain_activity_column]).strip()
-        )        
+            dictionary_for_df["CR No"].append(cr)
 
-        dictionary_for_df["Inter-Domain KPI Required"].append(
-            str(temp_df.iloc[0, interdomain_kpi_required_column]).strip()
-        )
-        
-        dictionary_for_df["Inter-Domain Measuring KPIs"].append(
-            interdomain_measuring_kpis_remarks_lambda_func(
-                str(temp_df.iloc[0, interdomain_measuring_kpis_column]).strip()
-            )    
-        )
-        
-        dictionary_for_df["Risk Remarks"].append(
-            risk_remarks_func(temp_df.iloc[0])
-        )
-        
-        row, _ =excel_modifier_obj.get_cell_based_on_value("CR No", cr)
-        excel_modifier_obj.value_adder("Node Details", value=dictionary_for_df["Node Details"][-1], row=row)
-        excel_modifier_obj.value_adder("Impact", value=dictionary_for_df["Impact"][-1], row=row)
-        excel_modifier_obj.value_adder("Test Cases", value=dictionary_for_df["Test Plan Notes"][-1], row=row)
-        thread = Thread(target=cr_details_update_func, args=(
-            cr, 
-            dictionary_for_df["Node Details"][-1],
-            dictionary_for_df["Impact"][-1],
-            dictionary_for_df["Test Plan Notes"][-1],
+            dictionary_for_df["Circle"].append(
+                str(temp_df.iloc[0, circle_column]).strip()
             )
-        )
-        thread.start()
-        thread.join()
 
-        # updating the CR wise data
-        neo_thread = Thread(target=cr_wise_status_modifier_update_func, args=(cr, "Success"))
-        neo_thread.start()
-        neo_thread.join()
-        i += 1
+            dictionary_for_df["Risk"].append(
+                str(temp_df.iloc[0, risk_column]).strip()
+            )
+
+            dictionary_for_df["Activity Description"].append(
+                str(temp_df.iloc[0, activity_description_column]).strip())
+
+            dictionary_for_df["Impact"].append(
+                work_details_cr_hygiene_dictionary[cr]["Service_impact_assessment_notes"]
+            )
+
+            dictionary_for_df["Test Plan Notes"].append(
+                work_details_cr_hygiene_dictionary[cr]["Test_plan_notes"]
+            )
+
+            dictionary_for_df["Node Details"].append(
+                ',\n'.join(cr_itsm_details_dictionary[cr]["relationship_nodes"])
+                if cr in cr_itsm_details_dictionary
+                else ""
+            )
+
+            dictionary_for_df["Node Count"].append(
+                temp_df.iloc[0, node_count_column]
+            )
+
+            dictionary_for_df["Node Count Remarks"].append(
+                node_counts_remarks_maker(cr)
+            )
+
+            dictionary_for_df["Install Plan Attached"].append(
+                "Yes"
+                if cr in work_details_cr_hygiene_dictionary and work_details_cr_hygiene_dictionary[cr]["Install_plan_availability"]
+                else "No"
+            )
+
+            dictionary_for_df["Test Plan Attached"].append(
+                "Yes"
+                if cr in work_details_cr_hygiene_dictionary and work_details_cr_hygiene_dictionary[cr]["Test_plan_availability"]
+                else "No"
+            )
+
+            dictionary_for_df["Backout Plan Attached"].append(
+                "Yes"
+                if cr in work_details_cr_hygiene_dictionary and work_details_cr_hygiene_dictionary[cr]["Backout_plan_availability"]
+                else "No"
+            )
+
+            dictionary_for_df["Inter-Domain Activity"].append(
+                str(temp_df.iloc[0, interdomain_activity_column]).strip()
+            )
+
+            dictionary_for_df["Inter-Domain KPI Required"].append(
+                str(temp_df.iloc[0, interdomain_kpi_required_column]).strip()
+            )
+
+            dictionary_for_df["Inter-Domain Measuring KPIs"].append(
+                interdomain_measuring_kpis_remarks_lambda_func(
+                    str(temp_df.iloc[0, interdomain_measuring_kpis_column]).strip()
+                )
+            )
+
+            dictionary_for_df["Risk Remarks"].append(
+                risk_remarks_func(temp_df.iloc[0])
+            )
+
+            row, _ =excel_modifier_obj.get_cell_based_on_value("CR No", cr)
+            excel_modifier_obj.value_adder("Node Details", value=dictionary_for_df["Node Details"][-1], row=row)
+            excel_modifier_obj.value_adder("Impact", value=dictionary_for_df["Impact"][-1], row=row)
+            excel_modifier_obj.value_adder("Test Cases", value=dictionary_for_df["Test Plan Notes"][-1], row=row)
+            thread = Thread(target=cr_details_update_func, args=(
+                cr,
+                dictionary_for_df["Node Details"][-1],
+                dictionary_for_df["Impact"][-1],
+                dictionary_for_df["Test Plan Notes"][-1],
+                )
+            )
+            thread.start()
+            thread.join()
+
+            # updating the CR wise data
+            neo_thread = Thread(target=cr_wise_status_modifier_update_func, args=(cr, "Success"))
+            neo_thread.start()
+            neo_thread.join()
+            i += 1
         
-    df = pd.DataFrame(dictionary_for_df)
+        excel_modifier_obj.save()
+        ed.workbook_styling(workbook)
+
+    df = pd.DataFrame(dictionary_for_df, columns=CR_HYGIENE_SUMMARY_COLUMNS)
     df = df.where(pd.notna(df), "NA")
     df = df.replace(to_replace=r"(?i)^nan$", value='NA', regex=True)
     df = df.where(df != "TempNA", "")
@@ -362,10 +398,6 @@ def _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df: pd
     neo_excel_modifier_obj = ExcelModifier(
         summary_excel_file_path, sheet_name, wrap_text=True
     )
-    
-    excel_modifier_obj.save()
-    ed.workbook_styling(workbook)
-    
     
     logs = validation_file_colorizer(
         df, 
@@ -935,6 +967,7 @@ def run_task(
 
     parsed_date = dp.parse(selected_date)
     region_name = primary_region(regions)
+    selected_region_keys = selected_region_names(regions)
 
     if regions is not None:
         regions = [str(region).upper() for region in regions]
@@ -1038,6 +1071,17 @@ def run_task(
         selected_data_df["CR No"].astype(str).str.strip().isin(to_be_filter_crs)
     ]
 
+    # Only the selected regions participate in this run; each region's CRs are
+    # written to their own status file later.
+    if selected_region_keys:
+        selected_data_df = selected_data_df.loc[
+            selected_data_df["Region"]
+            .astype(str)
+            .str.strip()
+            .str.lower()
+            .isin(selected_region_keys)
+        ]
+
     # print(f"{selected_data_df = }\n\n")
 
     filtered_df, crs_with_problem, GLOBAL_LOGS = file_reader_and_checker(selected_data_df, runtime, GLOBAL_LOGS, parsed_date)
@@ -1093,7 +1137,7 @@ def run_task(
         plan_files_cr_hygiene_thread.join()
 
         GLOBAL_LOGS = validation_summary_writer_and_planning_sheet_updater(
-            filtered_df, GLOBAL_LOGS, parsed_date, region_name
+            filtered_df, GLOBAL_LOGS, parsed_date, selected_region_keys
         )
 
     return {

@@ -80,10 +80,10 @@ Defined in `dashboard/views.py`.
 | ID | Exact name | Where started | Auth group | Artefact behaviour |
 | --- | --- | --- | --- | --- |
 | 1 | RAW Report to Template | CR Planning | ITSM (`TASKS_REQUIRING_AUTH`) | Shared raw report and planning sheet per night/region. |
-| 2 | CR Hygiene Checks | CR Planning | ITSM | `CR_Hygiene_Checks.xlsx` per night/region. |
-| 3 | Install/Test Plan Downloads | CR Planning | ITSM | `Plan_Files_Download_<label>.zip` per night/region. |
-| 4 | BPMS CR Hygiene Checks | CR Planning | ITSM | `BPMS_CR_Hygiene_Checks.xlsx` per night/region. |
-| 5 | MOP Attachment & Approvals | CR Planning | ITSM | `MOP_Attachment_Approval_status.xlsx` per night/region. |
+| 2 | CR Hygiene Checks | CR Planning | ITSM | One file per selected region: `{date}/{region}/CR_Hygiene_Checks_{region}.xlsx` (sheet `Non_BPMS_CR_Hygiene_Checks`), containing only that region's CRs. Download consolidates to `Users/<user>/{date}/CR Hygiene Checks/CR_Hygiene_Checks_<regions joined with 'and'>.xlsx`. |
+| 3 | Install/Test Plan Downloads | CR Planning | ITSM | Plan files per CR under `{date}/Plan_Files_Download/{region}/{CR}_{Circle}/Install Plans|Test Plans|Backout Plans`, each CR only in its own region folder. Download zips the selected regions' CR folders to `Users/<user>/{date}/Install_Test_Plan_Downloads/Plan_Files_Download_<regions and>.zip`. |
+| 4 | BPMS CR Hygiene Checks | CR Planning | ITSM | One file per selected region: `{date}/{region}/BPMS_CR_Hygiene_Checks_{region}.xlsx` (sheet `BPMS_CR_Hygiene_Checks`). Download consolidates to `Users/<user>/{date}/BPMS CR Hygiene Checks/BPMS_CR_Hygiene_Checks_<regions and>.xlsx`. |
+| 5 | MOP Attachment & Approvals | CR Planning | ITSM | One file per selected region: `{date}/{region}/MOP_Attachment_Approval_status_{region}.xlsx`. Download consolidates to `Users/<user>/{date}/MOP_Attachment_Approvals/MOP_Attachment_Approval_status_<regions and>.xlsx`. |
 | 6 | Final Email Package | CR Planning table only | — | **Not implemented in this repository.** `TASK_MODULE_MAP` points at `dashboard.task_modules.final_email_package.tasks`, but that directory/module does not exist. Starting it produces a module import error. |
 | 7 | NIAM Ticket Generation | NIAM Template Database | NIAM | Strict-eligibility generation flow; uses `dashboard.task_modules.niam_ticket_generation.tasks`. |
 | 8 | Fetch CRs | NIAM Template Database "Fetch CR" | NIAM | No download of its own. Validates the night, rebuilds `SelectedDateTable` for `D + 1`, and adds NIAM template rows for `NIAM Ticket Required = Yes`; existing rows are kept. |
@@ -127,7 +127,7 @@ Defined in `dashboard/views.py`.
 - Region keys: `north`, `west`, `east`, `south`.
 - Lock records are in the `RegionLock` table on the default database.
 - TTL is `REGION_LOCK_TTL_SECONDS = 120`.
-- `region_locks.js` polls status every `3000` ms and renews the selected regions on each heartbeat. Locks are released on uncheck, page unload, or logout; expired rows are purged lazily. Heartbeats are real activity and keep the session alive.
+- `region_locks.js` polls status every `3000` ms and renews the selected regions on each heartbeat on **every logged-in page** (it is loaded from `base_main.html`). Locks are released only by an explicit uncheck, logout, or idle timeout — navigating to another page no longer releases them, so another user can no longer grab a region in the gap (the old unload release caused the selected-region checkboxes to flicker for simultaneous users). Expired rows are purged lazily; heartbeats are real activity and keep the session alive.
 - Another user's region checkbox is disabled and shows the holder's full name or username. If the region is still in your saved selection it remains checked, so losing a lock does not silently clear the selection.
 - Region CRs and NIAM use the same heartbeat: a selected region whose lock is held by another user renders read-only there too. Clicking a locked Region CRs tab is refused until the holder releases it or the TTL expires.
 - `start_task()` rechecks conflicts and rejects the start with title `Region Locked` if any selected region is held by someone else.
@@ -135,10 +135,11 @@ Defined in `dashboard/views.py`.
 
 ### Shared artefact paths
 
-Root pattern:
+Root pattern for tasks 2–5 (one file per selected region, only that region's
+CRs inside):
 
 ```text
-settings.HOST_DOWNLOAD_FOLDER/{date}/{Task-Wise folder}/{Region-name}/
+settings.HOST_DOWNLOAD_FOLDER/{date}/{region}/...
 ```
 
 Central templates are set in `dashboard/__init__.py`:
@@ -146,14 +147,32 @@ Central templates are set in `dashboard/__init__.py`:
 ```text
 <root>/{date}/Raw_Report_to_Template/{region}/
 <root>/{date}/Planning_Sheet/{region}/
-<root>/{date}/CR_Hygiene_Checks/{region}/CR_Hygiene_Checks.xlsx
-<root>/{date}/Plan_Files_Download/{region}/Plan_Files_Download_{label}.zip
-<root>/{date}/BPMS_CR_Hygiene_Checks/{region}/BPMS_CR_Hygiene_Checks.xlsx
-<root>/{date}/Mop_Attachment_Approval/{region}/MOP_Attachment_Approval_status.xlsx
+<root>/{date}/{region}/CR_Hygiene_Checks_{region}.xlsx
+<root>/{date}/Plan_Files_Download/{region}/{CR}_{Circle}/Install Plans/...
+<root>/{date}/Plan_Files_Download/{region}/{CR}_{Circle}/Test Plans/...
+<root>/{date}/Plan_Files_Download/{region}/{CR}_{Circle}/Backout Plans/...
+<root>/{date}/{region}/BPMS_CR_Hygiene_Checks_{region}.xlsx
+<root>/{date}/{region}/MOP_Attachment_Approval_status_{region}.xlsx
 <root>/<night>/NIAM_Excel_files/<region>/... (see below)
 ```
 
-The path templates above are defined as environment variables in `dashboard/__init__.py`. `BPMS_CR_HYGIENE_CHECKS_FILE` is the variable name for the `BPMS_CR_Hygiene_Checks.xlsx` path.
+The path templates above are defined as environment variables in
+`dashboard/__init__.py`. `BPMS_CR_HYGIENE_CHECKS_FILE` is the variable name for
+the `BPMS_CR_Hygiene_Checks_{region}.xlsx` path.
+
+Per-user consolidated downloads (built fresh on every Download click by
+`dashboard/utils/consolidated_downloads.py`):
+
+```text
+<root>/Users/<username>/{date}/CR Hygiene Checks/CR_Hygiene_Checks_<regions and>.xlsx
+<root>/Users/<username>/{date}/Install_Test_Plan_Downloads/Plan_Files_Download_<regions and>.zip
+<root>/Users/<username>/{date}/BPMS CR Hygiene Checks/BPMS_CR_Hygiene_Checks_<regions and>.xlsx
+<root>/Users/<username>/{date}/MOP_Attachment_Approvals/MOP_Attachment_Approval_status_<regions and>.xlsx
+```
+
+`<regions and>` joins the selected region names with `and` (underscored), e.g.
+`north_and_west`. Tasks 1 and 9 still write one artefact that
+`publish_region_output()` fans out to every selected region folder.
 
 NIAM workbooks:
 

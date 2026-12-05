@@ -940,7 +940,6 @@ def backout_plan_downloader(
     try:
         test_plan_download_folder = os.path.join(
             folder_location,
-            "Install_and_Backout_Plan_Files",
             f"{cr}_{cr_circle}",
             "Backout Plans",
         )
@@ -1212,7 +1211,6 @@ def install_plan_downloader(
 
         install_plan_download_folder = os.path.join(
             folder_location,
-            "Install_and_Backout_Plan_Files",
             f"{cr}_{cr_circle}",
             "Install Plans",
         )
@@ -1368,7 +1366,6 @@ def test_plan_downloader(
     try:
         test_plan_download_folder = os.path.join(
             folder_location,
-            "Install_and_Backout_Plan_Files",
             f"{cr}_{cr_circle}",
             "Test Plans",
         )

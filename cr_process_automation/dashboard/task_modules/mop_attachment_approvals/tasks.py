@@ -23,13 +23,17 @@ from dashboard.task_modules.dependencies.extra_dependencies import (
     )
 from dashboard.task_modules.dependencies.excel_modifier import ExcelModifier
 from dashboard.models import CRWiseStatus, SelectedDateTable, MasterCRDatabase, UserManagement
-from dashboard.utils.region_paths import DEFAULT_REGION, format_env_path, primary_region, task_date_label
+from dashboard.utils.region_paths import (
+    DEFAULT_REGION,
+    format_env_path,
+    primary_region,
+    selected_region_names,
+    task_date_label,
+)
 
 
 
 glogs = None
-# Set by run_task; the module is loaded fresh for every run.
-active_region = DEFAULT_REGION
 cr_approval_queue = None
 mop_attachment_queue = None
 cr_to_circle_dict = None
@@ -79,36 +83,10 @@ def attachment_queue_writer(
     cr_approval_task: bool,
     logs: list,
     date_: datetime
-) -> List[AnyStr]:            
-    validation_file_path = str(
-        format_env_path(
-            "MOP_ATTACHMENT_CR_APPROVAL_VALIDATION_FILE",
-            task_date_label(5, date_),
-            active_region,
-        )
-    )
-    
-    os.makedirs(
-        os.path.dirname(validation_file_path),
-        exist_ok=True
-    )
-
+) -> List[AnyStr]:
     required_sheetname = "MOP Attachment and CR Approval"
-    sheet_names = []
-    excel_file = pd.ExcelFile(validation_file_path, engine="openpyxl")
-    # validation_summary_df = pd.read_excel(excel_file, sheet_name="Summary")
-    sheet_names = excel_file.sheet_names
-    excel_file.close()
-    del excel_file
     red_color = "FF5050"
     wrong_value_list = ["faliure", "not approved", "tempna", "none", "na", "n/a", ""]
-    
-    if required_sheetname not in sheet_names:
-        mop_attachment_and_cr_approval_sheet_maker(validation_file_path, required_sheetname, dict_)
-    
-    
-    # crs = validation_summary_df["CR No"].astype(str).str.strip().unique()
-    crs = list(dict_.keys())
     
     items_dict = {}
     
@@ -124,89 +102,141 @@ def attachment_queue_writer(
     
     crs_in_queue = list(items_dict.keys())
     
-    # print(f"{crs = }")
-    excel_modifier_obj = ExcelModifier(validation_file_path, required_sheetname)
+    # One status file per region: each file holds only that region's CRs.
+    regions_to_crs: Dict[str, List[str]] = defaultdict(list)
+    for cr in crs_in_queue:
+        region = (
+            str(cr_to_region_dict.get(cr) or "").strip().lower() or DEFAULT_REGION
+        )
+        regions_to_crs[region].append(cr)
     
+    for region, crs_in_region in regions_to_crs.items():
+        validation_file_path = str(
+            format_env_path(
+                "MOP_ATTACHMENT_CR_APPROVAL_VALIDATION_FILE",
+                task_date_label(5, date_),
+                region,
+            )
+        )
 
-    i = 0
-    while i < len(crs_in_queue):
-        cr = crs_in_queue[i]
-        row_index = None
-        # print(f"{cr = }")
-        dimension = excel_modifier_obj.worksheet.calculate_dimension()
+        os.makedirs(
+            os.path.dirname(validation_file_path),
+            exist_ok=True
+        )
+
+        if not os.path.exists(validation_file_path):
+            from openpyxl import Workbook
+            wb = Workbook()
+            ws = wb.active
+            ws.title = required_sheetname
+            wb.save(validation_file_path)
+            wb.close()
+            del wb
+
+        sheet_names = []
+        excel_file = pd.ExcelFile(validation_file_path, engine="openpyxl")
+        # validation_summary_df = pd.read_excel(excel_file, sheet_name="Summary")
+        sheet_names = excel_file.sheet_names
+        excel_file.close()
+        del excel_file
         
-        if dimension == 'A1:A1':
-            excel_modifier_obj.value_adder("CR No", value=cr, row=row_index)
-            row_index = excel_modifier_obj.get_row_based_on_value("CR No", cr)
-            excel_modifier_obj.value_adder("Risk", value=cr_to_risk_dict.get(cr, ""), row=row_index)
-            excel_modifier_obj.value_adder("Region", value=cr_to_region_dict.get(cr, ""), row=row_index)
-            excel_modifier_obj.value_adder("Circle", value=cr_to_circle_dict.get(cr, ""), row=row_index)
-            excel_modifier_obj.value_adder("Activity Description", value=cr_to_activity_description_dict.get(cr, ""), row=row_index)
+        if required_sheetname not in sheet_names:
+            region_dict = {
+                cr: dict_.get(cr, "")
+                for cr in crs_in_region
+            }
+            mop_attachment_and_cr_approval_sheet_maker(
+                validation_file_path, required_sheetname, region_dict
+            )
         
-        column_name = ""
-        if mop_attachment_task:
-                # validation_summary_df.loc[validation_summary_df["CR No"].astype(str) == cr, validation_summary_df.columns.get_loc("MOP Attachment Status")] = items_dict[cr]
-                column_name = "MOP Attachment Status"
+        # CRs already present in this region's sheet.
+        crs = [
+            cr for cr in list(dict_.keys())
+            if (str(cr_to_region_dict.get(cr) or "").strip().lower() or DEFAULT_REGION) == region
+        ]
         
-        if cr_approval_task:
-            # validation_summary_df.loc[validation_summary_df["CR No"].astype(str) == cr, validation_summary_df.columns.get_loc("CR Approval Status")] = items_dict[cr]
-            column_name = "CR Approval Status"
+        # print(f"{crs = }")
+        excel_modifier_obj = ExcelModifier(validation_file_path, required_sheetname)
         
+        i = 0
+        while i < len(crs_in_region):
+            cr = crs_in_region[i]
+            row_index = None
+            # print(f"{cr = }")
+            dimension = excel_modifier_obj.worksheet.calculate_dimension()
             
-        if cr not in crs:
-            # validation_summary_df.iloc[len(crs)+i, validation_summary_df.columns.get_loc("CR No")].value = cr
-            excel_modifier_obj.value_adder("CR No", value=cr)
+            if dimension == 'A1:A1':
+                excel_modifier_obj.value_adder("CR No", value=cr, row=row_index)
+                row_index = excel_modifier_obj.get_row_based_on_value("CR No", cr)
+                excel_modifier_obj.value_adder("Risk", value=cr_to_risk_dict.get(cr, ""), row=row_index)
+                excel_modifier_obj.value_adder("Region", value=cr_to_region_dict.get(cr, ""), row=row_index)
+                excel_modifier_obj.value_adder("Circle", value=cr_to_circle_dict.get(cr, ""), row=row_index)
+                excel_modifier_obj.value_adder("Activity Description", value=cr_to_activity_description_dict.get(cr, ""), row=row_index)
             
-            # print(f"CR {cr} not found in validation summary\n",excel_modifier_obj.to_markdown())
-            # if mop_attachment_task:
-            #     # print(f"MOP Attachment Status for CR {cr}\n",validation_summary_df.iloc[len(crs) + i, validation_summary_df.columns.get_loc("MOP Attachment Status")])
-            #     # validation_summary_df.iloc[len(crs) + i, validation_summary_df.columns.get_loc("MOP Attachment Status")].value = items_dict[cr]
-            #     column_name = "MOP Attachment Status"
-            # if cr_approval_task:
-            #     # print(f"CR Approval Status for CR {cr}\n",validation_summary_df.iloc[len(crs) + i, validation_summary_df.columns.get_loc("CR Approval Status")])
-            #     # validation_summary_df.iloc[len(crs) + i, validation_summary_df.columns.get_loc("CR Approval Status")].value = items_dict[cr]
-            #     column_name = "CR Approval Status"
-        if row_index is not None:
-            row_index = excel_modifier_obj.get_row_based_on_value("CR No", cr)
-        
-        if cr not in crs:
-            excel_modifier_obj.value_adder("Risk", value=cr_to_risk_dict.get(cr, ""), row=row_index)
-            excel_modifier_obj.value_adder("Region", value=cr_to_region_dict.get(cr, ""), row=row_index)
-            excel_modifier_obj.value_adder("Circle", value=cr_to_circle_dict.get(cr, ""), row=row_index)
-            excel_modifier_obj.value_adder("Activity Description", value=cr_to_activity_description_dict.get(cr, ""), row=row_index)
-        excel_modifier_obj.value_adder(column_name, value=items_dict[cr], row=row_index)
-
-
-        with transaction.atomic(using='default'):
-            cr_row = CRWiseStatus.objects.using('default').select_for_update().get(cr_no=cr, is_active=True)
-            value = str(items_dict[cr]).strip().lower()
+            column_name = ""
             if mop_attachment_task:
-                if value in wrong_value_list:
-                    cr_row.MOP_Attachment = _make_serializable("Failed")
-                else:
-                    cr_row.MOP_Attachment = _make_serializable("Success")
+                    # validation_summary_df.loc[validation_summary_df["CR No"].astype(str) == cr, validation_summary_df.columns.get_loc("MOP Attachment Status")] = items_dict[cr]
+                    column_name = "MOP Attachment Status"
             
-            elif cr_approval_task:
-                if value in wrong_value_list:
-                    cr_row.CR_Approval = _make_serializable("Failed")
-                else:
-                    cr_row.CR_Approval = _make_serializable("Success")
+            if cr_approval_task:
+                # validation_summary_df.loc[validation_summary_df["CR No"].astype(str) == cr, validation_summary_df.columns.get_loc("CR Approval Status")] = items_dict[cr]
+                column_name = "CR Approval Status"
             
-            cr_row.save()
-            # transaction.on_commit(lambda: sync_replica_task(), using='default')
+
+            if cr not in crs:
+                # validation_summary_df.iloc[len(crs)+i, validation_summary_df.columns.get_loc("CR No")].value = cr
+                excel_modifier_obj.value_adder("CR No", value=cr)
+
+                # print(f"CR {cr} not found in validation summary\n",excel_modifier_obj.to_markdown())
+                # if mop_attachment_task:
+                #     # print(f"MOP Attachment Status for CR {cr}\n",validation_summary_df.iloc[len(crs) + i, validation_summary_df.columns.get_loc("MOP Attachment Status")])
+                #     # validation_summary_df.iloc[len(crs) + i, validation_summary_df.columns.get_loc("MOP Attachment Status")].value = items_dict[cr]
+                #     column_name = "MOP Attachment Status"
+                # if cr_approval_task:
+                #     # print(f"CR Approval Status for CR {cr}\n",validation_summary_df.iloc[len(crs) + i, validation_summary_df.columns.get_loc("CR Approval Status")])
+                #     # validation_summary_df.iloc[len(crs) + i, validation_summary_df.columns.get_loc("CR Approval Status")].value = items_dict[cr]
+                #     column_name = "CR Approval Status"
+            if row_index is not None:
+                row_index = excel_modifier_obj.get_row_based_on_value("CR No", cr)
+
+            if cr not in crs:
+                excel_modifier_obj.value_adder("Risk", value=cr_to_risk_dict.get(cr, ""), row=row_index)
+                excel_modifier_obj.value_adder("Region", value=cr_to_region_dict.get(cr, ""), row=row_index)
+                excel_modifier_obj.value_adder("Circle", value=cr_to_circle_dict.get(cr, ""), row=row_index)
+                excel_modifier_obj.value_adder("Activity Description", value=cr_to_activity_description_dict.get(cr, ""), row=row_index)
+            excel_modifier_obj.value_adder(column_name, value=items_dict[cr], row=row_index)
+
+
+            with transaction.atomic(using='default'):
+                cr_row = CRWiseStatus.objects.using('default').select_for_update().get(cr_no=cr, is_active=True)
+                value = str(items_dict[cr]).strip().lower()
+                if mop_attachment_task:
+                    if value in wrong_value_list:
+                        cr_row.MOP_Attachment = _make_serializable("Failed")
+                    else:
+                        cr_row.MOP_Attachment = _make_serializable("Success")
+
+                elif cr_approval_task:
+                    if value in wrong_value_list:
+                        cr_row.CR_Approval = _make_serializable("Failed")
+                    else:
+                        cr_row.CR_Approval = _make_serializable("Success")
+
+                cr_row.save()
+                # transaction.on_commit(lambda: sync_replica_task(), using='default')
+
+            if str(items_dict[cr]).strip().lower() in wrong_value_list:
+                excel_modifier_obj.colorizer_based_on_value_and_header(header=column_name, value=items_dict[cr], color=red_color)
+                excel_modifier_obj.colorizer_based_on_value_and_header(header="CR No", value=cr, color=red_color)
+
+            i += 1
         
-        if str(items_dict[cr]).strip().lower() in wrong_value_list:
-            excel_modifier_obj.colorizer_based_on_value_and_header(header=column_name, value=items_dict[cr], color=red_color)
-            excel_modifier_obj.colorizer_based_on_value_and_header(header="CR No", value=cr, color=red_color)
+        # print(excel_modifier_obj.to_markdown())
         
-        i += 1
-    
-    # print(excel_modifier_obj.to_markdown())
-    
-    excel_modifier_obj.normal_styler()
-    logs.append(
-        f"Validation file {os.path.basename(validation_file_path)} updated successfully"
-    )
+        excel_modifier_obj.normal_styler()
+        logs.append(
+            f"Validation file {os.path.basename(validation_file_path)} updated successfully"
+        )
     return logs
 
 
@@ -756,7 +786,6 @@ def run_task(
     global cr_to_risk_dict
     global cr_to_region_dict
     global cr_to_activity_description_dict
-    global active_region
 
     glogs = Queue()
     cr_approval_queue = Queue()
@@ -779,25 +808,28 @@ def run_task(
     try:
         parsed_date = dp.parse(selected_date)
         date_ = parsed_date
-        active_region = primary_region(regions)
+        region_name = primary_region(regions)
+        selected_region_keys = selected_region_names(regions)
 
-        validation_file_path = str(
-            format_env_path(
-                "MOP_ATTACHMENT_CR_APPROVAL_VALIDATION_FILE",
-                task_date_label(5, date_),
-                active_region,
+        # One status file per selected region, each holding only that region's CRs.
+        for region_key in selected_region_keys or [DEFAULT_REGION]:
+            validation_file_path = str(
+                format_env_path(
+                    "MOP_ATTACHMENT_CR_APPROVAL_VALIDATION_FILE",
+                    task_date_label(5, date_),
+                    region_key,
+                )
             )
-        )
-        os.makedirs(os.path.dirname(validation_file_path), exist_ok=True)
-        if not os.path.exists(validation_file_path):
-            GLOBAL_LOGS.append("No MOP Attachment and CR Approval file found, Creating one.")
-            from openpyxl import Workbook
-            wb = Workbook()
-            ws = wb.active
-            ws.title = "MOP Attachment and CR Approval"
-            wb.save(validation_file_path)
-            wb.close()
-            del wb
+            os.makedirs(os.path.dirname(validation_file_path), exist_ok=True)
+            if not os.path.exists(validation_file_path):
+                GLOBAL_LOGS.append("No MOP Attachment and CR Approval file found, Creating one.")
+                from openpyxl import Workbook
+                wb = Workbook()
+                ws = wb.active
+                ws.title = "MOP Attachment and CR Approval"
+                wb.save(validation_file_path)
+                wb.close()
+                del wb
 
         if regions is not None:
             regions = [str(region).upper() for region in regions]
@@ -857,6 +889,16 @@ def run_task(
         selected_data_df = selected_data_df.loc[
             selected_data_df["CR No"].astype(str).str.strip().isin(to_be_filter_crs)
         ]
+
+        # Only the selected regions participate in this run.
+        if selected_region_keys:
+            selected_data_df = selected_data_df.loc[
+                selected_data_df["Region"]
+                .astype(str)
+                .str.strip()
+                .str.lower()
+                .isin(selected_region_keys)
+            ]
 
         planning_sheet_df = selected_data_df
         # Filling NA values with "TempNA"
@@ -951,7 +993,7 @@ def run_task(
                 format_env_path(
                     "MOP_ATTACHMENT_CR_APPROVAL_VALIDATION_FILE",
                     task_date_label(5, date_),
-                    active_region,
+                    region_name,
                 )
             ),
             "counts": {},

@@ -22,7 +22,8 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 |  | `cr_process_automation/dashboard/signals.py` | Post-save/post-delete hooks for `MasterCRDatabase` and `CRWiseStatus`. |
 |  | `cr_process_automation/dashboard/niam_seed.py` | Seed data used by `DashboardConfig._seed_niam_reference_tables`. |
 | Runtime utilities | `cr_process_automation/dashboard/utils/task_runtime.py` | Per-user runtime map, fresh module loading, private output copy, shared input paths. |
-|  | `cr_process_automation/dashboard/utils/region_paths.py` | Region-safe paths, date labels, artefact discovery, region fan-out. |
+|  | `cr_process_automation/dashboard/utils/region_paths.py` | Region-safe paths, date labels, artefact discovery, region fan-out (tasks 1/9), per-user consolidated paths. |
+|  | `cr_process_automation/dashboard/utils/consolidated_downloads.py` | Builds the per-user Download artefacts (status merge for 2/4/5, CR-folder zip for 3). |
 |  | `cr_process_automation/dashboard/utils/region_status.py` | Per-region status marker files and combined status. |
 |  | `cr_process_automation/dashboard/utils/niam_paths.py` | NIAM input/output workbook paths. |
 |  | `cr_process_automation/dashboard/utils/file_locks.py` | Cross-platform advisory file lock. |
@@ -36,7 +37,7 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 |  | `cr_process_automation/dashboard/vendor_dashboard/` | Present in tree; routes are commented out in `urls.py`. |
 | Frontend | `cr_process_automation/dashboard/static/dashboard/js/dashboard.js` | Task polling/start/auth overlay. |
 |  | `cr_process_automation/dashboard/static/dashboard/js/date_display.js` | Display-only `2-Nov-2026` formatting over native date inputs; values stay ISO. |
-|  | `cr_process_automation/dashboard/static/dashboard/js/region_locks.js` | Region lock heartbeat. |
+|  | `cr_process_automation/dashboard/static/dashboard/js/region_locks.js` | Region lock heartbeat on every logged-in page (loaded from `base_main.html`). |
 |  | `cr_process_automation/dashboard/static/dashboard/js/night_execution.js` | Night Execution polling/auth. |
 |  | `cr_process_automation/dashboard/templates/dashboard/` | Pages and iframe templates, including `niam_template_db.html`. |
 | Operations | `wsgi_app.py`, `start.sh`, `start.bat`, `compose.yaml`, `Dockerfile` | Cross-platform launcher and container entry points. |
@@ -158,7 +159,10 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
   `run_task(request, task, runtime, GLOBAL_LOGS=runtime["logs"], timestamp_fn=_timestamp, selected_date, user_email, user_name, regions)`.
 - Interprets returned keys: `status`, `download_ready`, `download_name`, `message`, `counts`.
 - Publishes final `region_status.COMPLETED`/`FAILED` markers for region tasks.
-- For `REGION_TASK_IDS`, calls `region_paths.publish_region_output(...)`; otherwise calls `task_runtime.isolate_output(...)`.
+- For `REGION_FANOUT_TASK_IDS` (1, 9), calls
+  `region_paths.publish_region_output(...)`; tasks 2–5 already wrote their
+  per-region files, so their `download_name` is kept as-is. Non-region tasks
+  call `task_runtime.isolate_output(...)`.
 - Sets `runtime["download_ready"]` only when the module says ready **and** a path exists; sets `download_url = "/download/task/<id>/"` when ready.
 - On exception: sets `status = "Failed"`, logs message and traceback, publishes `FAILED`.
 - In `finally`, updates `TaskRun.status` to `Successful`/`Unsuccessful`, stores the output basename in `output_file`, sets `completed_at`, closes the DB connection, clears auth/notice flags, and removes the `_cr_run_` module from `sys.modules`.
@@ -240,7 +244,9 @@ Resolved files must be under `settings.HOST_DOWNLOAD_FOLDER` or the user's priva
 - Private copies: `settings.MEDIA_ROOT/task_runs/<run_key>/`.
 - NIAM sessions: `settings.MEDIA_ROOT/niam_sessions/niam_session_<run_key>.json`.
 - Status markers: `settings.HOST_DOWNLOAD_FOLDER/.task_status/<task_id>/<date>/<region>.json`.
-- Logs: `<HOST_DOWNLOAD_DIR>/logs/errors.log` and `notice_timing.log`.
+- Logs: `<HOST_DOWNLOAD_DIR>/logs/errors.log` and `notice_timing.log`; per-user
+  task logs are mirrored to `<HOST_DOWNLOAD_DIR>/logs/user_logs/<username>.log`
+  with `datetime [username] message` lines.
 
 ## 5. Region subsystem
 
@@ -248,23 +254,32 @@ Resolved files must be under `settings.HOST_DOWNLOAD_FOLDER` or the user's priva
 
 - Keys: `north`, `west`, `east`, `south`; default when absent: `all`.
 - `region_paths.REGION_TASK_IDS = (1, 2, 3, 4, 5, 9)`; task 6 is deliberately excluded.
+- `region_paths.REGION_FANOUT_TASK_IDS = (1, 9)`: only these tasks rely on the
+  views layer copying their single artefact into every selected region folder.
+  Tasks 2–5 write one artefact per selected region themselves (each file holds
+  only that region's CRs), so no fan-out is applied to them.
 - `region_paths.task_date_label()` uses `%d_%b_%Y` for tasks 7/8/9 and `%d-%b-%y` for the others.
 - `region_paths.TASK_FOLDER_ENV`:
 
 | Task | Env template |
 |---|---|
 | 1 | `RAW_REPORT_DOWNLOAD_FOLDER` |
-| 2 | `CR_HYGIENE_CHECKS_FILE` |
-| 3 | `PLAN_FILES_ZIP_FILE` |
-| 4 | `BPMS_CR_HYGIENE_CHECKS_FILE` |
-| 5 | `MOP_ATTACHMENT_CR_APPROVAL_VALIDATION_FILE` |
+| 2 | `CR_HYGIENE_CHECKS_FILE` (`{date}/{region}/CR_Hygiene_Checks_{region}.xlsx`) |
+| 3 | `PLAN_FILES_DOWNLOAD_FOLDER` (`{date}/Plan_Files_Download/{region}`) |
+| 4 | `BPMS_CR_HYGIENE_CHECKS_FILE` (`{date}/{region}/BPMS_CR_Hygiene_Checks_{region}.xlsx`) |
+| 5 | `MOP_ATTACHMENT_CR_APPROVAL_VALIDATION_FILE` (`{date}/{region}/MOP_Attachment_Approval_status_{region}.xlsx`) |
 
-- `format_env_path(env_name, date_label, region, **extra)` formats `{date}` and `{region}` placeholders; task 3 also passes `label`.
+- `format_env_path(env_name, date_label, region, **extra)` formats `{date}` and `{region}` placeholders.
+- `user_output_dir(username, task_id, date)` →
+  `HOST_DOWNLOAD_FOLDER/Users/<username>/{date}/<Task-Name>/`;
+  `consolidated_output_name(task_id, regions)` names the consolidated file with
+  the selected regions joined by `and`.
 
 ### Readiness and status
 
-- `all_region_files_ready(task_id, date, regions)` returns true only when the expected artefact exists for **every** selected region.
-- `publish_region_output(task_id, date, regions, source)` copies the completed artefact to every selected region folder and returns the primary (first) path.
+- `all_region_files_ready(task_id, date, regions)` returns true only when the expected artefact exists for **every** selected region. For task 3 the artefact is the region folder, which counts as ready once it contains at least one CR folder.
+- `publish_region_output(task_id, date, regions, source)` copies the completed artefact to every selected region folder (tasks 1/9 only) and returns the primary (first) path.
+- `consolidated_downloads.build_consolidated_output(task_id, date, regions, username)` builds the per-user Download artefact from the per-region files (merges the status workbooks for 2/4/5 with the required worksheet names; zips the CR folders of the selected region folders for 3).
 - `region_status.publish()` writes `{"status": "<value>"}` JSON per region. Values are `Running`, `Completed`, `Failed`.
 - `region_status.combined_status()` returns `Failed` if any marker failed, `Completed` if all markers are completed, falls back to `Completed` when all artefacts exist (legacy compatibility), otherwise `Pending`.
 
@@ -378,7 +393,7 @@ Defined in `task_modules/dependencies/extra_dependencies.py`:
 |---|---|
 | `static/dashboard/js/dashboard.js` | Polls `/api/task/dashboard-data/` every `500` ms (comment says 3 s). On CR Planning, sends `cr_planning=1`, `date`, and comma-separated `regions`. Starts tasks via POST `/api/task/start/<id>/` with `FormData` `date`/`region` and `X-CSRFToken`. Shows download when `download_ready`; uses `download_url` verbatim. Opens `/playwright-*-iframe/?task_id=<id>&run_key=<run_key>` for password/OTP/notice/alert and keeps the iframe bound to that exact run. |
 | Alert dedupe | Key is `${task.id}:${task.run_key || ''}:${task.alert_seq || 0}`; a modal is reopened only for a new run/sequence. |
-| `static/dashboard/js/region_locks.js` | `REGION_KEYS` north/west/east/south; polls `/api/region-locks/status/` every `3000` ms; posts `regions` to acquire/release; reacquires selected regions on each heartbeat; releases via `navigator.sendBeacon` on unload/pagehide. |
+| `static/dashboard/js/region_locks.js` | `REGION_KEYS` north/west/east/south; polls `/api/region-locks/status/` every `3000` ms; posts `regions` to acquire/release; reacquires the persisted selection on each heartbeat on every page (checkboxes on CR Planning, `window.getRegionLockRegions()` on Region CRs/NIAM, persisted `SELECTED_REGIONS` elsewhere). No release on unload/pagehide — locks survive navigation and expire via TTL; `syncPersistedSelection()` reconciles checkbox state after the async selection fetch. |
 | `static/dashboard/js/night_execution.js` | Polls `/night-execution/status-result/` every `2000` ms for up to `150` attempts; uses `job_id` for password/OTP iframes. |
 | `templates/dashboard/niam_template_db.html` | `FETCH_NIAM_URL`, `DOWNLOAD_NIAM_URL`, `SAVE_NIAM_URL`, `CAN_EDIT_NIAM`. Fetches rows with `date` or `range`; posts `api/niam/fetch-crs/` and starts task 8, polling `/api/task/dashboard-data/` every `3000` ms until task 8 completes; save posts JSON `{date, rows}`; generator starts task 9 and polls until `download_ready`. |
 | `static/dashboard/js/theme.js` | Reads/writes `localStorage["cr-theme"]` (`light`/`dark`), falls back to `prefers-color-scheme`, updates every `[data-theme-toggle]` button, and listens for `storage` events so open tabs agree. The inline head script in `base_main.html`/`login.html` applies the same value before first paint. |

@@ -1,15 +1,18 @@
 """
 Region-scoped task output paths.
 
-Every generated artefact now lives under::
+Every generated artefact lives under::
 
-    settings.HOST_DOWNLOAD_FOLDER/{date}/{Task-Wise folder}/{Region-name}/
+    settings.HOST_DOWNLOAD_FOLDER/{date}/{region}/      (tasks 2, 4, 5)
+    settings.HOST_DOWNLOAD_FOLDER/{date}/Plan_Files_Download/{region}/  (task 3)
 
-The date label is owned by the calling task: tasks 1-5 keep the existing
-``%d-%b-%y`` label while the NIAM workbooks keep ``%d_%b_%Y``.  When more than
-one region is selected, a task writes its artefact into each selected region
-folder.  That makes "the file is ready for every selected region" a simple,
-checkable filesystem condition instead of a task-status guess.
+The date label is owned by the calling task: tasks 1-5 keep the ``%d-%b-%y``
+label while the NIAM workbooks keep ``%d_%b_%Y``.  Tasks 2, 3, 4 and 5 write
+one artefact per selected region themselves; tasks 1 and 9 still write a
+single artefact that is fanned out to every selected region folder.
+
+The per-user consolidation files (built when the user clicks Download) live
+under ``settings.HOST_DOWNLOAD_FOLDER/Users/<username>/<date>/<Task-Name>/``.
 """
 
 from __future__ import annotations
@@ -31,12 +34,27 @@ DEFAULT_REGION = "all"
 # implementation in this repository yet, so it deliberately stays out.
 REGION_TASK_IDS = (1, 2, 3, 4, 5, 9)
 
+# Tasks that still write a single artefact (the first selected region) and
+# need the views layer to copy it into every selected region folder.  Tasks
+# 2, 3, 4 and 5 write per-region outputs natively now, so no fan-out is
+# needed for them.
+REGION_FANOUT_TASK_IDS = (1, 9)
+
 TASK_FOLDER_ENV = {
     1: "RAW_REPORT_DOWNLOAD_FOLDER",
     2: "CR_HYGIENE_CHECKS_FILE",
-    3: "PLAN_FILES_ZIP_FILE",
+    3: "PLAN_FILES_DOWNLOAD_FOLDER",
     4: "BPMS_CR_HYGIENE_CHECKS_FILE",
     5: "MOP_ATTACHMENT_CR_APPROVAL_VALIDATION_FILE",
+}
+
+# Folder name under Users/<username>/<date>/ that holds the consolidated
+# download for one task.  Filesystem-safe variants of the task display names.
+USER_TASK_FOLDER_NAMES = {
+    2: "CR Hygiene Checks",
+    3: "Install_Test_Plan_Downloads",
+    4: "BPMS CR Hygiene Checks",
+    5: "MOP_Attachment_Approvals",
 }
 
 
@@ -49,6 +67,34 @@ def safe_region(region: Any = None) -> str:
         return DEFAULT_REGION
     text = re.sub(r"[^a-z0-9_-]+", "_", text).strip("_")
     return text or DEFAULT_REGION
+
+
+def safe_user_name(username: Any = None) -> str:
+    """Return a filesystem-safe folder name for a logged-in user."""
+    if username is None:
+        return "unknown_user"
+    text = re.sub(r"[^a-zA-Z0-9_.-]+", "_", str(username).strip()).strip("_.")
+    return text or "unknown_user"
+
+
+def selected_region_names(regions: Optional[Iterable[Any]]) -> List[str]:
+    """Normalise the selected regions to unique, lowercase folder names."""
+    result: List[str] = []
+    for region in regions or []:
+        name = safe_region(region)
+        if name == DEFAULT_REGION:
+            continue
+        if name not in REGION_KEYS:
+            continue
+        if name not in result:
+            result.append(name)
+    return result
+
+
+def regions_joined_with_and(regions: Optional[Iterable[Any]]) -> str:
+    """'north', 'west' -> 'north_and_west' for consolidated file names."""
+    names = selected_region_names(regions)
+    return "_and_".join(names) if names else "all"
 
 
 def primary_region(regions: Optional[Iterable[Any]]) -> str:
@@ -99,6 +145,43 @@ def format_env_path(
     )
 
 
+def user_output_dir(
+    username: Any,
+    task_id: int,
+    selected_date: Any,
+) -> Path:
+    """
+    Per-user download folder for one task::
+
+        HOST_DOWNLOAD_FOLDER/Users/<username>/<dd-b-yy>/<Task-Name>/
+    """
+    folder_name = USER_TASK_FOLDER_NAMES.get(task_id, f"Task_{task_id}")
+    return (
+        Path(settings.HOST_DOWNLOAD_FOLDER)
+        / "Users"
+        / safe_user_name(username)
+        / task_date_label(task_id, selected_date)
+        / folder_name
+    )
+
+
+def consolidated_output_name(
+    task_id: int,
+    regions: Optional[Iterable[Any]],
+) -> str:
+    """File name of the consolidated artefact for the Download button."""
+    suffix = regions_joined_with_and(regions)
+    if task_id == 2:
+        return f"CR_Hygiene_Checks_{suffix}.xlsx"
+    if task_id == 3:
+        return f"Plan_Files_Download_{suffix}.zip"
+    if task_id == 4:
+        return f"BPMS_CR_Hygiene_Checks_{suffix}.xlsx"
+    if task_id == 5:
+        return f"MOP_Attachment_Approval_status_{suffix}.xlsx"
+    return f"task_{task_id}_{suffix}"
+
+
 def task_output_path(
     task_id: int,
     selected_date: Any,
@@ -119,12 +202,9 @@ def task_output_path(
     if task_id == 2:
         return format_env_path("CR_HYGIENE_CHECKS_FILE", date_label, region_name)
     if task_id == 3:
-        return format_env_path(
-            "PLAN_FILES_ZIP_FILE",
-            date_label,
-            region_name,
-            label=parsed.strftime("%d-%B-%Y"),
-        )
+        # Task 3 produces a tree of per-CR folders under the region folder;
+        # the zip is built on demand by the Download endpoint.
+        return format_env_path("PLAN_FILES_DOWNLOAD_FOLDER", date_label, region_name)
     if task_id == 4:
         return format_env_path("BPMS_CR_HYGIENE_CHECKS_FILE", date_label, region_name)
     if task_id == 5:
@@ -137,6 +217,20 @@ def task_output_path(
 
         return niam_output_path_for(parsed, region=region_name)
     return None
+
+
+def _region_output_exists(task_id: int, path: Optional[Path]) -> bool:
+    if path is None:
+        return False
+    if task_id == 3:
+        # A region folder is ready once it contains at least one CR folder.
+        if not path.is_dir():
+            return False
+        try:
+            return any(entry.is_dir() for entry in path.iterdir())
+        except OSError:
+            return False
+    return path.is_file()
 
 
 def all_region_files_ready(
@@ -156,7 +250,9 @@ def all_region_files_ready(
         if path is None:
             return False
         paths.append(path)
-    return bool(paths) and all(path.is_file() for path in paths)
+    return bool(paths) and all(
+        _region_output_exists(task_id, path) for path in paths
+    )
 
 
 def publish_region_output(
@@ -167,12 +263,15 @@ def publish_region_output(
 ) -> Optional[str]:
     """Copy a completed artefact into every selected region folder.
 
-    Tasks write their artefact into the *primary* region folder while running.
-    This finishes the region fan-out after the task completes and returns the
-    primary region path so callers can keep using ``download_name``.
+    Only tasks 1 and 9 (``REGION_FANOUT_TASK_IDS``) use this: they write their
+    artefact into the *primary* region folder while running.  Tasks 2, 3, 4
+    and 5 write one artefact per selected region themselves, so their callers
+    must not fan out a copy here.
     """
     if not source:
         return None
+    if task_id not in REGION_FANOUT_TASK_IDS:
+        return str(source)
     src = Path(str(source))
     if not src.is_file():
         return None

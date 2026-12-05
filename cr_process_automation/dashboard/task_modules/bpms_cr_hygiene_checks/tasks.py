@@ -43,13 +43,14 @@ from dashboard.utils.region_paths import (
     DEFAULT_REGION,
     format_env_path,
     primary_region,
+    selected_region_names,
     task_date_label,
 )
 
 
 glogs = Queue()
 # Set by run_task; the module is loaded fresh for every run.
-active_region = DEFAULT_REGION
+cr_to_region_dict = {}
 session_file = None
 work_detail_queue = Queue()
 text_contents = None
@@ -72,13 +73,21 @@ queue_ = Queue()
 cr_to_circle_dict = {}
 
 
+def bpms_region_folder(cr: str, date_: datetime) -> str:
+    """Filesystem folder for a CR's own region (parent of the BPMS status file)."""
+    region = cr_to_region_dict.get(cr) or DEFAULT_REGION
+    folder = os.path.dirname(
+        str(format_env_path("BPMS_CR_HYGIENE_CHECKS_FILE", task_date_label(4, date_), region))
+    )
+    os.makedirs(folder, exist_ok=True)
+    return folder
+
+
 def bpms_manual_cr_design_handler(cr: str, page: Page, date_: datetime, logs: list):
     global manual_crs, cr_to_circle_dict
     manual_crs.append(cr)
     # folder = os.path.dirname(str(workbook_file_path))
-    folder = os.path.dirname(
-        str(format_env_path("BPMS_CR_HYGIENE_CHECKS_FILE", task_date_label(4, date_), active_region))
-    )
+    folder = bpms_region_folder(cr, date_)
     # print(f"{folder=}")
     
     _, attachment_name, logs = pcm.bpms_crs_attachment_name_getter(cr, page, logs)
@@ -95,9 +104,7 @@ def bpms_auto_cr_design_handler(cr: str, page: Page, date_: datetime, logs: list
     auto_crs.append(cr)
 
     # folder = os.path.dirname(str(workbook_file_path))
-    folder = os.path.dirname(
-        str(format_env_path("BPMS_CR_HYGIENE_CHECKS_FILE", task_date_label(4, date_), active_region))
-    )
+    folder = bpms_region_folder(cr, date_)
     
     _, attachment, logs = pcm.bpms_auto_crs_tasks_lld_automation_handler(cr, page, folder, cr_to_circle_dict[cr], date_, logs)
     auto_crs_attachment_dict[cr] = attachment
@@ -130,13 +137,9 @@ def first_download_itsm_thread_task(
         try:
             thread_page, logs =pcm.new_page_opener(thread_context, logs)
             token_for_locking = True
-            # workbook_parent = os.path.dirname(str(workbook_file_path))
-            workbook_parent = os.path.dirname(
-                str(format_env_path("BPMS_CR_HYGIENE_CHECKS_FILE", task_date_label(4, date_), active_region))
-            )
-            os.makedirs(workbook_parent, exist_ok=True)
-            print(f"\n\n{workbook_parent=}")
-            print(f"{os.path.exists(workbook_parent)=}")
+            # Each CR's plans are downloaded into the CR's own region folder.
+            for cr in cr_batch:
+                bpms_region_folder(cr, date_)
             i = 0
             while i < len(cr_batch):
                 cr = cr_batch[i]
@@ -172,7 +175,7 @@ def first_download_itsm_thread_task(
                         pcm.call_with_modal_ack(
                             pcm.backout_plan_downloader,
                             thread_page,
-                            workbook_parent,
+                            bpms_region_folder(cr, date_),
                             cr,
                             cr_to_circle_dict[cr],
                             token_for_locking,
@@ -198,7 +201,7 @@ def first_download_itsm_thread_task(
                         pcm.call_with_modal_ack(
                             pcm.test_plan_downloader,
                             thread_page,
-                            workbook_parent,
+                            bpms_region_folder(cr, date_),
                             cr,
                             cr_to_circle_dict[cr],
                             token_for_locking,
@@ -661,14 +664,7 @@ def manual_installed_files_checker(
     bpms_activity_name_list = list(bpms_activity_name_to_folder_name_dict.keys())
     # workbook_folder = os.path.dirname(str(workbook_file_path))
     # install_plan_and_test_plan_folder = Path(workbook_folder).joinpath(str(TODAY_CR_DATE_FOLDER))
-    install_plan_and_test_plan_folder = Path(
-        os.path.dirname(
-            str(format_env_path("BPMS_CR_HYGIENE_CHECKS_FILE", task_date_label(4, date_), active_region))
-        )
-    ).joinpath(
-        "Install_and_Backout_Plan_Files",
-        f"{date_.strftime('%d-%b-%Y')}"
-    )
+    # Each CR's manual design attachments live under its own region folder.
     
     i = 0
     while i < unique_crs.size:
@@ -683,7 +679,19 @@ def manual_installed_files_checker(
             
             manual_crs_attachment_extension_dict[cr] = extension_check
              
-            cr_folder_content = install_plan_and_test_plan_folder.joinpath(
+            cr_folder_content = Path(
+                os.path.dirname(
+                    str(
+                        format_env_path(
+                            "BPMS_CR_HYGIENE_CHECKS_FILE",
+                            task_date_label(4, date_),
+                            cr_to_region_dict.get(cr) or DEFAULT_REGION,
+                        )
+                    )
+                )
+            ).joinpath(
+                "Install_and_Backout_Plan_Files",
+                f"{date_.strftime('%d-%b-%Y')}",
                 f"{cr}_{cr_to_circle_dict[cr]}",
                 "Manual_Technical_Design",
                 manual_crs_attachment_dict[cr]
@@ -985,21 +993,49 @@ def node_counts_remarks_maker(cr: str):
         return "Cannot Determine"
 
 
-def validation_summary_writer_and_planning_sheet_updater(filtered_df: pd.DataFrame, logs: list, date_: datetime) -> list:
-    """Serialise writes to the shared planning-sheet workbook across users."""
-    workbook_file_path = str(
-        format_env_path(
-            "PLANNING_SHEET_DOWNLOAD_FOLDER",
-            task_date_label(4, date_),
-            active_region,
+# Column order of the per-region status workbook; also used to emit a
+# header-only file for a selected region that has no CRs.
+BPMS_SUMMARY_COLUMNS = [
+    "CR No", "Circle", "Risk", "Activity Description", "Impact",
+    "Test Plan Notes", "Node Details", "Node Count", "Node Count Remarks",
+    "Install Plan Type", "Manual DLD Name Status", "Manual DLD File Name Status",
+    "All Applicable Task Status", "Test Plan Attached", "Backout Plan Attached",
+    "Inter-Domain Activity", "Inter-Domain KPI Required",
+    "Inter-Domain Measuring KPIs", "Risk Remarks", "Install Plan Attachment Name",
+]
+
+
+def validation_summary_writer_and_planning_sheet_updater(filtered_df: pd.DataFrame, logs: list, date_: datetime, regions=None) -> list:
+    """Write one status file per selected region, holding only that region's CRs."""
+    region_list = selected_region_names(regions) or [DEFAULT_REGION]
+    region_column = "Region" if "Region" in filtered_df.columns else None
+    for region in region_list:
+        if region_column:
+            sub_df = filtered_df.loc[
+                filtered_df[region_column]
+                .astype(str)
+                .str.strip()
+                .str.lower()
+                .eq(region)
+            ]
+        else:
+            sub_df = filtered_df
+        workbook_file_path = str(
+            format_env_path(
+                "PLANNING_SHEET_DOWNLOAD_FOLDER",
+                task_date_label(4, date_),
+                region,
+            )
+            / os.getenv("PLANNING_SHEET_WORKBOOK_NAME")
         )
-        / os.getenv("PLANNING_SHEET_WORKBOOK_NAME")
-    )
-    with file_lock(workbook_file_path):
-        return _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df, logs, date_)
+        with file_lock(workbook_file_path):
+            logs = _validation_summary_writer_and_planning_sheet_updater_locked(
+                sub_df, logs, date_, region
+            )
+    return logs
 
 
-def _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df: pd.DataFrame, logs: list, date_: datetime) -> list:
+def _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df: pd.DataFrame, logs: list, date_: datetime, region=None) -> list:
     global manual_crs
     global auto_crs
     global cr_itsm_details_dictionary
@@ -1014,18 +1050,18 @@ def _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df: pd
     global manual_crs_file_content_status_dict
     
     summary_excel_file_path = str(
-        format_env_path("BPMS_CR_HYGIENE_CHECKS_FILE", task_date_label(4, date_), active_region)
+        format_env_path("BPMS_CR_HYGIENE_CHECKS_FILE", task_date_label(4, date_), region)
     )
     os.makedirs(os.path.dirname(summary_excel_file_path), exist_ok=True)
     workbook_file_path = str(
         format_env_path(
             "PLANNING_SHEET_DOWNLOAD_FOLDER",
             task_date_label(4, date_),
-            active_region,
+            region,
         )
         / os.getenv("PLANNING_SHEET_WORKBOOK_NAME")
     )
-    sheet_name = "BPMS CR Validation Summary"
+    sheet_name = "BPMS_CR_Hygiene_Checks"
     df = pd.DataFrame()
     
     dictionary_for_df = defaultdict(list)
@@ -1053,7 +1089,10 @@ def _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df: pd
             summary_excel_file_path, engine="openpyxl", mode="w"
         )
         
-    excel_modifier_obj = ExcelModifier(workbook_file_path, "Planning_Sheet", wrap_text=True)
+    if filtered_df.empty:
+        excel_modifier_obj = None
+    else:
+        excel_modifier_obj = ExcelModifier(workbook_file_path, "Planning_Sheet", wrap_text=True)
 
     activity_description_column = filtered_df.columns.get_loc("Activity Description")
     circle_column = filtered_df.columns.get_loc('Circle')
@@ -1192,7 +1231,7 @@ def _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df: pd
         neo_thread.join()
         i += 1
     
-    df = pd.DataFrame(dictionary_for_df)
+    df = pd.DataFrame(dictionary_for_df, columns=BPMS_SUMMARY_COLUMNS)
     df = df.where(pd.notna(df), "NA")
     df = df.replace(to_replace=r"(?i)^nan$", value='NA', regex=True)
     df = df.where(df != "TempNA", "")
@@ -1206,17 +1245,18 @@ def _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df: pd
         summary_excel_file_path, sheet_name, wrap_text=True
     )
     
-    excel_modifier_obj.save()
-    workbook_styling(
-        str(
-            format_env_path(
-                "PLANNING_SHEET_DOWNLOAD_FOLDER",
-                task_date_label(4, date_),
-                active_region,
+    if excel_modifier_obj is not None:
+        excel_modifier_obj.save()
+        workbook_styling(
+            str(
+                format_env_path(
+                    "PLANNING_SHEET_DOWNLOAD_FOLDER",
+                    task_date_label(4, date_),
+                    region,
+                )
+                / os.getenv("PLANNING_SHEET_WORKBOOK_NAME")
             )
-            / os.getenv("PLANNING_SHEET_WORKBOOK_NAME")
         )
-    )
     
     
     logs = validation_file_colorizer(
@@ -1268,7 +1308,7 @@ def run_task(
     global manual_crs_attachment_extension_dict
     global manual_crs_attachment_zip_validity_status
     global manual_crs_attachment_file_content_count_dict
-    global active_region
+    global cr_to_region_dict
 
     GLOBAL_LOGS = GLOBAL_LOGS or []
     timestamp_fn = timestamp_fn or _timestamp
@@ -1313,7 +1353,8 @@ def run_task(
 
     parsed_date = dp.parse(selected_date)
     date_ = parsed_date
-    active_region = primary_region(regions)
+    region_name = primary_region(regions)
+    selected_region_keys = selected_region_names(regions)
 
     if regions is not None:
         regions = [str(region).upper() for region in regions]
@@ -1387,6 +1428,17 @@ def run_task(
         selected_data_df["CR No"].astype(str).str.strip().isin(to_be_filter_crs)
     ]
 
+    # Only the selected regions participate in this run; each region's CRs are
+    # written to their own status file later.
+    if selected_region_keys:
+        selected_data_df = selected_data_df.loc[
+            selected_data_df["Region"]
+            .astype(str)
+            .str.strip()
+            .str.lower()
+            .isin(selected_region_keys)
+        ]
+
     bpms_filtered_df, crs_with_problem, GLOBAL_LOGS = file_reader_and_checker(selected_data_df, runtime, GLOBAL_LOGS, parsed_date)
     
     if len(crs_with_problem) > 0:
@@ -1403,6 +1455,13 @@ def run_task(
             zip(
                 bpms_filtered_df["CR No"].astype(str),
                 bpms_filtered_df["Circle"].astype(str)
+            )
+        )
+
+        cr_to_region_dict = dict(
+            zip(
+                bpms_filtered_df["CR No"].astype(str),
+                bpms_filtered_df["Region"].astype(str)
             )
         )
 
@@ -1476,14 +1535,16 @@ def run_task(
             manual_installed_file_checker_thread.start()
             manual_installed_file_checker_thread.join()
         
-        GLOBAL_LOGS = validation_summary_writer_and_planning_sheet_updater(bpms_filtered_df, GLOBAL_LOGS, date_)
+        GLOBAL_LOGS = validation_summary_writer_and_planning_sheet_updater(
+            bpms_filtered_df, GLOBAL_LOGS, date_, selected_region_keys
+        )
     
     return {
         "status": "Completed",
         "message": f"{task['name']} completed successfully.",
         "download_ready": True,
         "download_name": str(
-            format_env_path("BPMS_CR_HYGIENE_CHECKS_FILE", task_date_label(4, parsed_date), active_region)
+            format_env_path("BPMS_CR_HYGIENE_CHECKS_FILE", task_date_label(4, parsed_date), region_name)
         ),
         "counts": {},
     }

@@ -125,10 +125,14 @@ The region tabs (`North`/`West`/`East`/`South`) drive that selection from this p
   re-renders its rows as editable controls, so edit access no longer requires
   returning to CR Planning. If another user holds the lock, the tab and its rows
   stay read-only and the holder's name is shown.
-- The page renews its locks on the same 3s heartbeat as CR Planning. The Save
-  button is enabled when at least one loaded row is editable (a selected region
-  that is not locked by someone else, or a row missing region/circle). The save
-  endpoint rejects assigned rows whose region is locked by another user.
+- The page renews its locks on the same 3s heartbeat as CR Planning, and that
+  heartbeat now runs on every logged-in page: navigating away from CR Planning
+  no longer releases a user's locks (the old unload release left a gap in which
+  a second user could take a region, making the checkboxes flicker on return).
+  The Save button is enabled when at least one loaded row is editable (a
+  selected region that is not locked by someone else, or a row missing
+  region/circle). The save endpoint rejects assigned rows whose region is
+  locked by another user.
 - Tabs for regions that are not editable stay muted (`unselected-region-tab`) and
   their rows render as plain text; a tooltip explains how to enable them.
 - A read-only role sees every tab muted but can still edit rows missing region or
@@ -136,6 +140,28 @@ The region tabs (`North`/`West`/`East`/`South`) drive that selection from this p
 - When edits are saved, the page first awaits the pending selection write before
   posting, because the save endpoint authorises each assigned row against the
   server-side selection.
+
+### CR Planning region filter
+
+- The `Regions` label is a plain flex item (`span.planning-regions-label`)
+  inside a `role="group"` container instead of a `<legend>` inside a flex
+  `<fieldset>`, which browsers lay out inconsistently — the gap between the
+  label and the checkboxes is now deterministic.
+- The region checkboxes render server-side with their persisted state, so the
+  page shows the correct selection before any network call. The async
+  `/api/region-selection/` fetch only reconciles selections changed in another
+  tab, and it hands all checkbox mutation to
+  `RegionLocks.syncPersistedSelection()`, which mutates under the same suppress
+  flag as the lock map. The restore therefore never fights the 3s lock
+  heartbeat, which is what flickered the selected regions when simultaneous
+  users navigated between pages.
+
+### Task log panel
+
+- Every line in the footer Task Log Events panel is prefixed with the logged-in
+  user's username and timestamp (`[username] message ---- datetime`) and is
+  filtered to that user's session, so no common or cross-user logs appear.
+- The same lines are appended to `logs/user_logs/<username>.log` server-side.
 
 ### Status highlighting (CR Wise Status)
 
