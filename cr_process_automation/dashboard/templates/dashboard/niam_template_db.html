@@ -373,8 +373,18 @@ document.getElementById('save_niam_template_btn').addEventListener('click', func
                 return;
             }
             let msg = 'Saved ' + (data.updated || 0) + ' row(s) to the database';
-            msg += data.workbook_updated ? ' and ' + data.workbook_updated + ' row(s) to the workbook.' : '.';
-            if (data.warning) msg += ' ' + data.warning;
+            msg += data.workbook_updated
+                ? ' and ' + data.workbook_updated + ' row(s) to the workbook.'
+                : '.';
+            if (data.warning) {
+                // Do not let the warning vanish behind the table reload.
+                msg += ' ' + data.warning;
+                if (typeof showErrorAlert === 'function') {
+                    showErrorAlert('Workbook not updated', data.warning);
+                } else {
+                    alert(data.warning);
+                }
+            }
             setNiamStatus(msg);
             loadNiam({ date: date });
         })

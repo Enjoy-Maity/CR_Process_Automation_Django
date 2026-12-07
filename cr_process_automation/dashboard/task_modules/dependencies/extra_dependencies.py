@@ -60,8 +60,7 @@ NIAM_COLUMN_TO_FIELD_MAPPING = {
     "Execution Location": "execution_location",
     "SR OR CHANGE NO": "sr_or_change_number",
     "Activity Title": "activity_title",
-    "NIAM Node Name": "node_name",
-    "Total Node Details": "node_details",
+    "NIAM Nodes": "node_details",
     "Requested For(email)": "requested_for_email",
     "Activity Name": "activity_name",
     "Project Name": "project_name",
@@ -79,9 +78,9 @@ NIAM_DATETIME_FIELDS = {
     "niam_access_end_date_time",
 }
 
-# Duplicate-prevention / update key for a NIAM input template row. A single CR
-# produces one row per node, so (execution_date, CR number, node name) is unique.
-NIAM_UPSERT_KEY_FIELDS = ("execution_date", "sr_or_change_number", "node_name")
+# Duplicate-prevention / update key for a NIAM input template row. A CR may
+# produce one row per access type (the ADMIN/READWRITE split).
+NIAM_UPSERT_KEY_FIELDS = ("execution_date", "sr_or_change_number", "access_type")
 
 # ---------------------------------------------------------------------------
 # NIAM Template Database editable columns
@@ -663,8 +662,8 @@ def niam_data_updater(df: pd.DataFrame, execution_date=None):
 
     Behaviour:
         * Prevents duplicate rows by upserting on
-          (execution_date, sr_or_change_number, node_name): a CR can produce one
-          row per node name.
+          (execution_date, sr_or_change_number, access_type): a CR can produce
+          one row per access type.
         * Updates existing rows in place instead of inserting copies.
         * Removes any pre-existing duplicate rows for the same key on master.
         * Verifies PostgreSQL streaming replication after the commit.
@@ -712,7 +711,7 @@ def niam_data_updater(df: pd.DataFrame, execution_date=None):
         if getattr(field, "concrete", False) and field.name != "id"
     }
 
-    for key_field in ("sr_or_change_number", "node_name"):
+    for key_field in ("sr_or_change_number", "access_type"):
         if key_field not in mapped_df.columns:
             mapped_df[key_field] = None
 
@@ -726,7 +725,7 @@ def niam_data_updater(df: pd.DataFrame, execution_date=None):
 
     # Drop duplicate rows inside the incoming dataframe, keeping the last entry.
     mapped_df = mapped_df.drop_duplicates(
-        subset=["sr_or_change_number", "node_name"], keep="last"
+        subset=["sr_or_change_number", "access_type"], keep="last"
     )
 
     try:
@@ -734,6 +733,7 @@ def niam_data_updater(df: pd.DataFrame, execution_date=None):
             # Clean up any existing duplicate rows for this execution date so the
             # upsert key stays unique (defensive against earlier buggy inserts).
             existing_map = {}
+            existing_by_cr = {}
             duplicate_ids = []
             existing_rows = (
                 NIAMTicketGenerationTable.objects.using(DB_MASTER)
@@ -742,11 +742,13 @@ def niam_data_updater(df: pd.DataFrame, execution_date=None):
                 .order_by("id")
             )
             for obj in existing_rows:
-                key = (_niam_key(obj.sr_or_change_number), _niam_key(obj.node_name))
+                cr_key = _niam_key(obj.sr_or_change_number)
+                key = (cr_key, _niam_key(obj.access_type))
                 if key in existing_map:
                     duplicate_ids.append(obj.pk)
                 else:
                     existing_map[key] = obj
+                    existing_by_cr.setdefault(cr_key, obj)
 
             if duplicate_ids:
                 NIAMTicketGenerationTable.objects.using(DB_MASTER).filter(
@@ -759,10 +761,9 @@ def niam_data_updater(df: pd.DataFrame, execution_date=None):
                 )
 
             for row in mapped_df.to_dict(orient="records"):
-                key = (
-                    _niam_key(row.get("sr_or_change_number")),
-                    _niam_key(row.get("node_name")),
-                )
+                sr_key = _niam_key(row.get("sr_or_change_number"))
+                access_key = _niam_key(row.get("access_type"))
+                key = (sr_key, access_key)
 
                 defaults = {
                     field: _niam_clean_value(field, row.get(field))
@@ -770,11 +771,16 @@ def niam_data_updater(df: pd.DataFrame, execution_date=None):
                 }
 
                 obj = existing_map.get(key)
+                if obj is None and not access_key:
+                    # The template leaves Access Type blank; reuse the CR's
+                    # existing row instead of inserting a duplicate, and keep
+                    # its current access type.
+                    obj = existing_by_cr.get(sr_key)
                 if obj is None:
                     NIAMTicketGenerationTable.objects.using(DB_MASTER).create(
                         execution_date=execution_date,
                         sr_or_change_number=row.get("sr_or_change_number"),
-                        node_name=row.get("node_name"),
+                        access_type=row.get("access_type"),
                         **defaults,
                     )
                     summary["inserted"] += 1

@@ -17,6 +17,7 @@ from playwright.sync_api import sync_playwright
 import dashboard.task_modules.dependencies.batch_methods as cbm
 from dashboard.models import NIAMTicketGenerationTable
 from dashboard.utils.niam_paths import niam_output_path_for, niam_template_path_for
+from dashboard.utils.niam_excel_formatting import style_niam_output_sheet
 from dashboard.utils.region_paths import DEFAULT_REGION, primary_region
 from dashboard.task_modules.dependencies import playwright_common_methods_ as pcm
 from dashboard.task_modules.dependencies.extra_dependencies import (
@@ -912,7 +913,9 @@ def output_niam_file_maker(
 
     if df.shape[0] > 0:
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        df.to_excel(str(output_path), sheet_name="RITM Data Table", index=False)
+        with pd.ExcelWriter(str(output_path), engine="openpyxl") as writer:
+            df.to_excel(writer, sheet_name="RITM Data Table", index=False)
+            style_niam_output_sheet(writer.sheets["RITM Data Table"], df)
         logs.append(
             f"NIAM ticket result workbook saved and ready for download: "
             f"{output_path.name}"

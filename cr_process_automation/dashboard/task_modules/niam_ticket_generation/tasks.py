@@ -1,6 +1,7 @@
 import os
 import queue
 import re
+import shutil
 import time
 import traceback
 import subprocess
@@ -26,10 +27,9 @@ from dashboard.models import (
 from django.conf import settings
 from django.http import JsonResponse
 from django.db import transaction
-from django.db.models import Q
 from dashboard.utils.file_locks import file_lock
 from dashboard.utils.niam_paths import niam_template_path_for
-from dashboard.utils.region_paths import DEFAULT_REGION, primary_region
+from dashboard.utils.region_paths import DEFAULT_REGION, primary_region, selected_region_names
 from dashboard.task_modules.dependencies.excel_modifier import ExcelModifier
 from dashboard.task_modules.dependencies.extra_dependencies import (
     selected_date_df_maker, 
@@ -199,13 +199,12 @@ def niam_input_initiator(
     date_: datetime,
     include_all_crs: bool = False):
     """
-    Build the 24-column RITM input frame from the (already filtered) CR frame.
+    Build the RITM input frame (one row per CR per access type) from the
+    (already filtered) CR frame.
 
-    ``include_all_crs`` keeps CRs whose NIAM fields are still blank: instead of
-    skipping a CR with no Node Type / Node Details, one placeholder row is
-    emitted with a blank NIAM Node Name so the user can fill the row in on the
-    NIAM Template Database page. Strict ticket generation leaves it False so
-    only fully-specified CRs produce rows.
+    ``include_all_crs`` keeps CRs whose NIAM fields are still blank so the user
+    can fill the row in on the NIAM Template Database page. Strict ticket
+    generation leaves it False so only fully-specified CRs produce rows.
     """
     
     if filtered_df.shape[0] > 0:
@@ -258,7 +257,6 @@ def niam_input_initiator(
         niam_access_start_date = []
         niam_access_end_date = []
         business_justification = []
-        node_name = []
         node_details = []
         activity_name = []
         project_name = []
@@ -326,14 +324,10 @@ def niam_input_initiator(
             
             if bool_result:
                 try:
-                    j = 0
-                    while j < len(node_names_list):
-                        selected_node_name_list = node_names_list[j]
-                        
-                        # Entry for NIAM Node Name
-                        node_name.append(selected_node_name_list)
-                        
-                        # Entry for Total Node Details
+                    # One row per CR: "NIAM Nodes" holds the full node list,
+                    # so there is no per-node row expansion any more.
+                    if node_names_list or include_all_crs:
+                        # Entry for NIAM Nodes
                         node_details.append(
                             node_details_value
                         )
@@ -460,8 +454,7 @@ def niam_input_initiator(
                         
                         # Entry for Execution Location Column
                         execution_location.append("Partner Office")
-                        
-                        j += 1
+
                 
                 except Exception:
                     i += 1
@@ -485,9 +478,8 @@ def niam_input_initiator(
                 "NIAM Access END Date": niam_access_end_date,       # M
                 "Execution Location": execution_location,           # N
                 "SR OR CHANGE NO": sr_or_change_number,             # O 
-                "Activity Title": activity_title,                   # P
-                "NIAM Node Name": node_name,                        # Q
-                "Total Node Details": node_details,                 # R
+                "Activity Title": activity_title,                  # P
+                "NIAM Nodes": node_details,                         # R
                 "Requested For(email)": requested_for_email,        # S
                 "Activity Name": activity_name,                     # T
                 "Project Name": project_name,                       # U
@@ -807,31 +799,99 @@ def _filter_niam_eligible(df, cr_whitelist, include_all=False):
     return filtered
 
 
-def _placeholder_node_rows(execution_date):
-    """Rows for the date that were created with a blank NIAM node name."""
-    return NIAMTicketGenerationTable.objects.filter(
-        execution_date=execution_date
-    ).filter(
-        Q(node_name__isnull=True)
-        | Q(node_name__exact="")
-        | Q(node_name__iexact="nan")
-        | Q(node_name__iexact="none")
+# Statuses that mean no ticket was raised yet, so the row may be pruned when
+# its CR is not marked NIAM Ticket Required = Yes. A Success status (or the
+# raised RITM number stored in the same column) is always kept.
+_UNRAISED_NIAM_STATUSES = {"", "failure", "failed", "na", "nan", "n/a", "none"}
+
+
+def _niam_required_cr_numbers(execution_date):
+    """CRs explicitly marked ``NIAM Ticket Required = Yes`` for the date.
+
+    Reads both SelectedDateTable and MasterCRDatabase (Region CRs edits the
+    master; fetch mirrors it into SelectedDateTable) and treats a CR as
+    required if either table says Yes.
+    """
+    required = set()
+    for model in (SelectedDateTable, MasterCRDatabase):
+        for cr, flag in (
+            model.objects.using("default")
+            .filter(execution_date=execution_date, is_active=True)
+            .values_list("cr_no", "niam_ticket_required")
+        ):
+            if str(flag or "").strip().lower() == "yes":
+                key = str(cr or "").strip().casefold()
+                if key:
+                    required.add(key)
+    return required
+
+
+def _prune_niam_rows_not_required(execution_date):
+    """Keep only NIAM rows that are still required or already raised.
+
+    A row survives when either:
+
+    1. its CR is marked ``NIAM Ticket Required = Yes`` in Region CRs
+       (MasterCRDatabase/SelectedDateTable), or
+    2. it already carries a raised ticket status (Success / RITM number).
+
+    Every other row for the date is removed, whether the flag says No, ``-``
+    or is missing. Returns ``(removed, kept_raised)``.
+    """
+    required = _niam_required_cr_numbers(execution_date)
+
+    removable_ids = []
+    kept_raised = 0
+    rows = (
+        NIAMTicketGenerationTable.objects.using("default")
+        .filter(execution_date=execution_date)
+        .values("id", "sr_or_change_number", "niam_ticket_status")
     )
+    for row in rows:
+        status = str(row.get("niam_ticket_status") or "").strip().lower()
+        if status not in _UNRAISED_NIAM_STATUSES:
+            kept_raised += 1
+            continue
+        cr_key = str(row.get("sr_or_change_number") or "").strip().casefold()
+        if cr_key in required:
+            continue
+        removable_ids.append(row["id"])
+
+    removed = 0
+    if removable_ids:
+        with transaction.atomic(using="default"):
+            removed, _ = (
+                NIAMTicketGenerationTable.objects.using("default")
+                .filter(id__in=removable_ids)
+                .delete()
+            )
+            if removed:
+                renumber_niam_sno(execution_date, using="default", compact=True)
+    return removed, kept_raised
 
 
-def _remove_placeholder_niam_rows(execution_date, cr_numbers=None):
-    """Delete blank-node placeholder rows for the date (optionally per CR)."""
-    qs = _placeholder_node_rows(execution_date)
-    if cr_numbers is not None:
-        normalized = {str(cr).strip() for cr in cr_numbers if str(cr).strip()}
-        if not normalized:
-            return 0
-        qs = qs.filter(sr_or_change_number__in=normalized)
-    with transaction.atomic(using="default"):
-        count, _ = qs.delete()
-        if count:
-            renumber_niam_sno(execution_date, using="default", compact=True)
-    return count
+def _publish_niam_workbook(workbook_file, night_date, regions):
+    """Copy the RITM Input workbook into every selected region folder.
+
+    The workbook holds every NIAM row for the night, so the copies are
+    identical. Save Changes resolves the workbook by each row's region, which
+    needs the file to exist in that region's folder.
+    """
+    if not workbook_file:
+        return
+    source = Path(str(workbook_file))
+    if not source.is_file():
+        return
+    for region_name in selected_region_names(regions):
+        target = niam_template_path_for(night_date, region=region_name)
+        try:
+            if target.resolve() == source.resolve():
+                continue
+        except OSError:
+            pass
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with file_lock(target):
+            shutil.copy2(source, target)
 
 
 def generate_niam_input(
@@ -890,25 +950,30 @@ def generate_niam_input(
         ),
     }
 
-    # Strict generation must not treat template placeholders (blank node name)
-    # as already-raised tickets. They are kept for CRs that stay ineligible and
-    # are removed per CR below once real node rows replace them.
-    placeholder_q = (
-        Q(node_name__isnull=True)
-        | Q(node_name__exact="")
-        | Q(node_name__iexact="nan")
-        | Q(node_name__iexact="none")
-    )
+    # Keep only NIAM rows whose CR is still marked "NIAM Ticket Required =
+    # Yes" or that already have a raised ticket. Applies to both fetch and
+    # strict generation so the page cannot keep showing a CR that no longer
+    # needs one.
+    pruned, kept_raised = _prune_niam_rows_not_required(execution_date)
+    if pruned or kept_raised:
+        GLOBAL_LOGS.append(
+            f"NIAM: {pruned} row(s) removed because their CR is not marked "
+            f"NIAM Ticket Required=Yes"
+            + (
+                f"; {kept_raised} raised row(s) kept"
+                if kept_raised
+                else ""
+            )
+            + f" ---- {timestamp_fn()}"
+        )
 
     # 1) Existing NIAM rows are authoritative and are always shown on the page,
     #    whether the ticket was raised or not, because they may contain manual
-    #    edits. Strict generation ignores blank-node placeholders here so it can
-    #    still generate the real node rows for a date that only has a template.
+    #    edits. One row per CR now holds the full node list, so there is no
+    #    blank-node placeholder to exclude.
     existing_qs = NIAMTicketGenerationTable.objects.using("default").filter(
         execution_date=execution_date
     )
-    if not include_all_crs:
-        existing_qs = existing_qs.exclude(placeholder_q)
     existing_niam_rows = list(existing_qs.values())
     existing_cr_numbers = {
         str(row.get("sr_or_change_number") or "").strip()
@@ -1049,19 +1114,6 @@ def generate_niam_input(
         }
 
     if workbook_file and Path(workbook_file).exists():
-        # Real node rows now exist for these CRs, so drop their blank-node
-        # placeholders (placeholder rows for ineligible CRs are kept).
-        if not include_all_crs and "CR No" in selected_data_df.columns:
-            removed = _remove_placeholder_niam_rows(
-                execution_date,
-                selected_data_df["CR No"].astype(str).str.strip().unique(),
-            )
-            if removed:
-                GLOBAL_LOGS.append(
-                    f"NIAM: removed {removed} placeholder row(s) replaced by "
-                    f"real node rows ---- {timestamp_fn()}"
-                )
-
         if include_all_crs:
             # The workbook was just written from the *newly added* rows only.
             # Rewrite it from every NIAM row for the date so the download keeps
@@ -1161,19 +1213,22 @@ def run_task(
             runtime=runtime,
             include_all_crs=True,
         )
+        _publish_niam_workbook(gen_result.get("download_name"), night, regions)
         gen_result["counts"] = fetch_result.get("counts", {})
         return gen_result
 
     # Task id 7: strict NIAM Ticket Generation on its own. Only CRs that are
     # planned, require a NIAM ticket, and have a node type/node list produce
-    # rows; each CR's blank-node placeholder is replaced by its real node rows.
+    # rows; existing rows are reused.
     if task.get("id") == NIAM_GENERATE_TASK_ID:
-        return generate_niam_input(
+        gen_result = generate_niam_input(
             selected_date,
             GLOBAL_LOGS=GLOBAL_LOGS,
             timestamp_fn=timestamp_fn,
             runtime=runtime,
         )
+        _publish_niam_workbook(gen_result.get("download_name"), night, regions)
+        return gen_result
 
     # Any other id must not silently change NIAM data: run the safe strict path
     # and make the unexpected dispatch visible in the task log.

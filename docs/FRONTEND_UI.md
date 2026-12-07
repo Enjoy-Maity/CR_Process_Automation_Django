@@ -24,6 +24,8 @@ behaviour remain in [`TECHNICAL_BACKEND.md`](TECHNICAL_BACKEND.md) and
 | `dashboard/static/dashboard/js/dashboard.js` | Modified | Live-status classes, log-entry animation trigger, download-ready confirmation, overlay open state. |
 | `dashboard/templates/dashboard/base_main.html` | Modified | Pre-paint theme bootstrap, shared theme assets, header toggle, live-region attributes, deferred scripts, date display script. Exposes `body_class`, `top_nav`, and `footer` blocks so a page can drop the titlebar links or bottom panels. |
 | `dashboard/templates/dashboard/admin_dashboard.html` | New | Staff operations dashboard: region board, task health, live now, recent runs, and per-user log viewer. Overrides `body_class`/`top_nav`/`footer` to hide the Home/Dashboard/Contact-us links and the Running Task / Task Log Events footer. |
+| `cr_process_automation/templates/admin/base_site.html` | New | Django admin override for `/admin/models/`: loads the admin theme, bridges the app's saved theme into the admin's colour mode, and keeps the product branding. |
+| `dashboard/static/dashboard/css/admin_theme.css` | New | Maps Django's admin CSS variables, surfaces, tables, forms, buttons, messages and login page onto the app palette for both themes. |
 | `dashboard/templates/dashboard/login.html`, `password_form.html` | Modified | Theme bootstrap, toggle, dark login treatment, entrance motion, favicon, tokenised forms. |
 | `dashboard/templates/dashboard/home.html` | Modified | Theme-safe planning filters and status markup. |
 | `dashboard/templates/dashboard/niam_template_db.html`, `night_execution.html`, `niam_credentials.html` | Modified | Theme-token NIAM panels and wrapping notes instead of inline light colours. |
@@ -177,6 +179,24 @@ The region tabs (`North`/`West`/`East`/`South`) drive that selection from this p
 - The User logs panel lists active users plus usernames that still have log
   files, fetches `/api/admin/user-logs/`, and shows newest-last lines with a
   Live log file / Saved run history label.
+
+### Django model admin (`/admin/models/`)
+
+- `templates/admin/base_site.html` (project template dir, searched before
+  Django's own admin templates) extends `admin/base.html` and loads
+  `dashboard/css/admin_theme.css` after Django's CSS.
+- The theme maps Django's admin variable contract (`--primary`,
+  `--header-bg`, `--body-bg`, `--link-fg`, `--button-bg`, message colours,
+  …) onto the same palette as the rest of the app. The header keeps the app's
+  teal gradient, modules become rounded surface cards, and tables, forms,
+  buttons, messages, the nav sidebar, popups and the login page follow the
+  same tokens.
+- The admin's colour mode is bridged to `localStorage["cr-theme"]`:
+  opening `/admin/models/` applies the app's saved light/dark choice, and
+  using the admin's own theme toggle writes the result back. With neither
+  saved, the admin keeps Django's `auto` (OS) behaviour.
+- `admin.site.site_header`, `site_title` and `index_title` are set in
+  `dashboard/admin.py`, so the model admin is branded as the same product.
 
 ### Status highlighting (CR Wise Status)
 

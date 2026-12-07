@@ -4,7 +4,7 @@ import threading
 import tempfile
 import time
 from contextlib import nullcontext
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone as dt_timezone
 from pathlib import Path
 from queue import Queue
 from threading import Event
@@ -486,7 +486,7 @@ class NiamRegionDerivationTests(SimpleTestCase):
 
     def test_cr_region_is_used_when_node_text_is_missing(self):
         row = SimpleNamespace(
-            node_details="", node_name="", sr_or_change_number="CR0001"
+            node_details="", sr_or_change_number="CR0001"
         )
         with patch("dashboard.models.MasterCRDatabase") as master, \
                 patch("dashboard.models.SelectedDateTable"):
@@ -721,7 +721,7 @@ class RegionReadOnlyEnforcementTests(SimpleTestCase):
             "dashboard.views._locked_by_others", return_value=[]
         ), patch("dashboard.models.NIAMTicketGenerationTable.objects") as objects:
             objects.filter.return_value = [
-                SimpleNamespace(pk=12, sr_or_change_number="CR0001", node_name="N1")
+                SimpleNamespace(pk=12, sr_or_change_number="CR0001")
             ]
             response = views.save_niam_template_changes(request)
 
@@ -744,7 +744,6 @@ class RegionReadOnlyEnforcementTests(SimpleTestCase):
         stored_row = SimpleNamespace(
             pk=13,
             sr_or_change_number="CR0001",
-            node_name="N1",
             request_ip="",
             requested_for_email="",
             activity_name="",
@@ -1223,6 +1222,15 @@ class ConsolidatedDownloadViewTests(SimpleTestCase):
 class UserLogFileTests(SimpleTestCase):
     """Per-user log file lines carry username + datetime."""
 
+    def test_local_time_converts_utc_to_the_app_timezone(self):
+        value = datetime(2026, 12, 4, 16, 0, 0, tzinfo=dt_timezone.utc)
+        self.assertEqual(views._local_time(value, "%H:%M:%S"), "21:30:00")
+        # Naive values are already local and must not be shifted.
+        self.assertEqual(
+            views._local_time(datetime(2026, 12, 4, 16, 0, 0), "%H:%M:%S"),
+            "16:00:00",
+        )
+
     def test_write_user_log_file_includes_username_and_timestamp(self):
         with tempfile.TemporaryDirectory() as root:
             with patch("dashboard.views.settings.LOGS_DIR", Path(root)):
@@ -1249,6 +1257,221 @@ class UserLogFileTests(SimpleTestCase):
             )
             logs = views._user_logs(request)
         self.assertEqual(logs, ["[tester] task started ---- 2026-12-01 10:00:00"])
+
+
+class NiamExcelFormattingTests(SimpleTestCase):
+    """NIAM downloads keep their columns but gain the reference formatting."""
+
+    def _styled_workbook(self, dataframe, styler_name, sheet_name="Sheet1"):
+        import io
+
+        from openpyxl import load_workbook
+
+        from dashboard.utils import niam_excel_formatting
+
+        buffer = io.BytesIO()
+        with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+            dataframe.to_excel(writer, index=False, sheet_name=sheet_name)
+            getattr(niam_excel_formatting, styler_name)(
+                writer.sheets[sheet_name], dataframe
+            )
+        buffer.seek(0)
+        return load_workbook(buffer)
+
+    def test_template_header_is_blue_and_columns_are_kept(self):
+        df = pd.DataFrame(
+            {"sno": [1], "request_type": ["NIAM"], "node_details": ["N1"]}
+        )
+        ws = self._styled_workbook(df, "style_niam_template_sheet")["Sheet1"]
+        self.assertEqual(ws.max_column, 3)
+        self.assertEqual(ws["A1"].fill.fgColor.rgb, "004472C4")
+        self.assertEqual(ws["A1"].font.color.rgb, "00FFFFFF")
+        self.assertTrue(ws["A1"].font.bold)
+        self.assertEqual(ws.freeze_panes, "A2")
+
+    def test_output_marks_failed_status_red(self):
+        df = pd.DataFrame({
+            "SR OR CHANGE NO": ["CRQ1", "CRQ2"],
+            "NIAM Ticket Status": ["Failure", "Success"],
+            "Failure Reason": ["not found", ""],
+        })
+        ws = self._styled_workbook(df, "style_niam_output_sheet")["Sheet1"]
+        self.assertEqual(ws.max_column, 3)
+        self.assertEqual(ws["A1"].fill.fgColor.rgb, "00FFD966")
+        self.assertEqual(ws["B2"].fill.fgColor.rgb, "00C00000")
+        self.assertEqual(ws["B2"].font.color.rgb, "00FFFFFF")
+        self.assertEqual(ws["B3"].fill.fgColor.rgb, "0000B050")
+
+    def test_output_niam_file_maker_writes_a_styled_workbook(self):
+        from openpyxl import load_workbook
+
+        from dashboard.task_modules.niam_ticket_generation import (
+            niam_ticket_generation_tasks as niam,
+        )
+
+        df = pd.DataFrame({
+            "SR OR CHANGE NO": ["CRQ1"],
+            "NIAM Ticket Status": ["Failure"],
+            "Failure Reason": ["not found"],
+        })
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root) / "RITM Output_PS_Core_01_Dec_2026.xlsx"
+            with (
+                patch.object(niam, "output_df_maker", return_value=df),
+                patch.object(
+                    niam, "get_niam_output_path_for", return_value=target
+                ),
+            ):
+                logs = niam.output_niam_file_maker(datetime(2026, 12, 1), [])
+
+            self.assertTrue(target.exists())
+            self.assertTrue(logs)
+            ws = load_workbook(target)["RITM Data Table"]
+            self.assertEqual(ws["B1"].fill.fgColor.rgb, "00FFD966")
+            self.assertEqual(ws["B2"].fill.fgColor.rgb, "00C00000")
+            self.assertEqual(ws["B2"].font.color.rgb, "00FFFFFF")
+
+    def test_download_niam_template_returns_a_formatted_workbook(self):
+        import io
+
+        from openpyxl import load_workbook
+
+        from dashboard.models import NIAMTicketGenerationTable
+
+        request = RequestFactory().get(
+            "/download-niam-template/", {"date": "2026-12-01"}
+        )
+        request.user = SimpleNamespace(is_authenticated=True, username="tester")
+        row = NIAMTicketGenerationTable(sno=1, request_type="NIAM")
+
+        with patch("dashboard.views._niam_period_query", return_value=[row]):
+            response = views.download_niam_template(request)
+            content = b"".join(response.streaming_content)
+
+        self.assertEqual(response.status_code, 200)
+        ws = load_workbook(io.BytesIO(content)).active
+        self.assertEqual(ws.max_column, len(views._niam_template_columns()))
+        self.assertEqual(ws["A1"].fill.fgColor.rgb, "004472C4")
+        response.close()
+
+
+class NiamRowMaintenanceTests(SimpleTestCase):
+    """Fetch prunes No CRs and the input workbook exists for every region."""
+
+    def test_prune_removes_unraised_rows_and_keeps_raised(self):
+        from dashboard.task_modules.niam_ticket_generation import (
+            tasks as niam_tasks,
+        )
+
+        selected = MagicMock()
+        selected.using.return_value.filter.return_value.values_list.return_value = [
+            ("CRQ1", "Yes"),
+            ("CRQ2", "No"),
+        ]
+        master = MagicMock()
+        master.using.return_value.filter.return_value.values_list.return_value = [
+            ("CRQ3", "Yes"),
+        ]
+        niam = MagicMock()
+        niam.using.return_value.filter.return_value.values.return_value = [
+            {"id": 1, "sr_or_change_number": "CRQ1", "niam_ticket_status": ""},
+            {"id": 2, "sr_or_change_number": "CRQ2", "niam_ticket_status": "Success"},
+            {"id": 3, "sr_or_change_number": "CRQ2", "niam_ticket_status": "Failure"},
+            {"id": 4, "sr_or_change_number": "CRQ3", "niam_ticket_status": ""},
+            {"id": 5, "sr_or_change_number": "CRQ4", "niam_ticket_status": ""},
+        ]
+        niam.using.return_value.filter.return_value.delete.return_value = (2, {})
+        transaction_mock = MagicMock()
+        transaction_mock.atomic.return_value = nullcontext()
+
+        with (
+            patch.object(niam_tasks.SelectedDateTable, "objects", selected),
+            patch.object(niam_tasks.MasterCRDatabase, "objects", master),
+            patch.object(niam_tasks.NIAMTicketGenerationTable, "objects", niam),
+            patch.object(niam_tasks, "transaction", transaction_mock),
+            patch.object(niam_tasks, "renumber_niam_sno") as renumber,
+        ):
+            removed, kept = niam_tasks._prune_niam_rows_not_required(
+                datetime(2026, 12, 9).date()
+            )
+
+        self.assertEqual(removed, 2)
+        self.assertEqual(kept, 1)
+        niam.using.return_value.filter.assert_called_with(id__in=[3, 5])
+        renumber.assert_called_once()
+
+    def test_publish_copies_workbook_to_every_selected_region(self):
+        from dashboard.task_modules.niam_ticket_generation import (
+            tasks as niam_tasks,
+        )
+
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            source = root / "north" / "RITM Input.xlsx"
+            source.parent.mkdir(parents=True)
+            source.write_text("data", encoding="utf-8")
+
+            def path_for(date_, region=None):
+                return root / str(region) / "RITM Input.xlsx"
+
+            with (
+                patch.object(
+                    niam_tasks, "niam_template_path_for", side_effect=path_for
+                ),
+                patch.object(niam_tasks, "file_lock", lambda path: nullcontext()),
+            ):
+                niam_tasks._publish_niam_workbook(
+                    str(source), datetime(2026, 12, 8), ["north", "west"]
+                )
+
+            target = root / "west" / "RITM Input.xlsx"
+            self.assertTrue(target.is_file())
+            self.assertEqual(target.read_text(encoding="utf-8"), "data")
+
+    def test_missing_region_workbook_is_copied_from_a_sibling(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            north = root / "north" / "RITM Input.xlsx"
+            north.parent.mkdir(parents=True)
+            north.write_text("data", encoding="utf-8")
+
+            def path_for(date_, region=None):
+                return root / str(region) / "RITM Input.xlsx"
+
+            with patch(
+                "dashboard.views.niam_template_path_for", side_effect=path_for
+            ):
+                target = views._niam_workbook_for_region(
+                    datetime(2026, 12, 8), "south"
+                )
+
+            self.assertEqual(Path(target), root / "south" / "RITM Input.xlsx")
+            self.assertEqual(Path(target).read_text(encoding="utf-8"), "data")
+
+
+class AdminThemeTests(SimpleTestCase):
+    """Django's model admin at /admin/models/ carries the app's theme."""
+
+    def test_admin_branding_matches_the_app(self):
+        from django.contrib import admin
+
+        self.assertEqual(
+            admin.site.site_header, "CR Process Automation (PS-CORE)"
+        )
+        self.assertEqual(admin.site.site_title, "CR Process Automation")
+
+    def test_project_admin_template_override_is_used(self):
+        from django.template.loader import get_template
+
+        origin = Path(get_template("admin/base_site.html").origin.name)
+        self.assertEqual(origin.name, "base_site.html")
+        self.assertEqual(origin.parent.name, "admin")
+        self.assertEqual(origin.parent.parent.name, "templates")
+
+    def test_admin_theme_stylesheet_is_discoverable(self):
+        from django.contrib.staticfiles import finders
+
+        self.assertIsNotNone(finders.find("dashboard/css/admin_theme.css"))
 
 
 class AdminDashboardTests(SimpleTestCase):
@@ -1303,7 +1526,7 @@ class AdminDashboardTests(SimpleTestCase):
                 "region": "north",
                 "locked_by__username": "karan",
                 "locked_by__employee_name": "Karan Kumar",
-                "expires_at": datetime(2026, 12, 4, 21, 30, 0),
+                "expires_at": datetime(2026, 12, 4, 16, 0, 0, tzinfo=dt_timezone.utc),
             }
         ]
 
@@ -1315,7 +1538,7 @@ class AdminDashboardTests(SimpleTestCase):
                 "task__name": "CR Hygiene Checks",
                 "triggered_by__username": "karan",
                 "status": "Successful",
-                "completed_at": datetime(2026, 12, 4, 20, 5, 0),
+                "completed_at": datetime(2026, 12, 4, 14, 35, 0, tzinfo=dt_timezone.utc),
             }
         ]
 

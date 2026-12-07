@@ -271,8 +271,28 @@ def _database_root():
 
 
 def _timestamp():
-    """Get current timestamp."""
-    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    """Current local timestamp for log lines (never UTC)."""
+    return timezone.localtime().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _local_time(value, fmt="%Y-%m-%d %H:%M:%S"):
+    """Format a stored datetime in the app's local time zone, not UTC.
+
+    Database datetimes are timezone-aware (``USE_TZ = True``) and stored in
+    UTC, so every user-facing time must go through ``localtime`` first.
+    Naive datetimes (already local) and plain dates are formatted unchanged.
+    """
+    if not value:
+        return ""
+    try:
+        if timezone.is_aware(value):
+            value = timezone.localtime(value)
+    except (ValueError, TypeError, OverflowError):
+        pass
+    try:
+        return value.strftime(fmt)
+    except (AttributeError, ValueError):
+        return str(value)
 
 
 # Playwright's sync API runs an asyncio loop in the worker thread. Django
@@ -498,7 +518,7 @@ def _user_logs(request, limit=20):
         .order_by("-created_at")[:limit]
     )
     return [
-        f"[{username}] {entry.message} ---- {entry.created_at:%Y-%m-%d %H:%M:%S}"
+        f"[{username}] {entry.message} ---- {_local_time(entry.created_at)}"
         for entry in reversed(list(qs))
     ]
 
@@ -628,7 +648,7 @@ def _region_lock_map(user=None):
                 "locked": True,
                 "mine": mine,
                 "by": _region_holder_name(lock),
-                "since": lock.locked_at.strftime("%H:%M:%S") if lock.locked_at else "",
+                "since": _local_time(lock.locked_at, "%H:%M:%S"),
             }
     except Exception:
         logger.exception("Failed to read region lock map")
@@ -2253,10 +2273,7 @@ def _read_user_log(username, limit=200):
         rows = []
 
     for row in reversed(rows):
-        created = (
-            row.created_at.strftime("%Y-%m-%d %H:%M:%S")
-            if row.created_at else ""
-        )
+        created = _local_time(row.created_at)
         lines.append(f"{created} [{username}] {row.message}")
     return lines, ("database" if lines else "none")
 
@@ -2382,10 +2399,7 @@ def _admin_dashboard_snapshot(request):
             "task": row.get("task__name") or "—",
             "user": row.get("triggered_by__username") or "—",
             "status": row["status"],
-            "completed_at": (
-                row["completed_at"].strftime("%d %b %H:%M")
-                if row["completed_at"] else ""
-            ),
+            "completed_at": _local_time(row["completed_at"], "%d %b %H:%M"),
         }
         for row in recent_rows
     ]
@@ -2408,10 +2422,7 @@ def _admin_dashboard_snapshot(request):
             {
                 "region": region,
                 "locked_by": info["locked_by"],
-                "expires_at": (
-                    info["expires_at"].strftime("%H:%M:%S")
-                    if info["expires_at"] else ""
-                ),
+                "expires_at": _local_time(info["expires_at"], "%H:%M:%S"),
             }
             for region, info in sorted(lock_map.items())
         ],
@@ -4735,8 +4746,14 @@ def download_niam_template(request):
                 if getattr(series.dt, "tz", None) is not None:
                     series = series.dt.tz_convert("Asia/Kolkata").dt.tz_localize(None)
                 df[field] = series
+        from dashboard.utils.niam_excel_formatting import (
+            style_niam_template_sheet,
+        )
+
         output = io.BytesIO()
-        df.to_excel(output, index=False, sheet_name="NIAM_Template")
+        with pd.ExcelWriter(output, engine="openpyxl") as writer:
+            df.to_excel(writer, index=False, sheet_name="NIAM_Template")
+            style_niam_template_sheet(writer.sheets["NIAM_Template"], df)
         output.seek(0)
 
         if used_range:
@@ -4839,12 +4856,35 @@ def start_niam_fetch_crs(request):
     return start_task(request, FETCH_CRS_TASK_ID)
 
 
+def _niam_workbook_for_region(night, region_name):
+    """Resolve a region's RITM Input workbook, copying a sibling if needed.
+
+    Fetch writes the workbook into the primary region folder (older runs only
+    there), while Save Changes resolves it per row region. The workbook holds
+    every NIAM row for the night, so any sibling copy is identical and safe to
+    reuse instead of reporting "Workbook not found".
+    """
+    target = niam_template_path_for(night, region=region_name)
+    if Path(target).exists():
+        return target
+    for candidate_region in (*region_paths.REGION_KEYS, region_paths.DEFAULT_REGION):
+        if candidate_region == region_name:
+            continue
+        candidate = niam_template_path_for(night, region=candidate_region)
+        if Path(candidate).exists():
+            Path(target).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(candidate, target)
+            logger.info("NIAM workbook %s copied from %s", target, candidate)
+            return target
+    return target
+
+
 def _write_niam_edits_to_workbook(workbook_path, updates):
     """
     Write edited values into the RITM_INPUT sheet of a generated workbook.
 
-    ``updates`` maps (sr_or_change_number_key, node_name_key) -> {field: value}.
-    Rows are matched on (SR OR CHANGE NO, NIAM Node Name). Returns
+    ``updates`` maps (sr_or_change_number_key, access_type_key) -> {field: value}.
+    Rows are matched on (SR OR CHANGE NO, Access Type). Returns
     (rows_updated, warning_or_None); never raises.
     """
     from openpyxl import load_workbook
@@ -4874,15 +4914,15 @@ def _write_niam_edits_to_workbook(workbook_path, updates):
         if NIAM_FIELD_TO_COLUMN.get(field) in header
     }
     col_sr = header.get("SR OR CHANGE NO")
-    col_node = header.get("NIAM Node Name")
-    if not (col_sr and col_node):
-        return 0, "Workbook is missing the SR/Node key columns."
+    col_access = header.get("Access Type")
+    if not (col_sr and col_access):
+        return 0, "Workbook is missing the SR/Access Type key columns."
 
     updated = 0
     for row_idx in range(2, ws.max_row + 1):
         key = (
             _niam_key(ws.cell(row=row_idx, column=col_sr).value),
-            _niam_key(ws.cell(row=row_idx, column=col_node).value),
+            _niam_key(ws.cell(row=row_idx, column=col_access).value),
         )
         values = updates.get(key)
         if not values:
@@ -5034,10 +5074,10 @@ def save_niam_template_changes(request):
     updates_by_key = {}
     update_region_by_key = {}
 
-    def _record_update(key, values, row_id):
+    def _record_update(key, values, region):
         """Keep workbook writes scoped to the row's derived region."""
         updates_by_key[key] = values
-        update_region_by_key[key] = current_regions.get(row_id, "")
+        update_region_by_key[key] = region or ""
 
     renumber_dates = set()
     with transaction.atomic(using="default"):
@@ -5067,8 +5107,9 @@ def save_niam_template_changes(request):
                 # Create two rows: ADMIN and READWRITE
                 # Delete original
                 sr_key = obj.sr_or_change_number
-                node_key = obj.node_name
                 exec_date = obj.execution_date
+                row_region = current_regions.get(obj.pk, "")
+                old_access_key = _niam_key(obj.access_type)
                 obj.delete()
                 # Create first row
                 base_vals['access_type'] = 'ADMIN'
@@ -5078,21 +5119,21 @@ def save_niam_template_changes(request):
                 base_vals2['access_type'] = 'READWRITE'
                 NIAMTicketGenerationTable.objects.using("default").create(**base_vals2)
                 _record_update(
-                    (_niam_key(sr_key), _niam_key(node_key)),
+                    (_niam_key(sr_key), old_access_key),
                     item["values"],
-                    obj.pk,
+                    row_region,
                 )
                 renumber_dates.add(exec_date)
                 continue
             # Check if reverting from split rows back to single
-            # Look for other rows with same CR and node
+            # Look for other rows with same CR
             sr_key = obj.sr_or_change_number
-            node_key = obj.node_name
             exec_date = obj.execution_date
-            # Find if there are other rows for same (sr, node, exec_date) that would form the split
+            row_region = current_regions.get(obj.pk, "")
+            old_access_key = _niam_key(obj.access_type)
+            # Find if there are other rows for same (sr, exec_date) that would form the split
             related = list(NIAMTicketGenerationTable.objects.using("default").filter(
                 sr_or_change_number=sr_key,
-                node_name=node_key,
                 execution_date=exec_date
             ).exclude(pk=obj.pk))
             # Only a change of access type can complete a split pair. Saving a row
@@ -5123,20 +5164,21 @@ def save_niam_template_changes(request):
                     obj.delete()
                     NIAMTicketGenerationTable.objects.using("default").create(**merged)
                     _record_update(
-                        (_niam_key(sr_key), _niam_key(node_key)),
+                        (_niam_key(sr_key), old_access_key),
                         item["values"],
-                        obj.pk,
+                        row_region,
                     )
                     renumber_dates.add(exec_date)
                     continue
             # Normal update
+            old_access_key = _niam_key(obj.access_type)
             for field, value in item["values"].items():
                 setattr(obj, field, value)
             obj.save(using="default", update_fields=list(item["values"].keys()))
             _record_update(
-                (_niam_key(obj.sr_or_change_number), _niam_key(obj.node_name)),
+                (_niam_key(obj.sr_or_change_number), old_access_key),
                 item["values"],
-                obj.pk,
+                current_regions.get(obj.pk, ""),
             )
 
         for renumber_date in renumber_dates:
@@ -5167,7 +5209,7 @@ def save_niam_template_changes(request):
                     and (current_regions.get(obj.pk) or region_for_niam_row(obj))
                 }) or [region_paths.DEFAULT_REGION]
                 for region_name in regions_for_date:
-                    workbook_path = niam_template_path_for(night, region=region_name)
+                    workbook_path = _niam_workbook_for_region(night, region_name)
                     region_updates = {
                         key: values
                         for key, values in updates_by_key.items()

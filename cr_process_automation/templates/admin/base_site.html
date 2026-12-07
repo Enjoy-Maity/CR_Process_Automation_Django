@@ -1,0 +1,57 @@
+{% extends "admin/base.html" %}
+{% load i18n static %}
+
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | {{ site_title|default:_('CR Process Automation') }}{% endblock %}
+
+{% block extrastyle %}
+  {{ block.super }}
+  <link rel="stylesheet" href="{% static 'dashboard/css/admin_theme.css' %}">
+{% endblock %}
+
+{% block extrahead %}
+  {{ block.super }}
+  <script>
+    // Keep Django's admin colour mode in step with the app's own theme
+    // (localStorage["cr-theme"]) and write a toggle change back, so /admin/
+    // and /admin/models/ never disagree about light or dark.
+    (function () {
+        try {
+            var saved = localStorage.getItem("cr-theme");
+            if (saved === "light" || saved === "dark") {
+                localStorage.setItem("theme", saved);
+                document.documentElement.dataset.theme = saved;
+            }
+        } catch (err) { /* storage may be unavailable */ }
+
+        window.addEventListener("load", function () {
+            var toggle = document.querySelector(".theme-toggle");
+            if (!toggle) return;
+            toggle.addEventListener("click", function () {
+                // theme.js cycles the mode on click; read it after that runs.
+                window.setTimeout(function () {
+                    try {
+                        var mode = document.documentElement.dataset.theme;
+                        if (mode === "auto") {
+                            mode = window.matchMedia("(prefers-color-scheme: dark)").matches
+                                ? "dark"
+                                : "light";
+                        }
+                        if (mode === "light" || mode === "dark") {
+                            localStorage.setItem("cr-theme", mode);
+                        }
+                    } catch (err) { /* storage may be unavailable */ }
+                }, 0);
+            });
+        });
+    })();
+  </script>
+{% endblock %}
+
+{% block branding %}
+  <div id="site-name">
+    <a href="{% url 'admin:index' %}">{{ site_header|default:_('CR Process Automation') }}</a>
+  </div>
+  {% if user.is_anonymous %}
+    {% include "admin/color_theme_toggle.html" %}
+  {% endif %}
+{% endblock %}

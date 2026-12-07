@@ -359,6 +359,13 @@ requesting user's own `TaskRun`. Every served path must resolve under
   active night, CR counts, per-region/task health, locks, active runs, recent
   runs, users by role, and the user list for the log viewer. The page polls
   every 10 s and re-renders a section only when its JSON signature changes.
+- **Model admin.** `/admin/models/` is Django's admin site, restyled to match
+  through `templates/admin/base_site.html` and
+  `dashboard/css/admin_theme.css`. The override maps Django's admin variables
+  onto the app palette for light and dark, and bridges
+  `localStorage["cr-theme"]` both ways so the admin and the app shell agree on
+  the theme. `admin.site.site_header/site_title/index_title` are set in
+  `dashboard/admin.py`.
 - **User logs.** `GET /api/admin/user-logs/?username=&limit=` (staff only)
   reads the tail of `LOGS_DIR/user_logs/<sanitised username>.log`; when the
   file is gone it falls back to the matching `TaskLog` rows. The username is

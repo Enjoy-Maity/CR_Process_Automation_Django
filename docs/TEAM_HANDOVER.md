@@ -88,7 +88,7 @@ Defined in `dashboard/views.py`.
 | 5 | MOP Attachment & Approvals | CR Planning | ITSM | One file per selected region: `{date}/MOP_Attachment_Approvals/{region}/MOP_Attachment_Approval_status_{region}.xlsx`. Download consolidates to `Users/<user>/{date}/MOP_Attachment_Approvals/MOP_Attachment_Approval_status_<regions and>.xlsx`. |
 | 6 | Final Email Package | CR Planning table only | — | **Not implemented in this repository.** `TASK_MODULE_MAP` points at `dashboard.task_modules.final_email_package.tasks`, but that directory/module does not exist. Starting it produces a module import error. |
 | 7 | NIAM Ticket Generation | NIAM Template Database | NIAM | Strict-eligibility generation flow; uses `dashboard.task_modules.niam_ticket_generation.tasks`. |
-| 8 | Fetch CRs | NIAM Template Database "Fetch CR" | NIAM | No download of its own. Validates the night, rebuilds `SelectedDateTable` for `D + 1`, and adds NIAM template rows for `NIAM Ticket Required = Yes`; existing rows are kept. |
+| 8 | Fetch CRs | NIAM Template Database "Fetch CR" | NIAM | No download of its own. Validates the night, rebuilds `SelectedDateTable` for `D + 1`, and adds NIAM template rows for `NIAM Ticket Required = Yes`; every row whose CR is not marked Yes and has no raised ticket is pruned, and the RITM Input workbook is written to every selected region. |
 | 9 | Raise NIAM Tickets | NIAM Template Database "NIAM Ticket Generator" | NIAM | Updates `NIAMTicketGenerationTable` with RITM number / `Failure Reason` and writes `RITM Output_PS_Core_<night>.xlsx`. |
 
 `TASKS_REQUIRING_AUTH = {1, 2, 3, 4, 5}`. Tasks 7–9 are NIAM work and are intentionally absent from the CR Planning task table. Task 8 has `download_required: False`; tasks 1–7 and 9 have downloads enabled.

@@ -1,7 +1,7 @@
 """Derive a display region for NIAM template rows.
 
 ``NIAMTicketGenerationTable`` deliberately has no ``region`` column: its rows
-are populated from the RITM input workbook, whose "Total Node Details" column
+are populated from the RITM input workbook, whose "NIAM Nodes" column
 contains the real node names.  This module maps those node-name prefixes to the
 same four region keys used by CR Planning, so the NIAM page can mark rows
 read-only without a schema change.  The CR number is used as a fallback when
@@ -12,7 +12,7 @@ from collections import Counter
 
 from dashboard.utils.region_paths import REGION_KEYS
 
-# Prefixes seen in "Total Node Details" / "NIAM Node Name" values, grouped by
+# Prefixes seen in "NIAM Nodes" values, grouped by
 # the region of the CR that carried them. Longest prefixes win below, so e.g.
 # MAH is matched before MHNA2 and UWN before UW.
 NODE_PREFIX_TO_REGION = {
@@ -75,7 +75,6 @@ def region_for_niam_row(obj):
     """Return the derived region key for a NIAMTicketGenerationTable row."""
     region = region_from_node_text(
         getattr(obj, "node_details", None),
-        getattr(obj, "node_name", None),
     )
     if region:
         return region

@@ -320,7 +320,7 @@ It returns a dict with `status`, `message`, `download_ready`, usually `download_
 | 6 | `dashboard.task_modules.final_email_package.tasks` | Declared in `TASKS`/`TASK_MODULE_MAP` but absent from the repository; `start_task()` fails at import. |
 | 7 | `dashboard.task_modules.niam_ticket_generation.tasks` | Strict NIAM input generation; upserts `NIAMTicketGenerationTable`, writes RITM Input workbook. |
 | 8 | `dashboard.task_modules.niam_ticket_generation.tasks` | Fetch CRs for night; rebuilds scoped `SelectedDateTable`; adds eligible NIAM rows; writes RITM Input workbook. |
-| 9 | `dashboard.task_modules.niam_ticket_generation.niam_ticket_generation_tasks` | Playwright NIAM ticket raising; updates statuses/failure reasons; writes RITM Output workbook. |
+| 9 | `dashboard.task_modules.niam_ticket_generation.niam_ticket_generation_tasks` | Playwright NIAM ticket raising; updates statuses/failure reasons; writes RITM Output workbook (yellow bold header; `NIAM Ticket Status` green on Success, red with white text on Failure). |
 
 Notes for maintainers:
 
@@ -349,7 +349,9 @@ Functions: `niam_region_root()`, `niam_template_path_for()`, `niam_output_path_f
 
 - `fetch_crs_for_date()` reuses existing NIAM rows when present; otherwise rebuilds only that execution date's `SelectedDateTable` from active `MasterCRDatabase` rows in `transaction.atomic(using="default")`, deliberately excluding master `id` values.
 - `generate_niam_input()` source priority: existing `NIAMTicketGenerationTable` rows (edits authoritative) → `SelectedDateTable` → `MasterCRDatabase`.
+- Before reusing rows, `generate_niam_input()` prunes every row for the date unless its CR is marked `NIAM Ticket Required = Yes` (read from MasterCRDatabase or SelectedDateTable) or the row already carries a raised ticket status (Success / RITM number). A flag of `No`, `-` or a missing CR row all prune. This runs for both fetch (task 8) and strict generation (task 7).
 - `include_all_crs=True` (task 8) considers CRs flagged `NIAM Ticket Required = Yes`, keeps existing rows, and adds placeholders for missing rows. Strict generation (task 7) requires planned + Yes + node details and removes replaced blank-node placeholders.
+- After generation, the RITM Input workbook (which holds every NIAM row for the night) is copied into every selected region folder, so Save Changes can resolve it per row region.
 - Workbook writes are serialized with `file_lock(niam_workbook_path_for(date))`.
 - Task 9 uses `NIAM_SESSION_FILE` (`MEDIA_ROOT/niam_sessions/niam_session_<run_key>.json`), retries NIAM login, sets notice/alert runtime flags, and returns `RITM Output_PS_Core_<night>.xlsx` when available.
 
@@ -362,7 +364,7 @@ Defined in `task_modules/dependencies/extra_dependencies.py`:
 | `NIAM_COLUMN_TO_FIELD_MAPPING` | 24 RITM column labels → `NIAMTicketGenerationTable` fields. |
 | `NIAM_FIELD_TO_COLUMN` | Reverse mapping used by workbook write-back. |
 | `NIAM_DATETIME_FIELDS` | Four `DateTimeField`s rendered as naive Asia/Kolkata wall-clock strings. |
-| `NIAM_UPSERT_KEY_FIELDS` | `("execution_date", "sr_or_change_number", "node_name")`. |
+| `NIAM_UPSERT_KEY_FIELDS` | `("execution_date", "sr_or_change_number", "access_type")`. |
 | `NIAM_EDITABLE_FIELDS` | `request_ip`, `requested_for_email`, `activity_name`, `project_name`, `request_for`, `domain`, `access_type`. |
 | `NIAM_DROPDOWN_SOURCES`, `NIAM_STATIC_DROPDOWN_OPTIONS` | Allowed values from lookup tables plus fixed `request_ip` options. |
 | `niam_dropdown_options()`, `_niam_key()`, `renumber_niam_sno()` | Options payload, normalized match key, and S.No compaction after splits/merges. |
@@ -370,10 +372,10 @@ Defined in `task_modules/dependencies/extra_dependencies.py`:
 ### NIAM endpoints in detail
 
 - `fetch_niam_template_data()`: GET `date` or `range` (`1w`/`1m`/`1y` from `NIAM_RANGE_DAYS`); limit `1000`. Returns `ok`, `columns`, `column_labels`, `editable_columns`, `options`, `can_edit`, `rows`, `count`, `range`, `period_label`, `from_date`, `to_date`.
-- `download_niam_template()`: same period inputs; limit `5000`; builds an in-memory `NIAM_Template` sheet and names it `NIAM_Template_<date>.xlsx` or `NIAM_Template_<label>_<from>_<to>.xlsx`.
+- `download_niam_template()`: same period inputs; limit `5000`; builds an in-memory `NIAM_Template` sheet (blue bold header, cell borders, sized columns, frozen header) and names it `NIAM_Template_<date>.xlsx` or `NIAM_Template_<label>_<from>_<to>.xlsx`.
 - `start_niam_fetch_crs()`: validates POST `date`, returns errors via `handle_exceptions`, then calls `start_task(FETCH_CRS_TASK_ID)`.
 - `start_niam_ticket_generation()`: validates POST `date`, requires NIAM rows for the night, then calls `start_task(RAISE_NIAM_TICKET_TASK_ID)`.
-- `save_niam_template_changes()`: requires `_user_can_edit_region_crs()` (roles `Admin`, `Validator`, `Night-SPOC`), validates editable values, saves in `transaction.atomic(using="default")`, handles `ADMIN AND READWRITE` split/merge, calls `renumber_niam_sno(..., compact=True)`, then writes edited values to `RITM_INPUT` via `_write_niam_edits_to_workbook()`. Rows are matched on `(_niam_key("SR OR CHANGE NO"), _niam_key("NIAM Node Name"))`. Workbook failures return `warning` but do not roll back the DB save.
+- `save_niam_template_changes()`: requires `_user_can_edit_region_crs()` (roles `Admin`, `Validator`, `Night-SPOC`), validates editable values, saves in `transaction.atomic(using="default")`, handles `ADMIN AND READWRITE` split/merge, calls `renumber_niam_sno(..., compact=True)`, then writes edited values to `RITM_INPUT` via `_write_niam_edits_to_workbook()`. Rows are matched on `(_niam_key("SR OR CHANGE NO"), _niam_key("Access Type"))`. If a row region's workbook is missing, `_niam_workbook_for_region()` copies an existing sibling workbook for the same night (they hold the same all-rows content) before giving up. Workbook failures return `warning` but do not roll back the DB save, and the page shows that warning in a blocking alert rather than the transient status line.
 - `update_niam_credentials()`: JSON body `{niam_olm_id, niam_password, confirm_niam_password}`; updates only `request.user` after `NiamCredentialsForm` validation.
 
 ## 8. Concurrency and isolation
@@ -425,6 +427,8 @@ Defined in `task_modules/dependencies/extra_dependencies.py`:
 
 Other settings: `AUTH_USER_MODEL = "dashboard.UserManagement"`, DB-backed sessions, `USE_TZ=True`, `TIME_ZONE='Asia/Kolkata'`, `X_FRAME_OPTIONS='SAMEORIGIN'`, WhiteNoise static storage when installed, and `dashboard`/`dashboard.notice` loggers.
 
+Datetimes are stored in UTC because `USE_TZ=True`. Every user-facing time (task-log lines, region-lock `since`/`until`, recent-run completion times, admin user logs) is converted with `timezone.localtime()` before formatting, and new log timestamps use the same local clock, so the UI never shows raw UTC.
+
 ### Launch paths
 
 - `wsgi_app.py`: auto-selects Gunicorn `gthread` on Linux/macOS and Waitress on Windows; optional `--migrate`/`--collectstatic`; default bind `0.0.0.0:9000`; `WSGI_WORKERS` defaults to `1`.
@@ -446,7 +450,7 @@ Other settings: `AUTH_USER_MODEL = "dashboard.UserManagement"`, DB-backed sessio
 | Area | Limitation |
 |---|---|
 | Task 6 | `final_email_package.tasks` does not exist; starting task 6 fails before thread start. |
-| NIAM region metadata | `NIAMTicketGenerationTable` has no `region` field. `utils/niam_region.py` derives one from `node_details`/`node_name` (CR region fallback); unknown/mixed rows stay read-only and workbook write-back is scoped per derived region. |
+| NIAM region metadata | `NIAMTicketGenerationTable` has no `region` field. `utils/niam_region.py` derives one from `node_details` (CR region fallback); unknown/mixed rows stay read-only and workbook write-back is scoped per derived region. |
 | NIAM fan-out | Only task 9 (`RITM Output`) is in `REGION_TASK_IDS`; task 7/8 input workbooks are not fanned out by `publish_region_output()`. |
 | Replica sync | `check_replica_sync_status()` always returns `complete`/`ready`; `utils/replica_sync.py` is still SQLite-oriented while settings use PostgreSQL. |
 | Process-local state | `RUN_REGISTRY` and fresh module objects do not survive worker restarts; daemon threads are not resumed. Multiple WSGI workers break polling and iframe submission. |

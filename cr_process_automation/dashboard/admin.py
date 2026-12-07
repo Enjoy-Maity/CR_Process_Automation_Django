@@ -4,6 +4,12 @@ from .models import AutomationTask, TaskRun, TaskLog, MasterCRDatabase, CRWiseSt
 from django.contrib.auth.admin import UserAdmin
 from .models import UserManagement
 
+# The admin site is mounted at /admin/models/; /admin/ is the operations
+# dashboard. Keep both branded as one product.
+admin.site.site_header = "CR Process Automation (PS-CORE)"
+admin.site.site_title = "CR Process Automation"
+admin.site.index_title = "Administration"
+
 @admin.register(AutomationTask)
 class AutomationTaskAdmin(admin.ModelAdmin):
     list_display = ('sequence_no', 'name', 'current_status', 'upload_required', 'download_required', 'active', 'updated_at')

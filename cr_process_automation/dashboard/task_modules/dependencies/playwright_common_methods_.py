@@ -4517,17 +4517,8 @@ def niam_tt_raiser(
     page: Page,
 ) -> Tuple[AnyStr, Dict[AnyStr, AnyStr]]:
     cr = row_dict['SR OR CHANGE NO']
-    node_names = row_dict['NIAM Node Name']
-
-    # Some template rows are created with a blank NIAM Node Name (for example
-    # when the CR had no NIAM Node Type, so Task 7 kept it as a placeholder).
-    # The real identifier is still present in "Total Node Details" - use it so
-    # the NIAM search and the Failure Reason both name the node that failed.
-    if not str(node_names or "").strip() or str(node_names).strip().lower() in (
-        "nan", "none",
-    ):
-        node_details_text = str(row_dict.get("Total Node Details", "") or "")
-        node_names = re.sub(r",", "\n", node_details_text)
+    # "NIAM Nodes" holds the full node list for the CR (one row per CR).
+    node_names = row_dict.get('NIAM Nodes', '')
 
     result = {}
     
