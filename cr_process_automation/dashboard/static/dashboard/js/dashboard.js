@@ -330,7 +330,18 @@ async function refreshTaskPanels() {
 async function startTask(taskId, row) {
     const dateInput = document.getElementById('cr_filter_date');
     const selectedDate = dateInput ? dateInput.value : '';
-    
+
+    // Never race a pending region-selection save: the server validates the
+    // posted regions against the persisted session selection, and a start
+    // that lands first would be rejected with "Region Not Selected".
+    if (typeof window.waitForRegionSelection === 'function') {
+        try {
+            await window.waitForRegionSelection();
+        } catch (err) {
+            // Proceed with the start; the server re-validates anyway.
+        }
+    }
+
     const regions = document.querySelectorAll('input[class="region-checkbox"]:checked:not(:disabled)');
     const regionValues = Array.from(regions).map(input => input.value).join(',');
 

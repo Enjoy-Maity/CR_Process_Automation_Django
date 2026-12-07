@@ -39,6 +39,8 @@ All routes are registered in `dashboard/urls.py`; the menu labels come from `das
 | `/niam-template-db/` | NIAM Template Database | Fetch CRs (task 8), view/edit NIAM rows, download the RITM Input template, and raise NIAM tickets (task 9). |
 | `/niam-credentials/` | NIAM Credentials | Update your own NIAM OLM ID and password. |
 | `/dashboard/` | — | Dashboard route also exists; the CR Planning page is `/home/`. |
+| `/admin/` | — | Staff-only operations dashboard: region board, task health, live runs/locks, recent runs, and a per-user task-log viewer. Non-staff are redirected to `/home/`. |
+| `/admin/models/` | — | Django's model CRUD admin (users, tasks, runs, CR data). |
 | `/health`, `/health/` | — | Unauthenticated liveness/readiness probe. |
 
 Useful API routes:
@@ -80,10 +82,10 @@ Defined in `dashboard/views.py`.
 | ID | Exact name | Where started | Auth group | Artefact behaviour |
 | --- | --- | --- | --- | --- |
 | 1 | RAW Report to Template | CR Planning | ITSM (`TASKS_REQUIRING_AUTH`) | Shared raw report and planning sheet per night/region. |
-| 2 | CR Hygiene Checks | CR Planning | ITSM | One file per selected region: `{date}/{region}/CR_Hygiene_Checks_{region}.xlsx` (sheet `Non_BPMS_CR_Hygiene_Checks`), containing only that region's CRs. Download consolidates to `Users/<user>/{date}/CR Hygiene Checks/CR_Hygiene_Checks_<regions joined with 'and'>.xlsx`. |
+| 2 | CR Hygiene Checks | CR Planning | ITSM | One file per selected region: `{date}/CR_Hygiene_Checks/{region}/CR_Hygiene_Checks_{region}.xlsx` (sheet `Non_BPMS_CR_Hygiene_Checks`), containing only that region's CRs. Download consolidates to `Users/<user>/{date}/CR Hygiene Checks/CR_Hygiene_Checks_<regions joined with 'and'>.xlsx` with formatting preserved. |
 | 3 | Install/Test Plan Downloads | CR Planning | ITSM | Plan files per CR under `{date}/Plan_Files_Download/{region}/{CR}_{Circle}/Install Plans|Test Plans|Backout Plans`, each CR only in its own region folder. Download zips the selected regions' CR folders to `Users/<user>/{date}/Install_Test_Plan_Downloads/Plan_Files_Download_<regions and>.zip`. |
-| 4 | BPMS CR Hygiene Checks | CR Planning | ITSM | One file per selected region: `{date}/{region}/BPMS_CR_Hygiene_Checks_{region}.xlsx` (sheet `BPMS_CR_Hygiene_Checks`). Download consolidates to `Users/<user>/{date}/BPMS CR Hygiene Checks/BPMS_CR_Hygiene_Checks_<regions and>.xlsx`. |
-| 5 | MOP Attachment & Approvals | CR Planning | ITSM | One file per selected region: `{date}/{region}/MOP_Attachment_Approval_status_{region}.xlsx`. Download consolidates to `Users/<user>/{date}/MOP_Attachment_Approvals/MOP_Attachment_Approval_status_<regions and>.xlsx`. |
+| 4 | BPMS CR Hygiene Checks | CR Planning | ITSM | One file per selected region: `{date}/BPMS_CR_Hygiene_Checks/{region}/BPMS_CR_Hygiene_Checks_{region}.xlsx` (sheet `BPMS_CR_Hygiene_Checks`). Download consolidates to `Users/<user>/{date}/BPMS CR Hygiene Checks/BPMS_CR_Hygiene_Checks_<regions and>.xlsx` with formatting preserved. |
+| 5 | MOP Attachment & Approvals | CR Planning | ITSM | One file per selected region: `{date}/MOP_Attachment_Approvals/{region}/MOP_Attachment_Approval_status_{region}.xlsx`. Download consolidates to `Users/<user>/{date}/MOP_Attachment_Approvals/MOP_Attachment_Approval_status_<regions and>.xlsx`. |
 | 6 | Final Email Package | CR Planning table only | — | **Not implemented in this repository.** `TASK_MODULE_MAP` points at `dashboard.task_modules.final_email_package.tasks`, but that directory/module does not exist. Starting it produces a module import error. |
 | 7 | NIAM Ticket Generation | NIAM Template Database | NIAM | Strict-eligibility generation flow; uses `dashboard.task_modules.niam_ticket_generation.tasks`. |
 | 8 | Fetch CRs | NIAM Template Database "Fetch CR" | NIAM | No download of its own. Validates the night, rebuilds `SelectedDateTable` for `D + 1`, and adds NIAM template rows for `NIAM Ticket Required = Yes`; existing rows are kept. |
@@ -135,11 +137,11 @@ Defined in `dashboard/views.py`.
 
 ### Shared artefact paths
 
-Root pattern for tasks 2–5 (one file per selected region, only that region's
-CRs inside):
+Root pattern for tasks 2–5 (each task owns a folder; one file per selected
+region, only that region's CRs inside):
 
 ```text
-settings.HOST_DOWNLOAD_FOLDER/{date}/{region}/...
+settings.HOST_DOWNLOAD_FOLDER/{date}/<Task-Folder>/{region}/...
 ```
 
 Central templates are set in `dashboard/__init__.py`:
@@ -147,18 +149,19 @@ Central templates are set in `dashboard/__init__.py`:
 ```text
 <root>/{date}/Raw_Report_to_Template/{region}/
 <root>/{date}/Planning_Sheet/{region}/
-<root>/{date}/{region}/CR_Hygiene_Checks_{region}.xlsx
+<root>/{date}/CR_Hygiene_Checks/{region}/CR_Hygiene_Checks_{region}.xlsx
 <root>/{date}/Plan_Files_Download/{region}/{CR}_{Circle}/Install Plans/...
 <root>/{date}/Plan_Files_Download/{region}/{CR}_{Circle}/Test Plans/...
 <root>/{date}/Plan_Files_Download/{region}/{CR}_{Circle}/Backout Plans/...
-<root>/{date}/{region}/BPMS_CR_Hygiene_Checks_{region}.xlsx
-<root>/{date}/{region}/MOP_Attachment_Approval_status_{region}.xlsx
+<root>/{date}/BPMS_CR_Hygiene_Checks/{region}/BPMS_CR_Hygiene_Checks_{region}.xlsx
+<root>/{date}/MOP_Attachment_Approvals/{region}/MOP_Attachment_Approval_status_{region}.xlsx
 <root>/<night>/NIAM_Excel_files/<region>/... (see below)
 ```
 
-The path templates above are defined as environment variables in
-`dashboard/__init__.py`. `BPMS_CR_HYGIENE_CHECKS_FILE` is the variable name for
-the `BPMS_CR_Hygiene_Checks_{region}.xlsx` path.
+No region folders are created directly under the date folder. `BPMS_CR_HYGIENE_CHECKS_FILE`
+is the variable name for the `BPMS_CR_Hygiene_Checks_{region}.xlsx` path; the
+BPMS task's `Install_and_Backout_Plan_Files` folder sits inside the same region
+folder.
 
 Per-user consolidated downloads (built fresh on every Download click by
 `dashboard/utils/consolidated_downloads.py`):
@@ -171,7 +174,9 @@ Per-user consolidated downloads (built fresh on every Download click by
 ```
 
 `<regions and>` joins the selected region names with `and` (underscored), e.g.
-`north_and_west`. Tasks 1 and 9 still write one artefact that
+`north_and_west`. The merged status workbooks keep the header styling and
+per-cell formatting (fills, alignment, borders, column widths) of the
+per-region files. Tasks 1 and 9 still write one artefact that
 `publish_region_output()` fans out to every selected region folder.
 
 NIAM workbooks:
@@ -314,6 +319,7 @@ Configuration is read from the process environment or `cr_process_automation/das
 | Region checkbox disabled with another user's name | The holder owns the lock. Wait for the 120 s TTL to expire or ask the holder to uncheck/close the page/log out. Your saved selection is not cleared by this. |
 | Save Changes disabled / rows read-only | The row's region is not in your persisted selection, or another user holds its region lock. Select/click the region on CR Planning or Region CRs; a locked tab shows the holder and stays read-only until released. Rows missing region or circle are the exception: any logged-in user can edit them until both values are saved. An empty selection means no assigned region is editable. |
 | Task start fails with `Region Locked` | A selected region was acquired by someone else between selection and start. Refresh and reselect. |
+| Task start fails with `Region Not Selected` although the checkboxes are checked | The session's saved selection lagged behind the checkboxes. Selection writes are serialized and the Start button now waits for a pending write, so this should not recur; if it does, uncheck and re-check the named regions once to re-save the selection. |
 | Status stays `Pending` but files exist | The selected regions must all have the expected artefact. Check the per-region folder and `.task_status/<task>/<date>/<region>.json`. A `Running` marker reduces to `Pending`. |
 | Download button hidden | Download requires the artefact in **every** selected region folder, not just one. Verify the task-owned date label (`%d-%b-%y` vs `%d_%b_%Y`). |
 | Task 6 fails with module import error | Expected in this repository: `final_email_package.tasks` does not exist. Do not treat it as a deployment regression. |
@@ -323,6 +329,8 @@ Configuration is read from the process environment or `cr_process_automation/das
 | Sign-in code iframe is open | This is normal during Authenticator approval. Match the code on the phone, approve, and wait for the notice to clear. |
 | Password/OTP iframe does not respond | The runtime is process-local and each submission must carry the current `run_key`. Confirm a single WSGI worker, hard-refresh the page so the iframe has the new `run_key`, keep the tab on the same app process, and check `errors.log` for `Stale Run` / `Stale OTP` / `Stale Password`. |
 | Task 2 fails with `Locator.fill: Timeout` on `arid_WIN_3_1000000182` | The BMC Remedy search box stayed read-only. Only one context may use an ITSM account at a time: task 2 runs its batches sequentially and `itsm_account_lock()` blocks a second run for the same account. Check the log for `ITSM session lock acquired` and `ITSM batch N/M failed`. |
+| Task 2 fails with `zipfile.BadZipFile: File is not a zip file` | A run that crashed while writing the per-region status workbook left a zero-byte or invalid `.xlsx`. The next run now moves it aside as `<file>.corrupt-<timestamp>` and writes a fresh workbook. Find the backups next to the status file; delete them when no longer needed. |
+| Task 2 fails with `AttributeError: 'NoneType'` / `ExcelModifier has no worksheet` | The per-region planning sheet was missing. Task 1 now copies its finished planning sheet into every selected region folder. If an older run left only the primary region, task 2 reuses the first readable copy and logs the fallback; if none exists it still writes the status file and skips the planning-sheet cell updates. Re-run task 1 for the night to republish the sheet. |
 | Browser task fails on headless Linux | Install Xvfb or provide a `DISPLAY`; verify the Chromium folder under `pw-browsers` and run `python setup_browsers.py`. |
 | Stale UI after deployment | Restart the WSGI server and hard-refresh the browser to bypass cached static files. |
 | DB startup fails on Windows line endings | In PostgreSQL mode, `db_start.py` normalizes `.sh` files; container scripts are forced to LF, host scripts to CRLF on Windows. |

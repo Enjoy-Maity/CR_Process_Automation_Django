@@ -10,12 +10,12 @@ from queue import Queue
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
-from zipfile import ZipFile
+from zipfile import ZipFile, is_zipfile
 
 import pandas as pd
 
 from db_backend import POSTGRESQL, SQLITE, normalise_backend, resolve_backend
-from django.test import RequestFactory, SimpleTestCase
+from django.test import RequestFactory, SimpleTestCase, override_settings
 from django.utils import timezone
 
 from dashboard import views
@@ -27,7 +27,7 @@ from dashboard.forms import PasswordAuthForm, TwoFactorAuthForm
 from dashboard.middleware import SessionIdleTimeoutMiddleware
 from dashboard.task_modules.cr_hygiene_checks import tasks as task2
 from dashboard.task_modules.dependencies import playwright_common_methods_ as pcm
-from dashboard.utils import consolidated_downloads, region_paths
+from dashboard.utils import consolidated_downloads, region_paths, region_status
 from dashboard.utils.niam_region import region_from_node_text
 from dashboard.utils.selected_regions import (
     effective_regions,
@@ -189,6 +189,31 @@ class RunRegistryAtomicityTests(SimpleTestCase):
         second = RUN_REGISTRY.begin_if_idle(self.USER_ID, self.TASK_ID, {"Running"})
         self.assertIsNotNone(second)
         self.assertIsNot(first, second)
+
+
+class SummaryWorkbookRecoveryTests(SimpleTestCase):
+    """A crashed run must not poison the next run's status workbook."""
+
+    def test_corrupt_summary_is_moved_aside_and_recreated(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "status.xlsx")
+            with open(path, "wb") as handle:
+                handle.write(b"not an xlsx")
+
+            writer = task2._open_summary_writer(path)
+            try:
+                pd.DataFrame({"A": [1]}).to_excel(
+                    writer, sheet_name="Sheet1", index=False
+                )
+            finally:
+                writer.close()
+
+            self.assertTrue(os.path.isfile(path))
+            self.assertTrue(is_zipfile(path))
+            backups = [
+                name for name in os.listdir(root) if ".corrupt-" in name
+            ]
+            self.assertEqual(len(backups), 1)
 
 
 class Task2BatchIsolationTests(SimpleTestCase):
@@ -926,14 +951,21 @@ class RegionPathAndConsolidationTests(SimpleTestCase):
             with patch("dashboard.utils.region_paths.settings.HOST_DOWNLOAD_FOLDER", root):
                 with patch.dict(os.environ, {
                     "CR_HYGIENE_CHECKS_FILE": os.path.join(
-                        root, "{date}", "{region}", "CR_Hygiene_Checks_{region}.xlsx"
+                        root, "{date}", "CR_Hygiene_Checks", "{region}",
+                        "CR_Hygiene_Checks_{region}.xlsx"
                     ),
                 }):
                     path = region_paths.task_output_path(2, "2026-12-01", "North")
         self.assertTrue(
-            str(path).endswith(os.path.join("01-Dec-26", "north", "CR_Hygiene_Checks_north.xlsx"))
+            str(path).endswith(
+                os.path.join(
+                    "01-Dec-26", "CR_Hygiene_Checks", "north",
+                    "CR_Hygiene_Checks_north.xlsx",
+                )
+            )
         )
         self.assertEqual(path.parent.name, "north")
+        self.assertEqual(path.parent.parent.name, "CR_Hygiene_Checks")
 
     def test_consolidated_names_join_regions_with_and(self):
         self.assertEqual(region_paths.regions_joined_with_and(["north", "west"]), "north_and_west")
@@ -963,10 +995,41 @@ class RegionPathAndConsolidationTests(SimpleTestCase):
                     ),
                 }):
                     folder = region_paths.task_output_path(3, "2026-12-01", "north")
-                    folder.mkdir(parents=True)
                     self.assertFalse(region_paths.all_region_files_ready(3, "2026-12-01", ["north"]))
+                    # The task creates every selected region folder up front;
+                    # an empty folder is valid for a region with no CRs and
+                    # must not hide the Download button.
+                    folder.mkdir(parents=True)
+                    self.assertTrue(region_paths.all_region_files_ready(3, "2026-12-01", ["north"]))
                     (folder / "CR-1_WB").mkdir()
                     self.assertTrue(region_paths.all_region_files_ready(3, "2026-12-01", ["north"]))
+
+    def test_combined_status_does_not_override_a_running_marker(self):
+        with tempfile.TemporaryDirectory() as root:
+            with patch("dashboard.utils.region_paths.settings.HOST_DOWNLOAD_FOLDER", root):
+                with patch.dict(os.environ, {
+                    "PLAN_FILES_DOWNLOAD_FOLDER": os.path.join(
+                        root, "{date}", "Plan_Files_Download", "{region}"
+                    ),
+                }):
+                    date = "2026-12-01"
+                    region_paths.task_output_path(3, date, "north").mkdir(
+                        parents=True
+                    )
+                    region_status.publish(
+                        3, date, ["north"], region_status.RUNNING
+                    )
+                    self.assertEqual(
+                        region_status.combined_status(3, date, ["north"]),
+                        region_status.PENDING,
+                    )
+                    region_status.publish(
+                        3, date, ["north"], region_status.COMPLETED
+                    )
+                    self.assertEqual(
+                        region_status.combined_status(3, date, ["north"]),
+                        region_status.COMPLETED,
+                    )
 
     def test_user_output_dir_places_files_under_users_tree(self):
         with tempfile.TemporaryDirectory() as root:
@@ -982,7 +1045,8 @@ class RegionPathAndConsolidationTests(SimpleTestCase):
             with patch("dashboard.utils.region_paths.settings.HOST_DOWNLOAD_FOLDER", root):
                 with patch.dict(os.environ, {
                     "CR_HYGIENE_CHECKS_FILE": os.path.join(
-                        root, "{date}", "{region}", "CR_Hygiene_Checks_{region}.xlsx"
+                        root, "{date}", "CR_Hygiene_Checks", "{region}",
+                        "CR_Hygiene_Checks_{region}.xlsx"
                     ),
                 }):
                     date = "2026-12-01"
@@ -998,9 +1062,63 @@ class RegionPathAndConsolidationTests(SimpleTestCase):
                     self.assertIsNotNone(target)
                     self.assertTrue(target.exists())
                     self.assertEqual(target.name, "CR_Hygiene_Checks_north_and_west.xlsx")
-                    self.assertEqual(pd.ExcelFile(target).sheet_names, ["Non_BPMS_CR_Hygiene_Checks"])
+                    with pd.ExcelFile(target) as merged_excel:
+                        self.assertEqual(
+                            merged_excel.sheet_names,
+                            ["Non_BPMS_CR_Hygiene_Checks"],
+                        )
                     merged = pd.read_excel(target, engine="openpyxl")
                     self.assertEqual(set(merged["CR No"].astype(str)), {"CR-1", "CR-2"})
+
+    def test_status_consolidation_preserves_cell_formatting(self):
+        from openpyxl import Workbook, load_workbook
+        from openpyxl.styles import Alignment, Font, PatternFill
+
+        with tempfile.TemporaryDirectory() as root:
+            with patch("dashboard.utils.region_paths.settings.HOST_DOWNLOAD_FOLDER", root):
+                with patch.dict(os.environ, {
+                    "CR_HYGIENE_CHECKS_FILE": os.path.join(
+                        root, "{date}", "CR_Hygiene_Checks", "{region}",
+                        "CR_Hygiene_Checks_{region}.xlsx"
+                    ),
+                }):
+                    date = "2026-12-01"
+                    header_fill = PatternFill("solid", fgColor="0000FF")
+                    region_fills = {
+                        "north": PatternFill("solid", fgColor="FF0000"),
+                        "west": PatternFill("solid", fgColor="00FF00"),
+                    }
+                    for region, cr in (("north", "CR-1"), ("west", "CR-2")):
+                        path = region_paths.task_output_path(2, date, region)
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        workbook = Workbook()
+                        sheet = workbook.active
+                        sheet.title = "Non_BPMS_CR_Hygiene_Checks"
+                        sheet.append(["CR No", "Install Plan Attached"])
+                        sheet.append([cr, "No"])
+                        for cell in sheet[1]:
+                            cell.fill = header_fill
+                            cell.font = Font(bold=True, color="FFFFFF")
+                        sheet["B2"].fill = region_fills[region]
+                        sheet["A2"].alignment = Alignment(wrap_text=True)
+                        sheet.column_dimensions["A"].width = 28
+                        workbook.save(path)
+
+                    target = consolidated_downloads.build_status_consolidated(
+                        2, date, ["north", "west"], "tester"
+                    )
+
+                    self.assertIsNotNone(target)
+                    sheet = load_workbook(target)["Non_BPMS_CR_Hygiene_Checks"]
+                    self.assertEqual(sheet.max_row, 3)
+                    self.assertEqual(sheet["A1"].fill.fgColor.rgb, "000000FF")
+                    self.assertTrue(sheet["A1"].font.bold)
+                    self.assertEqual(sheet.column_dimensions["A"].width, 28)
+                    # Each region's own fill must survive the merge, not be
+                    # remapped through the first workbook's style table.
+                    self.assertEqual(sheet["B2"].fill.fgColor.rgb, "00FF0000")
+                    self.assertEqual(sheet["B3"].fill.fgColor.rgb, "0000FF00")
+                    self.assertTrue(sheet["A3"].alignment.wrap_text)
 
     def test_plan_files_zip_preserves_cr_folder_hierarchy(self):
         with tempfile.TemporaryDirectory() as root:
@@ -1031,7 +1149,8 @@ class RegionPathAndConsolidationTests(SimpleTestCase):
             with patch("dashboard.utils.region_paths.settings.HOST_DOWNLOAD_FOLDER", root):
                 with patch.dict(os.environ, {
                     "CR_HYGIENE_CHECKS_FILE": os.path.join(
-                        root, "{date}", "{region}", "CR_Hygiene_Checks_{region}.xlsx"
+                        root, "{date}", "CR_Hygiene_Checks", "{region}",
+                        "CR_Hygiene_Checks_{region}.xlsx"
                     ),
                 }):
                     target = consolidated_downloads.build_status_consolidated(
@@ -1130,3 +1249,236 @@ class UserLogFileTests(SimpleTestCase):
             )
             logs = views._user_logs(request)
         self.assertEqual(logs, ["[tester] task started ---- 2026-12-01 10:00:00"])
+
+
+class AdminDashboardTests(SimpleTestCase):
+    """Operations dashboard replacing the default Django admin index at /admin/."""
+
+    def setUp(self):
+        self.factory = RequestFactory()
+
+    def _request(self, staff, path="/admin/", query=""):
+        request = self.factory.get(path + query)
+        request.user = SimpleNamespace(
+            id=9971 if staff else 9972,
+            is_authenticated=True,
+            is_staff=staff,
+            username="admin-tester" if staff else "plain-tester",
+        )
+        request.session = SimpleNamespace(
+            session_key="admin-session",
+            get=lambda key, default=None: default,
+        )
+        return request
+
+    def test_snapshot_classifies_statuses_regions_and_locks(self):
+        from datetime import date as date_cls
+
+        selected = MagicMock()
+        selected_chain = selected.using.return_value.filter.return_value
+        selected_chain.aggregate.return_value = {"latest": date_cls(2026, 12, 4)}
+        selected_chain.values_list.return_value = ["Planned", "planned", "Discussed"]
+
+        crwise = MagicMock()
+        crwise.using.return_value.filter.return_value.values.return_value = [
+            {
+                "region": "North",
+                "CR_Hygiene_Checks": "Success",
+                "Install_Test_Plan_Downloads": "",
+                "MOP_Attachment": "Unsuccess",
+                "CR_Approvals": "Failed",
+            },
+            {
+                "region": "north",
+                "CR_Hygiene_Checks": "Pending",
+                "Install_Test_Plan_Downloads": "Success",
+                "MOP_Attachment": "",
+                "CR_Approvals": "",
+            },
+        ]
+
+        locks = MagicMock()
+        locks.using.return_value.values.return_value = [
+            {
+                "region": "north",
+                "locked_by__username": "karan",
+                "locked_by__employee_name": "Karan Kumar",
+                "expires_at": datetime(2026, 12, 4, 21, 30, 0),
+            }
+        ]
+
+        task_runs = MagicMock()
+        ordered = task_runs.using.return_value.values.return_value.order_by.return_value
+        ordered.__getitem__.return_value = [
+            {
+                "id": 12,
+                "task__name": "CR Hygiene Checks",
+                "triggered_by__username": "karan",
+                "status": "Successful",
+                "completed_at": datetime(2026, 12, 4, 20, 5, 0),
+            }
+        ]
+
+        users = MagicMock()
+        users.using.return_value.filter.return_value.values.return_value \
+            .annotate.return_value.order_by.return_value = [
+                {"role": "Admin", "total": 3}
+            ]
+
+        with (
+            patch.object(views.SelectedDateTable, "objects", selected),
+            patch.object(views.CRWiseStatus, "objects", crwise),
+            patch.object(views.RegionLock, "objects", locks),
+            patch.object(views.TaskRun, "objects", task_runs),
+            patch.object(views.UserManagement, "objects", users),
+            patch("dashboard.views._purge_expired_region_locks"),
+            patch(
+                "dashboard.views.RUN_REGISTRY.all_contexts",
+                return_value=[
+                    {"status": "Running", "task_id": 2, "username": "karan"},
+                    {"status": "Completed", "task_id": 3, "username": "karan"},
+                ],
+            ),
+        ):
+            snapshot = views._admin_dashboard_snapshot(self._request(staff=True))
+
+        self.assertEqual(snapshot["night"], "2026-12-04")
+        self.assertEqual(snapshot["total_crs"], 3)
+        self.assertEqual(snapshot["planned_crs"], 2)
+
+        regions = {region["region"]: region for region in snapshot["regions"]}
+        self.assertEqual(set(regions), {"north", "west", "east", "south"})
+        self.assertEqual(regions["north"]["total"], 2)
+        self.assertEqual(regions["north"]["locked_by"], "Karan Kumar")
+        self.assertEqual(regions["west"]["total"], 0)
+        self.assertEqual(regions["west"]["locked_by"], "")
+
+        north_tasks = {task["key"]: task for task in regions["north"]["tasks"]}
+        self.assertEqual(north_tasks["CR_Hygiene_Checks"]["success"], 1)
+        self.assertEqual(north_tasks["CR_Hygiene_Checks"]["pending"], 1)
+        self.assertEqual(north_tasks["MOP_Attachment"]["failed"], 1)
+        self.assertEqual(north_tasks["CR_Approvals"]["failed"], 1)
+
+        health = {task["key"]: task for task in snapshot["task_health"]}
+        self.assertEqual(health["CR_Hygiene_Checks"]["success"], 1)
+        self.assertEqual(health["CR_Hygiene_Checks"]["pending"], 1)
+        self.assertEqual(health["Install_Test_Plan_Downloads"]["success"], 1)
+
+        self.assertEqual(snapshot["locks"][0]["region"], "north")
+        self.assertEqual(snapshot["locks"][0]["locked_by"], "Karan Kumar")
+        self.assertEqual(snapshot["locks"][0]["expires_at"], "21:30:00")
+
+        # Completed contexts are not live runs.
+        self.assertEqual(len(snapshot["active_runs"]), 1)
+        self.assertEqual(snapshot["active_runs"][0]["task_name"], "CR Hygiene Checks")
+        self.assertEqual(snapshot["active_runs"][0]["username"], "karan")
+
+        self.assertEqual(
+            snapshot["recent_runs"][0],
+            {
+                "id": 12,
+                "task": "CR Hygiene Checks",
+                "user": "karan",
+                "status": "Successful",
+                "completed_at": "04 Dec 20:05",
+            },
+        )
+        self.assertEqual(snapshot["users_by_role"], [{"role": "Admin", "count": 3}])
+
+    def test_admin_dashboard_data_requires_staff(self):
+        response = views.admin_dashboard_data(self._request(staff=False))
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(json.loads(response.content)["ok"])
+
+    def test_admin_dashboard_data_returns_snapshot_for_staff(self):
+        with patch(
+            "dashboard.views._admin_dashboard_snapshot",
+            return_value={"night": "2026-12-04", "total_crs": 0},
+        ):
+            response = views.admin_dashboard_data(self._request(staff=True))
+        self.assertEqual(response.status_code, 200)
+        body = json.loads(response.content)
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["snapshot"]["night"], "2026-12-04")
+
+    def test_admin_dashboard_view_redirects_non_staff(self):
+        response = views.admin_dashboard_view(self._request(staff=False))
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.url, "/home/")
+
+    def test_admin_dashboard_view_renders_for_staff(self):
+        with (
+            patch("dashboard.views._common_context", return_value={}),
+            patch(
+                "dashboard.views._admin_dashboard_snapshot",
+                return_value={"night": "", "total_crs": 0},
+            ),
+        ):
+            response = views.admin_dashboard_view(self._request(staff=True))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "admin-dash-board")
+
+    def test_admin_user_logs_requires_staff(self):
+        response = views.admin_user_logs(
+            self._request(
+                staff=False,
+                path="/api/admin/user-logs/",
+                query="?username=karan",
+            )
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(json.loads(response.content)["ok"])
+
+    def test_admin_user_logs_requires_a_username(self):
+        response = views.admin_user_logs(
+            self._request(staff=True, path="/api/admin/user-logs/")
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(json.loads(response.content)["ok"])
+
+    def test_admin_user_logs_reads_the_per_user_file(self):
+        with tempfile.TemporaryDirectory() as root:
+            log_dir = Path(root) / "user_logs"
+            log_dir.mkdir()
+            (log_dir / "karan.log").write_text(
+                "2026-12-07 05:00:00 [karan] first\n"
+                "2026-12-07 05:01:00 [karan] second\n",
+                encoding="utf-8",
+            )
+            with override_settings(LOGS_DIR=Path(root)):
+                response = views.admin_user_logs(
+                    self._request(
+                        staff=True,
+                        path="/api/admin/user-logs/",
+                        query="?username=karan&limit=1",
+                    )
+                )
+
+        body = json.loads(response.content)
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["source"], "file")
+        self.assertEqual(
+            body["lines"], ["2026-12-07 05:01:00 [karan] second"]
+        )
+
+    def test_admin_user_logs_sanitises_the_username(self):
+        with tempfile.TemporaryDirectory() as root:
+            log_dir = Path(root) / "user_logs"
+            log_dir.mkdir()
+            (log_dir / "karan.log").write_text(
+                "2026-12-07 05:00:00 [karan] only line\n",
+                encoding="utf-8",
+            )
+            with override_settings(LOGS_DIR=Path(root)):
+                response = views.admin_user_logs(
+                    self._request(
+                        staff=True,
+                        path="/api/admin/user-logs/",
+                        query="?username=../../karan",
+                    )
+                )
+
+        body = json.loads(response.content)
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["source"], "file")
+        self.assertEqual(len(body["lines"]), 1)

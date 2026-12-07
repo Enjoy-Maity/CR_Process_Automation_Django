@@ -24,7 +24,7 @@
     <link rel="stylesheet" href="{% static 'dashboard/css/style.css' %}">
     <link rel="stylesheet" href="{% static 'dashboard/css/theme.css' %}">
 </head>
-<body data-selected-option="{{ selected_option }}" data-selected-regions="{{ selected_regions|join:',' }}">
+<body class="{% block body_class %}{% endblock %}" data-selected-option="{{ selected_option }}" data-selected-regions="{{ selected_regions|join:',' }}">
     {{ selected_regions|json_script:"selected-regions-data" }}
     <script>
         window.SELECTED_REGIONS = JSON.parse(
@@ -35,11 +35,13 @@
     <div class="app-shell">
         <header class="top-header">
             <div class="header-left">
+                {% block top_nav %}
                 <nav class="top-nav" aria-label="Primary">
                      <a href="{% url 'cr_planning' %}" class="{% if selected_option == 'cr_planning' %}active{% endif %}">Home</a>
                     <a href="{% url 'dashboard' %}" class="{% if selected_option == 'dashboard' %}active{% endif %}">Dashboard</a>
                     <a href="#">Contact us</a>
                 </nav>
+                {% endblock %}
             </div>
 
             <div class="header-center">
@@ -61,6 +63,7 @@
             {% block main_content %}{% endblock %}
         </main>
 
+        {% block footer %}
         <footer class="bottom-footer">
             <section class="footer-panel">
                 <h3>Running Task</h3>
@@ -82,6 +85,7 @@
                 </div>
             </section>
         </footer>
+        {% endblock %}
     </div>
 
     <!-- Auth / Password / OTP / Notice / Alert overlay (shared by every page,

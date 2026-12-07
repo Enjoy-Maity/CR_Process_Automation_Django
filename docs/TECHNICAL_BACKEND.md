@@ -65,6 +65,10 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 | `/health`, `/health/` | `views.health_check` | Liveness/DB probe. |
 | `/home/` | `views.cr_planning_view` | CR Planning page. |
 | `/dashboard/` | `views.dashboard_view` | Analysis dashboard page. |
+| `/admin/` | `views.admin_dashboard_view` | Staff-only operations dashboard; non-staff redirect to `cr_planning`. |
+| `/api/admin/dashboard-data/` | `views.admin_dashboard_data` | Staff-only GET dashboard snapshot; optional `date`. |
+| `/api/admin/user-logs/` | `views.admin_user_logs` | Staff-only GET `username`, `limit`; tail of `logs/user_logs/<username>.log`, with a `TaskLog` fallback. |
+| `/admin/models/`, `/admin/models/...` | Django admin site | Model CRUD admin, mounted by the root URLconf. |
 | `/night-spoc/` | `views.night_spoc_view` | Night SPOC page. |
 | `/region-crs/`, `/cr_history/` | `Region_views.region_crs_view`, `Region_views.cr_history_view` | Region CR pages. |
 | `/cr_wise_status/` | `CR_Wise_Status_views.cr_wise_status` | CR status page. |
@@ -101,7 +105,7 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 
 ### Page context
 
-`_common_context()` builds `page_title`, selected menu option, `user_name`/`user_role`, `running_task`, `task_logs`, and `tasks` via `_build_tasks_for_ui()`. `menu_items` includes CR Planning, Night Execution, Night-SPOC, Region CRs, CR-Wise Status, CR History, NIAM Template Database, and NIAM Credentials.
+`_common_context()` builds `page_title`, selected menu option, `user_name`/`user_role`, `running_task`, `task_logs`, and `tasks` via `_build_tasks_for_ui()`. `menu_items` includes CR Planning, Night Execution, Night-SPOC, Region CRs, CR-Wise Status, CR History, NIAM Template Database, and NIAM Credentials. The staff dashboard is separate: `admin_dashboard_view()` adds `admin_snapshot` (the same payload as `GET /api/admin/dashboard-data/`) and the template hides the shared top nav and footer through `base_main.html` blocks.
 
 ## 3. Runtime model
 
@@ -174,6 +178,7 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 - `start_task()` refuses a second start while the same `(user_id, task_id)` is in an active auth/running state, so a new thread cannot replace the runtime an old thread is waiting on.
 - `UserLogList.append/extend/__iadd__/__add__` persists each line through `_persist_user_log()` as a `TaskLog` row linked to `runtime["task_run_id"]`.
 - `log_user()` wraps older plain lists in `UserLogList` so later appends persist. `_user_logs()` filters by `run__triggered_by=request.user` and `run__session_key=request.session.session_key`, and prefixes every returned line with `[username]` so the panel never shows common or cross-user logs.
+- Admin inspection is separate and explicit: `admin_user_logs()` (staff only) sanitises the requested username, reads the tail of `logs/user_logs/<username>.log`, and falls back to that user's `TaskLog` rows. It never widens the per-user panel.
 
 ### Dashboard payload
 
@@ -265,10 +270,10 @@ Resolved files must be under `settings.HOST_DOWNLOAD_FOLDER` or the user's priva
 | Task | Env template |
 |---|---|
 | 1 | `RAW_REPORT_DOWNLOAD_FOLDER` |
-| 2 | `CR_HYGIENE_CHECKS_FILE` (`{date}/{region}/CR_Hygiene_Checks_{region}.xlsx`) |
+| 2 | `CR_HYGIENE_CHECKS_FILE` (`{date}/CR_Hygiene_Checks/{region}/CR_Hygiene_Checks_{region}.xlsx`) |
 | 3 | `PLAN_FILES_DOWNLOAD_FOLDER` (`{date}/Plan_Files_Download/{region}`) |
-| 4 | `BPMS_CR_HYGIENE_CHECKS_FILE` (`{date}/{region}/BPMS_CR_Hygiene_Checks_{region}.xlsx`) |
-| 5 | `MOP_ATTACHMENT_CR_APPROVAL_VALIDATION_FILE` (`{date}/{region}/MOP_Attachment_Approval_status_{region}.xlsx`) |
+| 4 | `BPMS_CR_HYGIENE_CHECKS_FILE` (`{date}/BPMS_CR_Hygiene_Checks/{region}/BPMS_CR_Hygiene_Checks_{region}.xlsx`) |
+| 5 | `MOP_ATTACHMENT_CR_APPROVAL_VALIDATION_FILE` (`{date}/MOP_Attachment_Approvals/{region}/MOP_Attachment_Approval_status_{region}.xlsx`) |
 
 - `format_env_path(env_name, date_label, region, **extra)` formats `{date}` and `{region}` placeholders.
 - `user_output_dir(username, task_id, date)` →
@@ -278,9 +283,9 @@ Resolved files must be under `settings.HOST_DOWNLOAD_FOLDER` or the user's priva
 
 ### Readiness and status
 
-- `all_region_files_ready(task_id, date, regions)` returns true only when the expected artefact exists for **every** selected region. For task 3 the artefact is the region folder, which counts as ready once it contains at least one CR folder.
+- `all_region_files_ready(task_id, date, regions)` returns true only when the expected artefact exists for **every** selected region. For task 3 the artefact is the region folder, which counts as ready as soon as it exists: the task creates one per selected region up front, and a region with no CRs leaves it empty, so an empty folder must still expose the Download button.
 - `publish_region_output(task_id, date, regions, source)` copies the completed artefact to every selected region folder (tasks 1/9 only) and returns the primary (first) path.
-- `consolidated_downloads.build_consolidated_output(task_id, date, regions, username)` builds the per-user Download artefact from the per-region files (merges the status workbooks for 2/4/5 with the required worksheet names; zips the CR folders of the selected region folders for 3).
+- `consolidated_downloads.build_consolidated_output(task_id, date, regions, username)` builds the per-user Download artefact from the per-region files (merges the status workbooks for 2/4/5 with the required worksheet names, preserving header styling and per-cell formatting; zips the CR folders of the selected region folders for 3).
 - `region_status.publish()` writes `{"status": "<value>"}` JSON per region. Values are `Running`, `Completed`, `Failed`.
 - `region_status.combined_status()` returns `Failed` if any marker failed, `Completed` if all markers are completed, falls back to `Completed` when all artefacts exist (legacy compatibility), otherwise `Pending`.
 

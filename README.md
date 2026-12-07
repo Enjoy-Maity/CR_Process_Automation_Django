@@ -46,6 +46,10 @@ start.bat                            # Windows
 launcher prints the reachable URL(s) on startup. Pass `--port 8000` explicitly
 if you are using the sample nginx configuration.
 
+Staff accounts also get the operations dashboard at `/admin/` (task health,
+region locks, recent runs, and per-user logs). Django's model CRUD admin is
+mounted separately at `/admin/models/`.
+
 > **Headless Linux:** the automation launches a *non-headless* Chromium, so a
 > virtual display is required when there is no desktop session. `start.sh`
 > automatically wraps the server in `xvfb-run` when `DISPLAY` is unset. Install
@@ -123,14 +127,17 @@ every selected region. Path traversal outside the allowed roots is rejected.
 Generated task files are region-based:
 
 ```
-settings.HOST_DOWNLOAD_FOLDER/{date}/{region}/                                    tasks 2, 4, 5
+settings.HOST_DOWNLOAD_FOLDER/{date}/CR_Hygiene_Checks/{region}/       task 2
+settings.HOST_DOWNLOAD_FOLDER/{date}/BPMS_CR_Hygiene_Checks/{region}/   task 4
+settings.HOST_DOWNLOAD_FOLDER/{date}/MOP_Attachment_Approvals/{region}/ tasks 5
 settings.HOST_DOWNLOAD_FOLDER/{date}/Plan_Files_Download/{region}/{CR}_{Circle}/  task 3 plan files
-settings.HOST_DOWNLOAD_FOLDER/Users/<username>/{date}/<Task-Name>/                consolidated downloads
+settings.HOST_DOWNLOAD_FOLDER/Users/<username>/{date}/<Task-Name>/      consolidated downloads
 ```
 
-Tasks 2–5 use the `%d-%b-%y` date label and write **one file per selected
-region** — `CR_Hygiene_Checks_{region}.xlsx`,
-`BPMS_CR_Hygiene_Checks_{region}.xlsx`, and
+Every task owns a folder and each selected region gets a subfolder inside it,
+so no region folders are created at the date root. Tasks 2–5 use the
+`%d-%b-%y` date label and write **one file per selected region** —
+`CR_Hygiene_Checks_{region}.xlsx`, `BPMS_CR_Hygiene_Checks_{region}.xlsx`, and
 `MOP_Attachment_Approval_status_{region}.xlsx`, each containing only that
 region's CRs; task 3 downloads each CR's plans only under the CR's own region
 folder. Tasks 1 and 9 write a single artefact that is copied into every
@@ -138,6 +145,8 @@ selected region folder. The CR Planning download button is shown only when the
 artefact exists for **all** selected regions, independent of the task status
 badge; clicking it builds the per-user consolidated file/zip named with the
 selected regions joined by `and` (e.g. `CR_Hygiene_Checks_north_and_west.xlsx`).
+Consolidated status workbooks keep the header styling and per-cell formatting
+of the per-region files.
 Older runs' private `MEDIA_ROOT/task_runs/<run_key>/` copies remain
 downloadable.
 

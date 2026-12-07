@@ -904,7 +904,10 @@ function updateRegionSelectionUi() {
 }
 
 function persistSelectedRegions() {
-    PENDING_SELECTION_WRITE = fetch("{% url 'region_selection' %}", {
+    // Writes are serialized on PENDING_SELECTION_WRITE and each queued write
+    // re-reads SELECTED_REGIONS when it runs, so rapid tab clicks cannot leave
+    // an earlier, smaller set as the last write to land on the server.
+    const run = () => fetch("{% url 'region_selection' %}", {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
@@ -924,6 +927,8 @@ function persistSelectedRegions() {
         .catch(() => {
             // Keep the optimistic client state; the save endpoint re-validates.
         });
+
+    PENDING_SELECTION_WRITE = PENDING_SELECTION_WRITE.then(run, run);
     return PENDING_SELECTION_WRITE;
 }
 

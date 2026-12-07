@@ -36,6 +36,8 @@ Related documents:
 | `/health`, `/health/` | `views.health_check` | JSON | Unauthenticated liveness/DB probe. |
 | `/home/` | `views.cr_planning_view` | `dashboard/home.html` | **CR Planning**: select night date and regions, run tasks 1–5, view logs/status, download shared artefacts. |
 | `/dashboard/` | `views.dashboard_view` | `dashboard/dashboard.html` | **Dashboard**: landing page linking to the four analysis pages. |
+| `/admin/` | `views.admin_dashboard_view` | `dashboard/admin_dashboard.html` | **Operations dashboard** (staff only): region board, task health, live runs/locks, recent runs, per-user logs. |
+| `/admin/models/` | Django admin site | Django admin templates | Model CRUD admin (users, tasks, runs, CR data). |
 | `/night-spoc/` | `views.night_spoc_view` | `dashboard/night_spoc.html` | **Night-SPOC** page. |
 | `/region-crs/` | `Region_views.region_crs_view` | `dashboard/region_crs.html` | **Region CRs**: view/edit CR rows by execution date and region. |
 | `/cr_history/` | `Region_views.cr_history_view` | `dashboard/cr_history.html` | **CR History**: date/range filtering and export. |
@@ -54,6 +56,8 @@ Related documents:
 |---|---|---|
 | `POST /api/task/start/<int:task_id>/` | `views.start_task` | Validates date/regions/locks and starts an isolated background run. |
 | `GET /api/task/dashboard-data/` | `views.task_dashboard_data` | Polls status, logs, auth flags, shared region status, readiness and download links. |
+| `GET /api/admin/dashboard-data/` | `views.admin_dashboard_data` | Staff-only operations snapshot; optional `date`. |
+| `GET /api/admin/user-logs/` | `views.admin_user_logs` | Staff-only tail of one user's log (`username`, `limit`), with a `TaskLog` fallback. |
 | `POST /api/task/submit-otp/<int:task_id>/` | `views.submit_otp` | Supplies OTP to an active run; requires matching `run_key`. |
 | `POST /api/task/submit-password/<int:task_id>/` | `views.submit_password` | Supplies password to an active run; requires matching `run_key`. |
 | `GET /download/task/<int:task_id>/` | `views.download_task_output` | Streams an authorised shared region artefact, the per-user consolidated output (tasks 2–5), or a private run copy. |
@@ -95,10 +99,10 @@ Related documents:
 | ID | Exact name | Started from | Auth group | Artefact/result |
 |---|---|---|---|---|
 | 1 | RAW Report to Template | CR Planning | ITSM | Shared raw report and planning sheet per night/region. |
-| 2 | CR Hygiene Checks | CR Planning | ITSM | `{date}/{region}/CR_Hygiene_Checks_{region}.xlsx` per selected region; Download consolidates to `Users/<user>/<date>/CR Hygiene Checks/CR_Hygiene_Checks_<regions and>.xlsx` (sheet `Non_BPMS_CR_Hygiene_Checks`). |
+| 2 | CR Hygiene Checks | CR Planning | ITSM | `{date}/CR_Hygiene_Checks/{region}/CR_Hygiene_Checks_{region}.xlsx` per selected region; Download consolidates to `Users/<user>/<date>/CR Hygiene Checks/CR_Hygiene_Checks_<regions and>.xlsx` (sheet `Non_BPMS_CR_Hygiene_Checks`). |
 | 3 | Install/Test Plan Downloads | CR Planning | ITSM | Plan files per CR under `{date}/Plan_Files_Download/{region}/{CR}_{Circle}/`; Download zips the selected regions' CR folders to `Users/<user>/<date>/Install_Test_Plan_Downloads/Plan_Files_Download_<regions and>.zip`. |
-| 4 | BPMS CR Hygiene Checks | CR Planning | ITSM | `{date}/{region}/BPMS_CR_Hygiene_Checks_{region}.xlsx` per selected region; Download consolidates to `Users/<user>/<date>/BPMS CR Hygiene Checks/BPMS_CR_Hygiene_Checks_<regions and>.xlsx` (sheet `BPMS_CR_Hygiene_Checks`). |
-| 5 | MOP Attachment & Approvals | CR Planning | ITSM | `{date}/{region}/MOP_Attachment_Approval_status_{region}.xlsx` per selected region; Download consolidates to `Users/<user>/<date>/MOP_Attachment_Approvals/MOP_Attachment_Approval_status_<regions and>.xlsx`. |
+| 4 | BPMS CR Hygiene Checks | CR Planning | ITSM | `{date}/BPMS_CR_Hygiene_Checks/{region}/BPMS_CR_Hygiene_Checks_{region}.xlsx` per selected region; Download consolidates to `Users/<user>/<date>/BPMS CR Hygiene Checks/BPMS_CR_Hygiene_Checks_<regions and>.xlsx` (sheet `BPMS_CR_Hygiene_Checks`). |
+| 5 | MOP Attachment & Approvals | CR Planning | ITSM | `{date}/MOP_Attachment_Approvals/{region}/MOP_Attachment_Approval_status_{region}.xlsx` per selected region; Download consolidates to `Users/<user>/<date>/MOP_Attachment_Approvals/MOP_Attachment_Approval_status_<regions and>.xlsx`. |
 | 6 | Final Email Package | CR Planning table only | — | Declared but module is absent; starting it fails at import. |
 | 7 | NIAM Ticket Generation | generic task API | NIAM | Strict NIAM input generation. |
 | 8 | Fetch CRs | NIAM Template Database | NIAM | Rebuilds selected-date rows, adds eligible NIAM rows. |
@@ -149,11 +153,13 @@ views layer fans the task-1/9 artefact out to every selected region.
   widen the selection. On Region CRs the region tabs update the persisted
   selection via `POST /api/region-selection/` before the save is submitted, so an
   edit and its region selection stay consistent.
-- **Region outputs:** tasks 2–5 write one artefact per selected region under
-  `settings.HOST_DOWNLOAD_FOLDER/{date}/{region}/` (task 3 uses
-  `{date}/Plan_Files_Download/{region}/{CR}_{Circle}/...`). A download button
-  appears only when the artefact exists for **all** selected regions, independent
-  of status. Clicking Download builds a consolidated file/zip under
+- **Region outputs:** tasks 2–5 write one artefact per selected region inside
+  that task's own folder (`CR_Hygiene_Checks/`, `BPMS_CR_Hygiene_Checks/`,
+  `MOP_Attachment_Approvals/`, or `Plan_Files_Download/` for task 3) under
+  `settings.HOST_DOWNLOAD_FOLDER/{date}/`, so no region folders are created at
+  the date root. A download button appears only when the artefact exists for
+  **all** selected regions, independent of status. Clicking Download builds a
+  consolidated file/zip under
   `settings.HOST_DOWNLOAD_FOLDER/Users/<username>/{date}/<Task-Name>/` and serves
   that; shared region artefacts can be downloaded by any logged-in user.
 - **Shared status:** `.task_status/<task>/<date>/<region>.json` markers are reduced
@@ -180,9 +186,9 @@ views layer fans the task-1/9 artefact out to every selected region.
 | `cr_process_automation/dashboard/signals.py` | Replica sync after master CR writes. | `on_master_cr_save`, `on_master_cr_delete`, `on_cr_status_save`, `on_cr_status_delete`, `async_sync_master_to_replica`. | Generic `_trigger_replica_sync` helper is not signal-registered. |
 | `cr_process_automation/dashboard/admin.py` | Admin registrations and list/search/filter configuration. | `AutomationTaskAdmin`, `TaskRunAdmin`, `TaskLogAdmin`, `MasterCRDatabaseAdmin`, `CRWiseStatusAdmin`, `SelectedDateTableAdmin`, `UserManagementAdmin`. | History models show all versions by default. |
 | `cr_process_automation/dashboard/niam_seed.py` | Idempotent seed data for NIAM lookup tables. | `NIAM_ACCESS_TYPE_SEED`, `NIAM_REQUEST_FOR_SEED`, `NIAM_PROJECT_NAME_SEED`, `NIAM_DOMAIN_SEED`, `NIAM_ACTIVITY_NAME_SEED`, `NIAM_CIRCLE_SEED`, `seed_niam_reference_tables`. | Skips populated/missing tables. |
-| `cr_process_automation/dashboard/tests.py` | Placeholder test module. | imports `django.test.TestCase`. | No tests defined. |
+| `cr_process_automation/dashboard/tests.py` | Test suite. | `AdminDashboardTests`, `Task2BatchIsolationTests`, `SummaryWorkbookRecoveryTests`, region/path and runtime tests. | Run with `DB_BACKEND=sqlite uv run python manage.py test dashboard.tests`. |
 | `cr_process_automation/cr_process_automation/settings.py` | Project configuration: env loading, apps/middleware, DBs, sessions, logging, static/media and column maps. | `DATABASES`, `AUTH_USER_MODEL`, `HOST_DOWNLOAD_FOLDER`, `CR_WISE_STATUS_FIELDS`, `PLANNING_SHEET_COLUMNS`, mapping constants. | Env-driven; no credentials hard-coded. |
-| `cr_process_automation/cr_process_automation/urls.py` | Root URLconf. | `admin/`, `include('dashboard.urls')`, debug media serving. | Dashboard routes are at `/` with no prefix. |
+| `cr_process_automation/cr_process_automation/urls.py` | Root URLconf. | `admin/models/`, `include('dashboard.urls')`, debug media serving. | `/admin/` is the custom dashboard; Django model CRUD is at `/admin/models/`. |
 | `cr_process_automation/cr_process_automation/routers.py` | Copy-on-write DB router. | `CoWRouter.db_for_read`, `db_for_write`, `allow_relation`, `allow_migrate`. | Auth/session/contenttypes/admin and users read `default`; other reads `replica`; all writes/migrations `default`. |
 | `cr_process_automation/cr_process_automation/wsgi.py` | WSGI entry point. | `application`, `gc.freeze()`, `gc.collect()`. | Intended for preloaded Gunicorn workers. |
 

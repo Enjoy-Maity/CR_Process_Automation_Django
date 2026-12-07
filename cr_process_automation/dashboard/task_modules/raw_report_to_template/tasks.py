@@ -1,4 +1,5 @@
 import os
+import shutil
 import uuid
 import platform
 import ctypes
@@ -23,7 +24,12 @@ from django.db import transaction
 # from django.core.cache import cache
 from dashboard.models import MasterCRDatabase, CRWiseStatus, SelectedDateTable
 from dashboard.utils.file_locks import file_lock
-from dashboard.utils.region_paths import format_env_path, primary_region, task_date_label
+from dashboard.utils.region_paths import (
+    format_env_path,
+    primary_region,
+    selected_region_names,
+    task_date_label,
+)
 
 def check_admin_status():
     try:
@@ -603,6 +609,27 @@ def run_task(
 
             planning_workbook_df = pd.read_excel(planning_workbook)
         GLOBAL_LOGS = sync_cr_databases(planning_workbook_df, GLOBAL_LOGS, runtime)
+
+        # Task 2 and later tasks read one planning sheet per region. The raw
+        # report is not region-filtered, so the same workbook is valid for
+        # every selected region; copy the finished primary workbook into the
+        # other region folders instead of making task 2 fail on a missing file.
+        for target_region in selected_region_names(regions):
+            target = str(
+                format_env_path(
+                    "PLANNING_SHEET_DOWNLOAD_FOLDER", folder_date, target_region
+                )
+                / os.getenv("PLANNING_SHEET_WORKBOOK_NAME")
+            )
+            if os.path.abspath(target) == os.path.abspath(planning_workbook):
+                continue
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with file_lock(target):
+                shutil.copy2(planning_workbook, target)
+        GLOBAL_LOGS.append(
+            "Planning sheet published to: "
+            + ", ".join(selected_region_names(regions) or [region_name])
+        )
 
     else:
         GLOBAL_LOGS.append(f"No CR found having status 'Request For Authorization' for {selected_date}")

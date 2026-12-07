@@ -68,7 +68,15 @@ class ExcelModifier:
 
         if os.path.exists(workbook_path):
             self.workbook = load_workbook(workbook_path, read_only=False)
-            self.worksheet = self.workbook[sheet_name]
+            try:
+                self.worksheet = self.workbook[sheet_name]
+            except KeyError as exc:
+                self.workbook.close()
+                self.workbook = None
+                raise KeyError(
+                    f"Worksheet '{sheet_name}' was not found in "
+                    f"'{workbook_path}'."
+                ) from exc
             self.columns = self.worksheet.max_column
             self.rows = self.worksheet.max_row
             self.header_row, self.header_column = self.first_row_finder_for_header()
@@ -238,6 +246,13 @@ class ExcelModifier:
             
             
     def get_headers(self):
+        if self.worksheet is None:
+            # Callers used to get an opaque ``AttributeError: 'NoneType'``
+            # here when the workbook was missing or the sheet name was wrong.
+            raise RuntimeError(
+                "ExcelModifier has no worksheet for "
+                f"'{self.workbook_to_be_saved}'. The file or sheet is missing."
+            )
         if self.worksheet.calculate_dimension() == 'A1:A1':
             return None
         else:

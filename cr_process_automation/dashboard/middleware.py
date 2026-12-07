@@ -61,6 +61,8 @@ class SessionIdleTimeoutMiddleware:
     NON_ACTIVITY_PATHS = {
         '/api/task/dashboard-data/',
         '/api/task-dashboard-data/',
+        '/api/admin/dashboard-data/',
+        '/api/admin/user-logs/',
         '/health',
         '/health/',
         '/night-execution/status-result/',

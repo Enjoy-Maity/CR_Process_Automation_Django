@@ -93,7 +93,11 @@ def combined_status(
     if all(status == COMPLETED for status in statuses):
         return COMPLETED
     # Older artefacts have no marker; existing files for every region still
-    # mean the work was completed before shared status tracking existed.
-    if all_region_files_ready(task_id, selected_date, region_names):
+    # mean the work was completed before shared status tracking existed. Only
+    # fall back when there is no marker at all: a Running or Pending marker
+    # must not be overridden by artefacts the live run has already produced.
+    if not any(statuses) and all_region_files_ready(
+        task_id, selected_date, region_names
+    ):
         return COMPLETED
     return PENDING

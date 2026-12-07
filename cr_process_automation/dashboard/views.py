@@ -1,4 +1,5 @@
 from pathlib import Path
+from collections import deque
 from urllib.parse import urlencode
 from dateutil import parser
 from datetime import datetime, timedelta
@@ -14,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from importlib import import_module
 import pandas as pd
 from django.db import connection, connections, transaction, IntegrityError
-from django.db.models import Q
+from django.db.models import Count, Max, Q
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
@@ -35,6 +36,7 @@ from .models import (
     TaskRun,
     TaskLog,
     AutomationTask,
+    CRWiseStatus,
 )
 from .utils import task_runtime
 from .utils.task_runtime import RUN_REGISTRY
@@ -2150,6 +2152,326 @@ def dashboard_view(request):
     ]
 
     return render(request, "dashboard/dashboard.html", ctx)
+
+
+# ────────────────────────────────────────────────────────────────
+# Operations admin dashboard (/admin/)
+#
+# Replaces the default Django admin index with a control-room view of the
+# current night; Django's model CRUD admin stays reachable at /admin/models/.
+# ────────────────────────────────────────────────────────────────
+
+ADMIN_REGION_KEYS = ("north", "west", "east", "south")
+
+ADMIN_TASK_HEALTH_COLUMNS = (
+    ("CR_Hygiene_Checks", "CR Hygiene Checks"),
+    ("Install_Test_Plan_Downloads", "Install/Test Plans"),
+    ("MOP_Attachment", "MOP Attachment"),
+    ("CR_Approvals", "CR Approvals"),
+)
+
+
+def _classify_cr_status(raw):
+    """Bucket one CRWiseStatus value into success / failed / pending."""
+    value = str(raw or "").strip().lower()
+    if value == "success":
+        return "success"
+    if value in ("unsuccess", "unsuccessful", "failed", "fail", "failure"):
+        return "failed"
+    return "pending"
+
+
+def _admin_user_options():
+    """Users the admin can inspect in the user-log viewer."""
+    users = []
+    seen = set()
+    for row in (
+        UserManagement.objects.using("default")
+        .filter(is_active=True)
+        .order_by("username")
+        .values("username", "employee_name", "role")
+    ):
+        username = str(row.get("username") or "").strip()
+        if not username or username in seen:
+            continue
+        seen.add(username)
+        users.append({
+            "username": username,
+            "employee_name": row.get("employee_name") or "",
+            "role": row.get("role") or "",
+        })
+
+    # Keep logs from deactivated/renamed accounts reachable too; the file name
+    # is the same sanitised username the writer uses.
+    log_dir = Path(settings.LOGS_DIR) / "user_logs"
+    if log_dir.is_dir():
+        for path in sorted(log_dir.glob("*.log")):
+            username = path.stem
+            if username and username not in seen:
+                seen.add(username)
+                users.append({
+                    "username": username,
+                    "employee_name": "",
+                    "role": "",
+                })
+    return users
+
+
+def _safe_log_username(username):
+    return re.sub(r"[^a-zA-Z0-9_.-]+", "_", str(username).strip()).strip("_.")
+
+
+def _read_user_log(username, limit=200):
+    """Return (lines, source) for one user's log, newest last."""
+    safe_name = _safe_log_username(username)
+    if not safe_name:
+        return [], "none"
+
+    log_path = Path(settings.LOGS_DIR) / "user_logs" / f"{safe_name}.log"
+    lines = []
+    if log_path.is_file():
+        try:
+            with open(log_path, "r", encoding="utf-8", errors="replace") as handle:
+                lines = [
+                    line.rstrip("\r\n")
+                    for line in deque(handle, maxlen=max(1, int(limit)))
+                ]
+        except OSError:
+            lines = []
+
+    if lines:
+        return lines, "file"
+
+    # Fall back to the persisted TaskLog rows when the per-user file is gone.
+    try:
+        rows = list(
+            TaskLog.objects.using("default")
+            .filter(run__triggered_by__username=username)
+            .order_by("-created_at")[: max(1, int(limit))]
+        )
+    except Exception:
+        rows = []
+
+    for row in reversed(rows):
+        created = (
+            row.created_at.strftime("%Y-%m-%d %H:%M:%S")
+            if row.created_at else ""
+        )
+        lines.append(f"{created} [{username}] {row.message}")
+    return lines, ("database" if lines else "none")
+
+
+def _admin_dashboard_snapshot(request):
+    """One operational snapshot, shared by the page render and the JSON API."""
+    night = None
+    raw_date = request.GET.get("date", "").strip()
+    if raw_date:
+        try:
+            night = parser.parse(raw_date).date()
+        except (ValueError, TypeError):
+            night = None
+    if night is None:
+        night = SelectedDateTable.objects.using("default").filter(
+            is_active=True
+        ).aggregate(latest=Max("execution_date"))["latest"]
+    if night is None:
+        night = CRWiseStatus.objects.using("default").filter(
+            is_active=True
+        ).aggregate(latest=Max("execution_date"))["latest"]
+
+    total_crs = 0
+    planned_crs = 0
+    if night is not None:
+        planning_values = SelectedDateTable.objects.using("default").filter(
+            execution_date=night, is_active=True
+        ).values_list("planning_status", flat=True)
+        planning = [str(value or "").strip().lower() for value in planning_values]
+        total_crs = len(planning)
+        planned_crs = sum(1 for value in planning if value == "planned")
+
+    status_rows = []
+    if night is not None:
+        status_rows = list(
+            CRWiseStatus.objects.using("default").filter(
+                execution_date=night, is_active=True
+            ).values("region", *[key for key, _ in ADMIN_TASK_HEALTH_COLUMNS])
+        )
+
+    health = {
+        key: {"success": 0, "failed": 0, "pending": 0}
+        for key, _ in ADMIN_TASK_HEALTH_COLUMNS
+    }
+    region_counts = {region: 0 for region in ADMIN_REGION_KEYS}
+    region_health = {
+        region: {
+            key: {"success": 0, "failed": 0, "pending": 0}
+            for key, _ in ADMIN_TASK_HEALTH_COLUMNS
+        }
+        for region in ADMIN_REGION_KEYS
+    }
+    for row in status_rows:
+        region = str(row.get("region") or "").strip().lower()
+        if region in region_counts:
+            region_counts[region] += 1
+        for key, _ in ADMIN_TASK_HEALTH_COLUMNS:
+            bucket = _classify_cr_status(row.get(key))
+            health[key][bucket] += 1
+            if region in region_health:
+                region_health[region][key][bucket] += 1
+
+    _purge_expired_region_locks()
+    lock_map = {}
+    for row in RegionLock.objects.using("default").values(
+        "region",
+        "locked_by__username",
+        "locked_by__employee_name",
+        "expires_at",
+    ):
+        region = str(row.get("region") or "").strip().lower()
+        holder = (
+            row.get("locked_by__employee_name")
+            or row.get("locked_by__username")
+            or "another user"
+        )
+        lock_map[region] = {
+            "locked_by": holder,
+            "expires_at": row.get("expires_at"),
+        }
+
+    regions = [
+        {
+            "region": region,
+            "label": region.capitalize(),
+            "total": region_counts[region],
+            "locked_by": lock_map.get(region, {}).get("locked_by", ""),
+            "tasks": [
+                {"key": key, "label": label, **region_health[region][key]}
+                for key, label in ADMIN_TASK_HEALTH_COLUMNS
+            ],
+        }
+        for region in ADMIN_REGION_KEYS
+    ]
+
+    task_health = [
+        {"key": key, "label": label, **health[key]}
+        for key, label in ADMIN_TASK_HEALTH_COLUMNS
+    ]
+
+    active_runs = []
+    for ctx in RUN_REGISTRY.all_contexts():
+        if ctx.get("status") not in ACTIVE_RUN_STATUSES:
+            continue
+        task = _task_by_id(ctx.get("task_id"))
+        active_runs.append({
+            "task_name": task["name"] if task else f"Task {ctx.get('task_id')}",
+            "username": ctx.get("username") or "unknown",
+            "status": ctx.get("status", "Running"),
+        })
+    active_runs.sort(key=lambda run: run["task_name"])
+
+    recent_rows = TaskRun.objects.using("default").values(
+        "id",
+        "task__name",
+        "triggered_by__username",
+        "status",
+        "completed_at",
+    ).order_by("-started_at")[:8]
+    recent_runs = [
+        {
+            "id": row["id"],
+            "task": row.get("task__name") or "—",
+            "user": row.get("triggered_by__username") or "—",
+            "status": row["status"],
+            "completed_at": (
+                row["completed_at"].strftime("%d %b %H:%M")
+                if row["completed_at"] else ""
+            ),
+        }
+        for row in recent_rows
+    ]
+
+    role_rows = UserManagement.objects.using("default").filter(
+        is_active=True
+    ).values("role").annotate(total=Count("id")).order_by("role")
+    users_by_role = [
+        {"role": row["role"] or "Unassigned", "count": row["total"]}
+        for row in role_rows
+    ]
+
+    return {
+        "night": night.isoformat() if night else "",
+        "total_crs": total_crs,
+        "planned_crs": planned_crs,
+        "regions": regions,
+        "task_health": task_health,
+        "locks": [
+            {
+                "region": region,
+                "locked_by": info["locked_by"],
+                "expires_at": (
+                    info["expires_at"].strftime("%H:%M:%S")
+                    if info["expires_at"] else ""
+                ),
+            }
+            for region, info in sorted(lock_map.items())
+        ],
+        "active_runs": active_runs,
+        "recent_runs": recent_runs,
+        "users_by_role": users_by_role,
+        "users": _admin_user_options(),
+    }
+
+
+@login_required(login_url="login")
+def admin_dashboard_view(request):
+    """Operations dashboard at /admin/ (staff only)."""
+    if not request.user.is_staff:
+        return redirect("cr_planning")
+    ctx = _common_context(request)
+    ctx["selected_option"] = "admin"
+    ctx["admin_snapshot"] = _admin_dashboard_snapshot(request)
+    return render(request, "dashboard/admin_dashboard.html", ctx)
+
+
+@require_GET
+@login_required(login_url="login")
+def admin_dashboard_data(request):
+    """Live snapshot for the admin dashboard's 10-second polling."""
+    if not request.user.is_staff:
+        return JsonResponse(
+            {"ok": False, "message": "Staff access required."}, status=403
+        )
+    return JsonResponse({"ok": True, "snapshot": _admin_dashboard_snapshot(request)})
+
+
+@require_GET
+@login_required(login_url="login")
+def admin_user_logs(request):
+    """Return the tail of one user's task log for the admin dashboard."""
+    if not request.user.is_staff:
+        return JsonResponse(
+            {"ok": False, "message": "Staff access required."}, status=403
+        )
+
+    username = request.GET.get("username", "").strip()
+    if not username:
+        return JsonResponse(
+            {"ok": False, "message": "Select a user first."}, status=400
+        )
+
+    try:
+        limit = int(request.GET.get("limit", 200))
+    except (TypeError, ValueError):
+        limit = 200
+    limit = min(max(limit, 1), 1000)
+
+    lines, source = _read_user_log(username, limit)
+    return JsonResponse({
+        "ok": True,
+        "username": username,
+        "source": source,
+        "lines": lines,
+    })
 
 
 # ────────────────────────────────────────────────────────────────

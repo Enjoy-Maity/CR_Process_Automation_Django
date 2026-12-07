@@ -1,0 +1,927 @@
+{% extends "dashboard/base_main.html" %}
+{% load static %}
+
+{% block body_class %}admin-page{% endblock %}
+{% block top_nav %}{% endblock %}
+{% block footer %}{% endblock %}
+
+{% block main_content %}
+{{ admin_snapshot|json_script:"admin-dash-data" }}
+
+<style>
+    .admin-dash {
+        width: 100%;
+        max-width: 1220px;
+        margin: 0 auto;
+        padding: 24px;
+        box-sizing: border-box;
+    }
+
+    /* Headline strip: one plain line, the primary action on the right. */
+    .admin-dash-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 20px;
+    }
+
+    .admin-dash-head h2 {
+        margin: 0 0 6px;
+        color: var(--text);
+        font-size: 24px;
+        font-weight: 700;
+        letter-spacing: -0.2px;
+    }
+
+    .admin-dash-nightline {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 10px;
+        margin: 0;
+        color: var(--muted);
+        font-size: 15px;
+    }
+
+    .admin-dash-nightline strong {
+        color: var(--text);
+        font-size: 17px;
+        font-weight: 700;
+    }
+
+    .admin-dash-controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+    }
+
+    .admin-dash-dateform {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .admin-dash-dateform label {
+        color: var(--text);
+        font-size: 13px;
+        font-weight: 700;
+    }
+
+    .admin-dash-dateform input {
+        min-height: 34px;
+        padding: 5px 8px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--surface);
+        color: var(--text);
+        font: inherit;
+        font-size: 13px;
+    }
+
+    /* Region board: one joined surface, four cells split by dividers. */
+    .admin-dash-board {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--surface);
+        overflow: hidden;
+    }
+
+    .admin-dash-region {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+        min-width: 0;
+        min-height: 148px;
+        padding: 14px 16px 16px;
+    }
+
+    .admin-dash-region + .admin-dash-region {
+        border-left: 1px solid var(--border);
+    }
+
+    .admin-dash-region-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+    }
+
+    .admin-dash-region-name {
+        color: var(--text);
+        font-size: 15px;
+        font-weight: 700;
+    }
+
+    .admin-dash-region-count {
+        color: var(--muted);
+        font-size: 13px;
+        white-space: nowrap;
+    }
+
+    .admin-dash-lock {
+        color: var(--warning);
+        font-size: 12.5px;
+        font-weight: 600;
+    }
+
+    .admin-dash-taskrow {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .admin-dash-taskname {
+        flex: 0 0 72px;
+        color: var(--muted);
+        font-size: 12.5px;
+    }
+
+    .admin-dash-track {
+        flex: 1;
+        display: flex;
+        height: 6px;
+        border-radius: 3px;
+        overflow: hidden;
+        background: color-mix(in srgb, var(--muted) 22%, transparent);
+    }
+
+    .admin-dash-track.big {
+        height: 10px;
+        border-radius: 5px;
+    }
+
+    .admin-dash-seg {
+        height: 100%;
+    }
+
+    .admin-dash-seg.ok { background: var(--success); }
+    .admin-dash-seg.bad { background: var(--danger); }
+    .admin-dash-seg.wait { background: color-mix(in srgb, var(--muted) 45%, transparent); }
+
+    @media (prefers-reduced-motion: no-preference) {
+        .admin-dash-seg {
+            transition: width 0.45s ease;
+        }
+    }
+
+    .admin-dash-legend {
+        margin: 8px 0 0;
+        color: var(--muted);
+        font-size: 12.5px;
+    }
+
+    /* Task health (wide) and live state (narrow) in one asymmetric pair.
+     * Each pane hugs its own content instead of stretching to the tallest. */
+    .admin-dash-split {
+        display: grid;
+        grid-template-columns: 1.9fr 1fr;
+        align-items: start;
+        gap: 20px;
+        margin-top: 20px;
+    }
+
+    .admin-dash-split h3 {
+        margin: 0 0 8px;
+        color: var(--text);
+        font-size: 13px;
+        font-weight: 700;
+    }
+
+    .admin-dash-health,
+    .admin-dash-live {
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--surface-2);
+        padding: 14px 16px;
+    }
+
+    .admin-dash-healthrow {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 8px 0;
+        border-bottom: 1px solid var(--border);
+    }
+
+    .admin-dash-healthrow:last-child {
+        border-bottom: 0;
+        padding-bottom: 0;
+    }
+
+    .admin-dash-healthrow:first-of-type {
+        padding-top: 0;
+    }
+
+    .admin-dash-healthname {
+        flex: 0 0 168px;
+        color: var(--text);
+        font-size: 13.5px;
+        font-weight: 600;
+    }
+
+    .admin-dash-healthnums {
+        color: var(--muted);
+        font-size: 12.5px;
+        white-space: nowrap;
+    }
+
+    .admin-dash-liverow {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 6px 0;
+        border-bottom: 1px solid var(--border);
+        color: var(--text);
+        font-size: 13px;
+    }
+
+    .admin-dash-liverow:last-child {
+        border-bottom: 0;
+    }
+
+    .admin-dash-livesub {
+        color: var(--muted);
+        font-size: 12.5px;
+    }
+
+    .admin-dash-status {
+        font-weight: 700;
+        white-space: nowrap;
+    }
+
+    .admin-dash-status.ok { color: var(--success); }
+    .admin-dash-status.bad { color: var(--danger); }
+    .admin-dash-status.wait { color: var(--warning); }
+
+    .admin-dash-empty {
+        padding: 6px 0;
+        color: var(--muted);
+        font-size: 13px;
+    }
+
+    .admin-dash-livelabel {
+        margin: 10px 0 2px;
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 700;
+    }
+
+    .admin-dash-livelabel:first-child {
+        margin-top: 0;
+    }
+
+    /* Recent runs reuses the global task-table styles. */
+    .admin-dash-runs {
+        margin-top: 20px;
+    }
+
+    .admin-dash-runs h3 {
+        margin: 0 0 8px;
+        color: var(--text);
+        font-size: 13px;
+        font-weight: 700;
+    }
+
+    /* The shared .data-panel-scroll fixes the height at 420px; the dashboard
+     * table should size to its rows and only scroll past a few runs. */
+    .admin-dash-runs-scroll {
+        height: auto;
+        max-height: 280px;
+    }
+
+    .admin-dash-runstatus {
+        font-weight: 700;
+    }
+
+    .admin-dash-runstatus.ok { color: var(--success); }
+    .admin-dash-runstatus.bad { color: var(--danger); }
+    .admin-dash-runstatus.wait { color: var(--warning); }
+
+    /* Any plain anchor inside the dashboard follows the admin palette instead
+     * of the browser's default blue. Button-like anchors keep their own
+     * .action-btn role colours. */
+    .admin-dash a:not(.action-btn) {
+        color: var(--primary);
+        font-weight: 600;
+        text-decoration: none;
+    }
+
+    .admin-dash a:not(.action-btn):hover,
+    .admin-dash a:not(.action-btn):focus-visible {
+        text-decoration: underline;
+        text-underline-offset: 3px;
+    }
+
+    .admin-dash a:focus-visible,
+    .admin-dash button:focus-visible,
+    .admin-dash select:focus-visible,
+    .admin-dash input:focus-visible {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: 2px;
+    }
+
+    /* User logs: pick an account, then read the tail of its task log. */
+    .admin-dash-logs {
+        margin-top: 20px;
+    }
+
+    .admin-dash-logs-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px 16px;
+        margin-bottom: 8px;
+    }
+
+    .admin-dash-logs-head h3 {
+        margin: 0;
+        color: var(--text);
+        font-size: 13px;
+        font-weight: 700;
+    }
+
+    .admin-dash-logs-controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .admin-dash-logs-controls label {
+        color: var(--text);
+        font-size: 13px;
+        font-weight: 700;
+    }
+
+    .admin-dash-logs-controls select {
+        min-height: 34px;
+        max-width: 260px;
+        padding: 5px 8px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--surface);
+        color: var(--text);
+        font: inherit;
+        font-size: 13px;
+    }
+
+    .admin-dash-log-source {
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 600;
+    }
+
+    .admin-dash-logview {
+        min-height: 140px;
+        max-height: 340px;
+        overflow: auto;
+        padding: 10px 12px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--surface-2);
+        color: var(--text);
+        font-family: var(--font-data);
+        font-size: 12px;
+        line-height: 1.55;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
+    .admin-dash-logview .admin-dash-empty {
+        margin: 0;
+        font-family: var(--font-ui);
+        font-size: 13px;
+    }
+
+    .admin-dash-logline {
+        padding: 1px 0;
+    }
+
+    .admin-dash-logline:nth-child(odd) {
+        background: color-mix(in srgb, var(--muted) 6%, transparent);
+    }
+
+    @media (max-width: 980px) {
+        .admin-dash-board {
+            grid-template-columns: repeat(2, 1fr);
+        }
+
+        .admin-dash-region:nth-child(3) {
+            border-left: 0;
+        }
+
+        .admin-dash-region:nth-child(-n+2) {
+            border-bottom: 1px solid var(--border);
+        }
+
+        .admin-dash-split {
+            grid-template-columns: 1fr;
+        }
+    }
+
+    @media (max-width: 560px) {
+        .admin-dash {
+            padding: 16px;
+        }
+
+        .admin-dash-board {
+            grid-template-columns: 1fr;
+        }
+
+        .admin-dash-region + .admin-dash-region {
+            border-left: 0;
+            border-top: 1px solid var(--border);
+        }
+
+        .admin-dash-healthname {
+            flex-basis: 130px;
+        }
+    }
+</style>
+
+<div class="admin-dash">
+    <header class="admin-dash-head">
+        <div>
+            <h2>Admin</h2>
+            <p class="admin-dash-nightline">
+                <strong id="admin-dash-night">No night selected</strong>
+                <span id="admin-dash-crline">No CR data yet.</span>
+            </p>
+        </div>
+        <div class="admin-dash-controls">
+            <form id="admin-dash-date-form" class="admin-dash-dateform">
+                <label for="admin-dash-date">Night</label>
+                <input type="date" id="admin-dash-date" name="date">
+                <button type="submit" class="action-btn compact-btn apply-filter-btn">Show</button>
+            </form>
+            <a class="action-btn compact-btn apply-filter-btn" href="/admin/models/">Manage data</a>
+        </div>
+    </header>
+
+    <section class="admin-dash-board" id="admin-dash-board" aria-label="Regions tonight"></section>
+    <p class="admin-dash-legend">Bar colours: green success, red failed, grey pending.</p>
+
+    <div class="admin-dash-split">
+        <section class="admin-dash-health" aria-label="Task health">
+            <h3>Task health</h3>
+            <div id="admin-dash-health"></div>
+        </section>
+        <aside class="admin-dash-live" aria-label="Live now" aria-live="polite">
+            <h3>Live now</h3>
+            <div id="admin-dash-live"></div>
+        </aside>
+    </div>
+
+    <section class="admin-dash-runs" aria-label="Recent automation runs">
+        <h3>Recent runs</h3>
+        <div class="data-panel">
+            <div class="table-wrap compact-table-wrap data-panel-scroll admin-dash-runs-scroll">
+                <table class="task-table compact-task-table ultra-compact-task-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Task</th>
+                            <th scope="col">User</th>
+                            <th scope="col">Status</th>
+                            <th scope="col">Finished</th>
+                        </tr>
+                    </thead>
+                    <tbody id="admin-dash-runs"></tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <section class="admin-dash-logs" aria-label="User logs">
+        <div class="admin-dash-logs-head">
+            <h3>User logs</h3>
+            <div class="admin-dash-logs-controls">
+                <label for="admin-dash-log-user">User</label>
+                <select id="admin-dash-log-user">
+                    <option value="">Select a user</option>
+                </select>
+                <button type="button" class="action-btn compact-btn apply-filter-btn" id="admin-dash-log-refresh">Refresh</button>
+                <span class="admin-dash-log-source" id="admin-dash-log-source"></span>
+            </div>
+        </div>
+        <div class="admin-dash-logview" id="admin-dash-logview" role="log" aria-live="off">
+            <p class="admin-dash-empty">Choose a user to view their task log.</p>
+        </div>
+    </section>
+</div>
+
+<script>
+    (function () {
+        "use strict";
+
+        var snapshot = JSON.parse(
+            document.getElementById("admin-dash-data").textContent
+        );
+
+        var boardEl = document.getElementById("admin-dash-board");
+        var healthEl = document.getElementById("admin-dash-health");
+        var liveEl = document.getElementById("admin-dash-live");
+        var runsEl = document.getElementById("admin-dash-runs");
+        var nightEl = document.getElementById("admin-dash-night");
+        var crlineEl = document.getElementById("admin-dash-crline");
+        var dateInput = document.getElementById("admin-dash-date");
+        var logUserSelect = document.getElementById("admin-dash-log-user");
+        var logRefreshBtn = document.getElementById("admin-dash-log-refresh");
+        var logViewEl = document.getElementById("admin-dash-logview");
+        var logSourceEl = document.getElementById("admin-dash-log-source");
+        var lastLogSignature = "";
+        var logRequestSeq = 0;
+
+        var REGION_TASK_SHORT = {
+            "CR_Hygiene_Checks": "Hygiene",
+            "Install_Test_Plan_Downloads": "Plans",
+            "MOP_Attachment": "MOP",
+            "CR_Approvals": "Approvals"
+        };
+
+        var RUN_STATUS_CLASS = {
+            "Successful": "ok",
+            "Unsuccessful": "bad",
+            "Running": "wait",
+            "Queued": "wait"
+        };
+
+        function el(tag, className, text) {
+            var node = document.createElement(tag);
+            if (className) node.className = className;
+            if (text !== undefined && text !== null) node.textContent = text;
+            return node;
+        }
+
+        function pct(count, total) {
+            return total ? Math.round((count * 100) / total) : 0;
+        }
+
+        function taskBar(task, big) {
+            var track = el("span", "admin-dash-track" + (big ? " big" : ""));
+            var total = task.success + task.failed + task.pending;
+            [
+                ["ok", "success"],
+                ["bad", "failed"],
+                ["wait", "pending"]
+            ].forEach(function (pair) {
+                var seg = el("span", "admin-dash-seg " + pair[0]);
+                seg.dataset.width = pct(task[pair[1]], total) + "%";
+                track.appendChild(seg);
+            });
+            return track;
+        }
+
+        function applyBarWidths() {
+            document.querySelectorAll(
+                ".admin-dash-seg[data-width]"
+            ).forEach(function (seg) {
+                seg.style.width = seg.dataset.width;
+            });
+        }
+
+        function zeroBarWidths() {
+            document.querySelectorAll(
+                ".admin-dash-seg[data-width]"
+            ).forEach(function (seg) {
+                seg.style.width = "0%";
+            });
+        }
+
+        function formatNight(iso) {
+            if (!iso) return "";
+            var parts = iso.split("-");
+            if (parts.length !== 3) return iso;
+            var months = [
+                "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+            ];
+            var day = parseInt(parts[2], 10);
+            return day + " " + months[parseInt(parts[1], 10) - 1] + " " + parts[0];
+        }
+
+        function renderHeadline() {
+            if (snapshot.night) {
+                nightEl.textContent = "Night of " + formatNight(snapshot.night);
+                crlineEl.textContent =
+                    snapshot.total_crs + " CRs, " +
+                    snapshot.planned_crs + " planned";
+            } else {
+                nightEl.textContent = "No night selected";
+                crlineEl.textContent = "No CR data yet.";
+            }
+            if (snapshot.night && !dateInput.value) {
+                dateInput.value = snapshot.night;
+            }
+        }
+
+        function renderBoard() {
+            boardEl.replaceChildren();
+            snapshot.regions.forEach(function (region) {
+                var cell = el("section", "admin-dash-region");
+                cell.setAttribute("aria-label", region.label);
+
+                var head = el("div", "admin-dash-region-head");
+                head.appendChild(el("span", "admin-dash-region-name", region.label));
+                head.appendChild(
+                    el("span", "admin-dash-region-count", region.total + " CRs")
+                );
+                cell.appendChild(head);
+
+                if (region.locked_by) {
+                    cell.appendChild(
+                        el("span", "admin-dash-lock", "In use by " + region.locked_by)
+                    );
+                }
+
+                region.tasks.forEach(function (task) {
+                    var row = el("div", "admin-dash-taskrow");
+                    row.setAttribute("role", "group");
+                    row.setAttribute(
+                        "aria-label",
+                        task.label + ": " + task.success + " success, " +
+                        task.failed + " failed, " + task.pending + " pending"
+                    );
+                    row.title = task.label + ": " + task.success + " ok, " +
+                        task.failed + " failed, " + task.pending + " pending";
+                    row.appendChild(
+                        el("span", "admin-dash-taskname",
+                           REGION_TASK_SHORT[task.key] || task.label)
+                    );
+                    row.appendChild(taskBar(task, false));
+                    cell.appendChild(row);
+                });
+
+                boardEl.appendChild(cell);
+            });
+        }
+
+        function renderHealth() {
+            healthEl.replaceChildren();
+            snapshot.task_health.forEach(function (task) {
+                var row = el("div", "admin-dash-healthrow");
+                row.appendChild(el("span", "admin-dash-healthname", task.label));
+                row.appendChild(taskBar(task, true));
+                row.appendChild(el(
+                    "span",
+                    "admin-dash-healthnums",
+                    task.success + " ok, " + task.failed + " failed, " +
+                    task.pending + " pending"
+                ));
+                healthEl.appendChild(row);
+            });
+        }
+
+        function renderLive() {
+            liveEl.replaceChildren();
+
+            liveEl.appendChild(el("p", "admin-dash-livelabel", "Runs"));
+            if (snapshot.active_runs.length) {
+                snapshot.active_runs.forEach(function (run) {
+                    var row = el("div", "admin-dash-liverow");
+                    var who = el("span");
+                    who.appendChild(el("strong", null, run.username));
+                    who.appendChild(document.createTextNode(" " + run.task_name));
+                    row.appendChild(who);
+                    row.appendChild(el(
+                        "span",
+                        "admin-dash-status " + (RUN_STATUS_CLASS[run.status] || "wait"),
+                        run.status
+                    ));
+                    liveEl.appendChild(row);
+                });
+            } else {
+                liveEl.appendChild(el("p", "admin-dash-empty", "No active runs."));
+            }
+
+            liveEl.appendChild(el("p", "admin-dash-livelabel", "Region locks"));
+            if (snapshot.locks.length) {
+                snapshot.locks.forEach(function (lock) {
+                    var row = el("div", "admin-dash-liverow");
+                    var who = el("span");
+                    who.appendChild(el("strong", null, lock.region));
+                    who.appendChild(
+                        document.createTextNode(" in use by " + lock.locked_by)
+                    );
+                    row.appendChild(who);
+                    if (lock.expires_at) {
+                        row.appendChild(
+                            el("span", "admin-dash-livesub", "until " + lock.expires_at)
+                        );
+                    }
+                    liveEl.appendChild(row);
+                });
+            } else {
+                liveEl.appendChild(el("p", "admin-dash-empty", "No locks held."));
+            }
+
+            liveEl.appendChild(el("p", "admin-dash-livelabel", "Users"));
+            if (snapshot.users_by_role.length) {
+                var line = el("p", "admin-dash-empty");
+                line.textContent = snapshot.users_by_role.map(function (entry) {
+                    return entry.count + " " + entry.role;
+                }).join(", ");
+                liveEl.appendChild(line);
+            } else {
+                liveEl.appendChild(el("p", "admin-dash-empty", "No active users."));
+            }
+        }
+
+        function renderRuns() {
+            runsEl.replaceChildren();
+            if (!snapshot.recent_runs.length) {
+                var row = el("tr");
+                var cell = el(
+                    "td",
+                    "region-cr-empty-cell",
+                    "No automation runs recorded yet."
+                );
+                cell.colSpan = 4;
+                row.appendChild(cell);
+                runsEl.appendChild(row);
+                return;
+            }
+            snapshot.recent_runs.forEach(function (run) {
+                var row = el("tr");
+                row.appendChild(el("td", null, run.task));
+                row.appendChild(el("td", null, run.user));
+                row.appendChild(el(
+                    "td",
+                    "admin-dash-runstatus " + (RUN_STATUS_CLASS[run.status] || "wait"),
+                    run.status
+                ));
+                row.appendChild(el("td", null, run.completed_at || "—"));
+                runsEl.appendChild(row);
+            });
+        }
+
+        function renderUserOptions() {
+            var current = logUserSelect.value;
+            logUserSelect.replaceChildren();
+            var placeholder = el("option", null, "Select a user");
+            placeholder.value = "";
+            logUserSelect.appendChild(placeholder);
+            (snapshot.users || []).forEach(function (user) {
+                var label = user.employee_name
+                    ? user.employee_name + " (" + user.username + ")"
+                    : user.username;
+                if (user.role) label += " - " + user.role;
+                var option = el("option", null, label);
+                option.value = user.username;
+                logUserSelect.appendChild(option);
+            });
+            if (current) logUserSelect.value = current;
+        }
+
+        function showLogMessage(message) {
+            logViewEl.replaceChildren(el("p", "admin-dash-empty", message));
+            if (logSourceEl) logSourceEl.textContent = "";
+        }
+
+        function loadUserLogs() {
+            var username = logUserSelect.value;
+            if (!username) {
+                lastLogSignature = "";
+                showLogMessage("Choose a user to view their task log.");
+                return;
+            }
+
+            var seq = ++logRequestSeq;
+            var params = new URLSearchParams({
+                username: username,
+                limit: "300"
+            });
+            fetch("/api/admin/user-logs/?" + params.toString(), {
+                headers: { "X-Requested-With": "XMLHttpRequest" }
+            })
+                .then(function (response) { return response.json(); })
+                .then(function (data) {
+                    if (seq !== logRequestSeq) return; // a newer request won
+                    if (!data || !data.ok) {
+                        showLogMessage(
+                            (data && data.message) ||
+                            "Could not load this user's log."
+                        );
+                        return;
+                    }
+
+                    var lines = data.lines || [];
+                    var signature = username + "|" + (data.source || "") +
+                        "|" + lines.join("\n");
+                    if (signature === lastLogSignature) return;
+                    lastLogSignature = signature;
+
+                    logViewEl.replaceChildren();
+                    if (!lines.length) {
+                        logViewEl.appendChild(el(
+                            "p",
+                            "admin-dash-empty",
+                            "No log lines recorded for this user yet."
+                        ));
+                    } else {
+                        lines.forEach(function (line) {
+                            logViewEl.appendChild(
+                                el("div", "admin-dash-logline", line)
+                            );
+                        });
+                        logViewEl.scrollTop = logViewEl.scrollHeight;
+                    }
+                    if (logSourceEl) {
+                        logSourceEl.textContent =
+                            data.source === "file"
+                                ? "Live log file"
+                                : data.source === "database"
+                                    ? "Saved run history"
+                                    : "";
+                    }
+                })
+                .catch(function () {
+                    if (seq !== logRequestSeq) return;
+                    showLogMessage("Could not load this user's log.");
+                });
+        }
+
+        var lastSignatures = {};
+
+        // Re-render a section only when its data changed. The 10-second poll
+        // then causes no DOM churn, no bar re-animation, and no repeated
+        // aria-live announcements while nothing moved.
+        function renderIfChanged(key, data, renderer) {
+            var signature = JSON.stringify(data);
+            if (lastSignatures[key] === signature) return;
+            lastSignatures[key] = signature;
+            renderer();
+        }
+
+        function renderAll() {
+            renderIfChanged(
+                "headline",
+                [snapshot.night, snapshot.total_crs, snapshot.planned_crs],
+                renderHeadline
+            );
+            renderIfChanged("board", snapshot.regions, renderBoard);
+            renderIfChanged("health", snapshot.task_health, renderHealth);
+            renderIfChanged(
+                "live",
+                [snapshot.active_runs, snapshot.locks, snapshot.users_by_role],
+                renderLive
+            );
+            renderIfChanged("runs", snapshot.recent_runs, renderRuns);
+            renderIfChanged("users", snapshot.users, renderUserOptions);
+        }
+
+        function firstPaint() {
+            renderAll();
+            var reduceMotion = window.matchMedia &&
+                window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            if (reduceMotion) {
+                applyBarWidths();
+                return;
+            }
+            // One orchestrated moment: the board fills from empty on load.
+            zeroBarWidths();
+            requestAnimationFrame(function () {
+                requestAnimationFrame(applyBarWidths);
+            });
+        }
+
+        function refresh() {
+            var params = new URLSearchParams();
+            if (dateInput.value) params.set("date", dateInput.value);
+            fetch("/api/admin/dashboard-data/?" + params.toString(), {
+                headers: { "X-Requested-With": "XMLHttpRequest" }
+            })
+                .then(function (response) { return response.json(); })
+                .then(function (data) {
+                    if (data && data.ok && data.snapshot) {
+                        snapshot = data.snapshot;
+                        renderAll();
+                        applyBarWidths();
+                        if (logUserSelect.value) loadUserLogs();
+                    }
+                })
+                .catch(function () { /* poll failures are non-fatal */ });
+        }
+
+        document.getElementById("admin-dash-date-form").addEventListener(
+            "submit",
+            function (event) {
+                event.preventDefault();
+                refresh();
+            }
+        );
+
+        logUserSelect.addEventListener("change", loadUserLogs);
+        logRefreshBtn.addEventListener("click", loadUserLogs);
+
+        firstPaint();
+        setInterval(refresh, 10000);
+    })();
+</script>
+{% endblock %}

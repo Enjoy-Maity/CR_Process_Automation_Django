@@ -1,5 +1,7 @@
 import os
+import shutil
 import traceback
+import zipfile
 import pandas as pd
 import numpy as np
 import dateutil.parser as dp
@@ -200,10 +202,65 @@ CR_HYGIENE_SUMMARY_COLUMNS = [
 ]
 
 
+def _planning_workbook_path(date_, region):
+    return str(
+        format_env_path(
+            "PLANNING_SHEET_DOWNLOAD_FOLDER",
+            task_date_label(2, date_),
+            region,
+        )
+        / os.getenv("PLANNING_SHEET_WORKBOOK_NAME")
+    )
+
+
+def _open_summary_writer(path: str):
+    """Open the per-region status workbook, replacing a corrupt leftover file.
+
+    A run that fails between opening the writer and closing it can leave a
+    zero-byte/invalid xlsx behind. Pandas would then raise ``BadZipFile`` on
+    the next append, so an unreadable file is moved aside and a fresh workbook
+    is created instead of failing the whole task.
+    """
+    if os.path.exists(path):
+        if zipfile.is_zipfile(path):
+            return pd.ExcelWriter(
+                path,
+                engine="openpyxl",
+                mode="a",
+                if_sheet_exists="replace",
+            )
+        try:
+            corrupt_path = (
+                f"{path}.corrupt-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+            )
+            os.replace(path, corrupt_path)
+        except OSError:
+            os.remove(path)
+    return pd.ExcelWriter(path, engine="openpyxl", mode="w")
+
+
 def validation_summary_writer_and_planning_sheet_updater(filtered_df: pd.DataFrame, logs: list, date_: datetime, regions=None) -> list:
     """Write one status file per selected region, holding only that region's CRs."""
     region_list = selected_region_names(regions) or [DEFAULT_REGION]
     region_column = "Region" if "Region" in filtered_df.columns else None
+
+    workbooks = {
+        region: _planning_workbook_path(date_, region)
+        for region in region_list
+    }
+    # Task 1 writes the planning sheet in the primary region folder. If a
+    # selected region has no copy yet (an older run, or a task 1 run that only
+    # covered the primary region), reuse the first readable copy rather than
+    # failing on a missing/corrupt workbook.
+    source_workbook = next(
+        (
+            path
+            for path in workbooks.values()
+            if os.path.isfile(path) and zipfile.is_zipfile(path)
+        ),
+        None,
+    )
+
     for region in region_list:
         if region_column:
             sub_df = filtered_df.loc[
@@ -215,36 +272,39 @@ def validation_summary_writer_and_planning_sheet_updater(filtered_df: pd.DataFra
             ]
         else:
             sub_df = filtered_df
-        workbook = str(
-            format_env_path(
-                "PLANNING_SHEET_DOWNLOAD_FOLDER",
-                task_date_label(2, date_),
-                region,
-            )
-            / os.getenv("PLANNING_SHEET_WORKBOOK_NAME")
-        )
+
+        workbook = workbooks[region]
+        if not (os.path.isfile(workbook) and zipfile.is_zipfile(workbook)):
+            if source_workbook and os.path.abspath(source_workbook) != os.path.abspath(workbook):
+                os.makedirs(os.path.dirname(workbook), exist_ok=True)
+                with file_lock(workbook):
+                    shutil.copy2(source_workbook, workbook)
+                logs.append(
+                    f"Planning sheet for {region} was missing; reused the copy "
+                    f"from {os.path.dirname(source_workbook)}."
+                )
+            else:
+                logs.append(
+                    f"Planning sheet for {region} was not found; the status file "
+                    "will be written without planning-sheet updates."
+                )
+
         with file_lock(workbook):
             logs = _validation_summary_writer_and_planning_sheet_updater_locked(
-                sub_df, logs, date_, region
+                sub_df, logs, date_, region, workbook=workbook
             )
     return logs
 
 
-def _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df: pd.DataFrame, logs: list, date_: datetime, region=None) -> list:
+def _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df: pd.DataFrame, logs: list, date_: datetime, region=None, workbook=None) -> list:
     global interdomain_kpi_activity_name_interdomain_kpi_required_check_dictionary
     global cr_itsm_details_dictionary
     global work_details_cr_hygiene_dictionary
     global cr_to_circle_checker_dictionary
     global nodes_count_remarks_dictionary
     
-    workbook = str(
-        format_env_path(
-            "PLANNING_SHEET_DOWNLOAD_FOLDER",
-            task_date_label(2, date_),
-            region,
-        )
-        / os.getenv("PLANNING_SHEET_WORKBOOK_NAME")
-    )
+    if workbook is None:
+        workbook = _planning_workbook_path(date_, region)
     summary_excel_file_path = str(
         format_env_path("CR_HYGIENE_CHECKS_FILE", task_date_label(2, date_), region)
     )
@@ -257,22 +317,18 @@ def _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df: pd
     sheet_name = "Non_BPMS_CR_Hygiene_Checks"
 
     dictionary_for_df = defaultdict(list)
-    
-    if os.path.exists(summary_excel_file_path):
-        excel_file = pd.ExcelWriter(
-            summary_excel_file_path,
-            engine="openpyxl",
-            mode="a",
-            if_sheet_exists="replace",
-        )
+    planning_available = (
+        os.path.isfile(workbook) and zipfile.is_zipfile(workbook)
+    )
 
-    else:
-        excel_file = pd.ExcelWriter(
-            summary_excel_file_path, engine="openpyxl", mode="w"
-        )
-        
     if not filtered_df.empty:
-        excel_modifier_obj = ExcelModifier(workbook, "Planning_Sheet", wrap_text=True)
+        # A missing planning sheet must not lose the status rows: the summary
+        # is still written, only the planning-sheet cell updates are skipped.
+        excel_modifier_obj = (
+            ExcelModifier(workbook, "Planning_Sheet", wrap_text=True)
+            if planning_available
+            else None
+        )
         
         activity_description_column = filtered_df.columns.get_loc("Activity Description")
         circle_column = filtered_df.columns.get_loc('Circle')
@@ -362,10 +418,11 @@ def _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df: pd
                 risk_remarks_func(temp_df.iloc[0])
             )
 
-            row, _ =excel_modifier_obj.get_cell_based_on_value("CR No", cr)
-            excel_modifier_obj.value_adder("Node Details", value=dictionary_for_df["Node Details"][-1], row=row)
-            excel_modifier_obj.value_adder("Impact", value=dictionary_for_df["Impact"][-1], row=row)
-            excel_modifier_obj.value_adder("Test Cases", value=dictionary_for_df["Test Plan Notes"][-1], row=row)
+            if excel_modifier_obj is not None:
+                row, _ = excel_modifier_obj.get_cell_based_on_value("CR No", cr)
+                excel_modifier_obj.value_adder("Node Details", value=dictionary_for_df["Node Details"][-1], row=row)
+                excel_modifier_obj.value_adder("Impact", value=dictionary_for_df["Impact"][-1], row=row)
+                excel_modifier_obj.value_adder("Test Cases", value=dictionary_for_df["Test Plan Notes"][-1], row=row)
             thread = Thread(target=cr_details_update_func, args=(
                 cr,
                 dictionary_for_df["Node Details"][-1],
@@ -382,18 +439,22 @@ def _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df: pd
             neo_thread.join()
             i += 1
         
-        excel_modifier_obj.save()
-        ed.workbook_styling(workbook)
+        if excel_modifier_obj is not None:
+            excel_modifier_obj.save()
+            ed.workbook_styling(workbook)
 
     df = pd.DataFrame(dictionary_for_df, columns=CR_HYGIENE_SUMMARY_COLUMNS)
     df = df.where(pd.notna(df), "NA")
     df = df.replace(to_replace=r"(?i)^nan$", value='NA', regex=True)
     df = df.where(df != "TempNA", "")
-    df.to_excel(excel_file, sheet_name=sheet_name, index=False)
 
-    if excel_file:
+    # Open the writer only after the planning-sheet work has succeeded, so a
+    # crash cannot leave a zero-byte workbook that breaks the next run.
+    excel_file = _open_summary_writer(summary_excel_file_path)
+    try:
+        df.to_excel(excel_file, sheet_name=sheet_name, index=False)
+    finally:
         excel_file.close()
-        del excel_file    
 
     neo_excel_modifier_obj = ExcelModifier(
         summary_excel_file_path, sheet_name, wrap_text=True

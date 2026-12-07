@@ -22,7 +22,8 @@ behaviour remain in [`TECHNICAL_BACKEND.md`](TECHNICAL_BACKEND.md) and
 | `dashboard/templates/dashboard/theme_toggle.html` | New | Accessible sun/moon toggle markup. |
 | `dashboard/static/dashboard/css/style.css` | Modified | Single stylesheet: semantic colour/space tokens for both themes, a four-role button taxonomy, modern tables, date field, NIAM surfaces. |
 | `dashboard/static/dashboard/js/dashboard.js` | Modified | Live-status classes, log-entry animation trigger, download-ready confirmation, overlay open state. |
-| `dashboard/templates/dashboard/base_main.html` | Modified | Pre-paint theme bootstrap, shared theme assets, header toggle, live-region attributes, deferred scripts, date display script. |
+| `dashboard/templates/dashboard/base_main.html` | Modified | Pre-paint theme bootstrap, shared theme assets, header toggle, live-region attributes, deferred scripts, date display script. Exposes `body_class`, `top_nav`, and `footer` blocks so a page can drop the titlebar links or bottom panels. |
+| `dashboard/templates/dashboard/admin_dashboard.html` | New | Staff operations dashboard: region board, task health, live now, recent runs, and per-user log viewer. Overrides `body_class`/`top_nav`/`footer` to hide the Home/Dashboard/Contact-us links and the Running Task / Task Log Events footer. |
 | `dashboard/templates/dashboard/login.html`, `password_form.html` | Modified | Theme bootstrap, toggle, dark login treatment, entrance motion, favicon, tokenised forms. |
 | `dashboard/templates/dashboard/home.html` | Modified | Theme-safe planning filters and status markup. |
 | `dashboard/templates/dashboard/niam_template_db.html`, `night_execution.html`, `niam_credentials.html` | Modified | Theme-token NIAM panels and wrapping notes instead of inline light colours. |
@@ -163,6 +164,20 @@ The region tabs (`North`/`West`/`East`/`South`) drive that selection from this p
   filtered to that user's session, so no common or cross-user logs appear.
 - The same lines are appended to `logs/user_logs/<username>.log` server-side.
 
+### Operations dashboard (`/admin/`)
+
+- Staff-only page built on `base_main.html` with the `top_nav` and `footer`
+  blocks emptied, so it has no Home/Dashboard/Contact-us links and no Running
+  Task / Task Log Events panels.
+- Plain anchors, the night date input, the user select, and the buttons all use
+  the shared theme tokens. "Manage data" links to Django's model admin at
+  `/admin/models/`.
+- The page polls `/api/admin/dashboard-data/` every 10 s and re-renders only
+  sections whose JSON signature changed.
+- The User logs panel lists active users plus usernames that still have log
+  files, fetches `/api/admin/user-logs/`, and shows newest-last lines with a
+  Live log file / Saved run history label.
+
 ### Status highlighting (CR Wise Status)
 
 The CR Wise Status table highlights the four task-status columns
@@ -230,12 +245,14 @@ uv run python manage.py check
 uv run python manage.py test dashboard.tests -v 1
 ```
 
-For a visual pass, load `/login/`, `/home/`, `/dashboard/`,
+For a visual pass, load `/login/`, `/home/`, `/dashboard/`, `/admin/`,
 `/niam-template-db/`, and `/region-crs/` in both themes. Check that the login
 favicon appears, the toggle survives a reload, every date field reads as
 `2-Nov-2026`, the NIAM note wraps, and reduced motion removes the page-load and
-pulse animations. On `/region-crs/`, confirm that clicking a region tab turns its
-rows into editable controls and that unselected tabs stay muted.
+pulse animations. On `/admin/`, confirm the titlebar links and bottom footer
+are absent, every control follows the theme, and the User logs panel fills
+after selecting a user. On `/region-crs/`, confirm that clicking a region tab
+turns its rows into editable controls and that unselected tabs stay muted.
 
 In development, WhiteNoise uses Django finders, so source assets are served
 without `collectstatic`. Production still requires `collectstatic` as part of

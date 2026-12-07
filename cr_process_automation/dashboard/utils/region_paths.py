@@ -3,7 +3,7 @@ Region-scoped task output paths.
 
 Every generated artefact lives under::
 
-    settings.HOST_DOWNLOAD_FOLDER/{date}/{region}/      (tasks 2, 4, 5)
+    settings.HOST_DOWNLOAD_FOLDER/{date}/{Task-Folder}/{region}/   (tasks 2, 4, 5)
     settings.HOST_DOWNLOAD_FOLDER/{date}/Plan_Files_Download/{region}/  (task 3)
 
 The date label is owned by the calling task: tasks 1-5 keep the ``%d-%b-%y``
@@ -223,13 +223,11 @@ def _region_output_exists(task_id: int, path: Optional[Path]) -> bool:
     if path is None:
         return False
     if task_id == 3:
-        # A region folder is ready once it contains at least one CR folder.
-        if not path.is_dir():
-            return False
-        try:
-            return any(entry.is_dir() for entry in path.iterdir())
-        except OSError:
-            return False
+        # The task creates every selected region folder up front, so an empty
+        # folder is a valid result for a region with no planned CRs. Requiring
+        # a CR subfolder there hid the Download button for completed runs
+        # whenever any selected region had zero CRs.
+        return path.is_dir()
     return path.is_file()
 
 

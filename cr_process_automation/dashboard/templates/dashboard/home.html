@@ -132,32 +132,60 @@ function homeCsrfToken() {
     return input ? input.value : '';
 }
 
-async function persistRegionSelection() {
-    const regions = Array.from(document.querySelectorAll(".region-checkbox:checked"))
+// Region-selection writes are SERIALIZED: every call queues one write on a
+// promise chain, and each queued write re-reads the checkboxes when it runs.
+// Without this, checking several regions faster than the network round-trip
+// fired concurrent /api/region-selection/ POSTs whose server-side arrival
+// order was arbitrary — an earlier, smaller snapshot could land LAST and the
+// session ended up missing regions the UI showed as checked. start_task then
+// rejected those regions with "Region Not Selected" even though they were
+// visibly selected.
+let regionSelectionWriteChain = Promise.resolve();
+
+function checkedRegions() {
+    return Array.from(document.querySelectorAll(".region-checkbox:checked"))
         .map(cb => cb.value);
-    try {
-        const response = await fetch("/api/region-selection/", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "X-CSRFToken": homeCsrfToken(),
-            },
-            body: JSON.stringify({ regions: regions }),
-        });
-        const data = await response.json();
-        if (!data.ok) {
-            console.warn(data.message || "Could not save region selection.");
-        }
-        const stored = data.ok ? data.regions : regions;
-        // region_locks.js reads this to distinguish an intentional uncheck
-        // from a region simply being locked by another user.
-        window.SELECTED_REGIONS = stored;
-        return stored;
-    } catch (e) {
-        console.warn("Could not save region selection.");
-        return regions;
-    }
 }
+
+async function persistRegionSelection() {
+    const run = async () => {
+        // Re-snapshot here, not at call time, so the final queued write always
+        // carries the final checked set.
+        const regions = checkedRegions();
+        try {
+            const response = await fetch("/api/region-selection/", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRFToken": homeCsrfToken(),
+                },
+                body: JSON.stringify({ regions: regions }),
+            });
+            const data = await response.json();
+            if (!data.ok) {
+                console.warn(data.message || "Could not save region selection.");
+            }
+            const stored = data.ok ? data.regions : regions;
+            // region_locks.js reads this to distinguish an intentional uncheck
+            // from a region simply being locked by another user.
+            window.SELECTED_REGIONS = stored;
+            return stored;
+        } catch (e) {
+            console.warn("Could not save region selection.");
+            return regions;
+        }
+    };
+
+    const next = regionSelectionWriteChain.then(run, run);
+    regionSelectionWriteChain = next.catch(() => {});
+    return next;
+}
+
+// The Start button must never beat a pending selection write (see startTask
+// in dashboard.js): expose the chain so the task start can await it.
+window.waitForRegionSelection = function () {
+    return regionSelectionWriteChain;
+};
 
 async function applyRegionFilter(silent) {
     const dateInput = document.getElementById("cr_filter_date");

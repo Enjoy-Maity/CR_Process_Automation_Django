@@ -62,16 +62,16 @@ else:
 os.environ["RAW_REPORT_DOWNLOAD_FOLDER"]=os.path.join(settings.HOST_DOWNLOAD_FOLDER, "{date}", "Raw_Report_to_Template", "{region}")
 
 os.environ["PLANNING_SHEET_DOWNLOAD_FOLDER"]=os.path.join(settings.HOST_DOWNLOAD_FOLDER, "{date}", "Planning_Sheet", "{region}")
-# Per-region status files: each selected region gets its own workbook whose
-# rows contain only that region's CRs.
-os.environ["CR_HYGIENE_CHECKS_FILE"]=os.path.join(settings.HOST_DOWNLOAD_FOLDER, "{date}", "{region}", "CR_Hygiene_Checks_{region}.xlsx")
-os.environ["BPMS_CR_HYGIENE_CHECKS_FILE"]=os.path.join(settings.HOST_DOWNLOAD_FOLDER, "{date}", "{region}", "BPMS_CR_Hygiene_Checks_{region}.xlsx")
+# Per-region status files: each task owns a folder, and each selected region
+# gets its own subfolder holding only that region's workbook.
+os.environ["CR_HYGIENE_CHECKS_FILE"]=os.path.join(settings.HOST_DOWNLOAD_FOLDER, "{date}", "CR_Hygiene_Checks", "{region}", "CR_Hygiene_Checks_{region}.xlsx")
+os.environ["BPMS_CR_HYGIENE_CHECKS_FILE"]=os.path.join(settings.HOST_DOWNLOAD_FOLDER, "{date}", "BPMS_CR_Hygiene_Checks", "{region}", "BPMS_CR_Hygiene_Checks_{region}.xlsx")
 os.environ["BPMS_DB"]=os.path.join(settings.HOST_DOWNLOAD_FOLDER, "BPMS_DB", "BPMS DATA.xlsx")
 # Per-CR plan files live directly under the CR's own region folder; the user
 # download button builds the zip under the Users tree.
 os.environ["PLAN_FILES_DOWNLOAD_FOLDER"]=os.path.join(settings.HOST_DOWNLOAD_FOLDER, "{date}", "Plan_Files_Download", "{region}")
 os.environ["MOP_ATTACHMENT_INVENTORY_SHEET"]=os.path.join(settings.HOST_DOWNLOAD_FOLDER, "MOP_ATTACHMENT_INVENTORY", "PS_Core_MOP link with Protocol.xlsx")
-os.environ["MOP_ATTACHMENT_CR_APPROVAL_VALIDATION_FILE"]=os.path.join(settings.HOST_DOWNLOAD_FOLDER, "{date}", "{region}", "MOP_Attachment_Approval_status_{region}.xlsx")
+os.environ["MOP_ATTACHMENT_CR_APPROVAL_VALIDATION_FILE"]=os.path.join(settings.HOST_DOWNLOAD_FOLDER, "{date}", "MOP_Attachment_Approvals", "{region}", "MOP_Attachment_Approval_status_{region}.xlsx")
 os.environ["PLANNING_SHEET_WORKBOOK_NAME"]= "Standard_Planning_Sheet.xlsx"
 # Load variables from .env into the system environment
 load_dotenv()

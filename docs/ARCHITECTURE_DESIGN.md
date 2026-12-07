@@ -63,13 +63,13 @@ lives in memory (`RUN_REGISTRY`), so the launcher pins `WSGI_WORKERS=1`.
 
 ### 3.1 Deployment view
 
-| Concern | Choice |
-| --- | --- |
-| WSGI server | Gunicorn (`gthread`) on Linux/macOS, Waitress (threaded) on Windows; both via `wsgi_app.py`, always **one worker process** (`WSGI_WORKERS=1`). |
-| Static files | WhiteNoise served from Django; nginx optional (TLS/caching) in production. |
-| Database | PostgreSQL master + replica via Docker Compose when the Docker Engine is reachable, otherwise local SQLite (`db.master.sqlite3`); `DB_BACKEND` forces either. |
-| Automation | Playwright Chromium (non-headless; `xvfb-run` on headless Linux), driven from background threads. |
-| Clock | All task state and artefacts are keyed by the user-selected execution night plus a per-task date label. |
+| Concern      | Choice                                                                                                                                                            |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| WSGI server  | Gunicorn (`gthread`) on Linux/macOS, Waitress (threaded) on Windows; both via `wsgi_app.py`, always **one worker process** (`WSGI_WORKERS=1`).        |
+| Static files | WhiteNoise served from Django; nginx optional (TLS/caching) in production.                                                                                        |
+| Database     | PostgreSQL master + replica via Docker Compose when the Docker Engine is reachable, otherwise local SQLite (`db.master.sqlite3`); `DB_BACKEND` forces either. |
+| Automation   | Playwright Chromium (non-headless; `xvfb-run` on headless Linux), driven from background threads.                                                               |
+| Clock        | All task state and artefacts are keyed by the user-selected execution night plus a per-task date label.                                                           |
 
 ### 3.2 Component diagram
 
@@ -90,10 +90,10 @@ lives in memory (`RUN_REGISTRY`), so the launcher pins `WSGI_WORKERS=1`.
               ▼                      ▼                             ▼
   Playwright               Region subsystem             File outputs
   (ITSM / NIAM)            selected_regions (session)   HOST_DOWNLOAD_FOLDER
-  per-run session files;   RegionLock (DB, TTL 120 s)    {date}/{region}/CR_Hygiene_Checks_{region}.xlsx
-  password/OTP events      .task_status markers          {date}/{region}/BPMS_CR_Hygiene_Checks_{region}.xlsx
+  per-run session files;   RegionLock (DB, TTL 120 s)    {date}/CR_Hygiene_Checks/{region}/CR_Hygiene_Checks_{region}.xlsx
+  password/OTP events      .task_status markers          {date}/BPMS_CR_Hygiene_Checks/{region}/BPMS_CR_Hygiene_Checks_{region}.xlsx
   via guarded iframes      (AND-reduced badges)          {date}/Plan_Files_Download/{region}/{CR}_{Circle}/…
-                           region_paths ·                {date}/{region}/MOP_Attachment_Approval_status_{region}.xlsx
+                           region_paths ·                {date}/MOP_Attachment_Approvals/{region}/MOP_Attachment_Approval_status_{region}.xlsx
                            consolidated_downloads        Users/<username>/{date}/<Task-Name>/… (on download)
               │
               ▼
@@ -104,14 +104,14 @@ lives in memory (`RUN_REGISTRY`), so the launcher pins `WSGI_WORKERS=1`.
 
 ### 3.3 Layers
 
-| Layer | Responsibility |
-| --- | --- |
-| Presentation | `base_main.html` shell + per-tab templates; `dashboard.js` 500 ms polling and auth overlay; `region_locks.js` lock heartbeat and selection sync; `theme.js` light/dark. |
-| Web / API | `dashboard/views.py` and sub-app views: pages, task start/status, downloads, region selection and locks, NIAM workflows, and `run_key`-guarded auth iframes. |
-| Task runtime | `utils/task_runtime.py`: `RUN_REGISTRY` keyed by `(user_id, task_id)`, `begin_if_idle()` double-start guard, `load_fresh_module()` for private module globals per run, `TaskRun`/`TaskLog` persistence. |
-| Automation | `dashboard/task_modules/*`: Playwright drives ITSM/NIAM in sequential batches with one session per account; password/OTP waits on `pwd_event`/`otp_event`. |
+| Layer            | Responsibility                                                                                                                                                                                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Presentation     | `base_main.html` shell + per-tab templates; `dashboard.js` 500 ms polling and auth overlay; `region_locks.js` lock heartbeat and selection sync; `theme.js` light/dark.                                                                              |
+| Web / API        | `dashboard/views.py` and sub-app views: pages, task start/status, downloads, region selection and locks, NIAM workflows, and `run_key`-guarded auth iframes.                                                                                             |
+| Task runtime     | `utils/task_runtime.py`: `RUN_REGISTRY` keyed by `(user_id, task_id)`, `begin_if_idle()` double-start guard, `load_fresh_module()` for private module globals per run, `TaskRun`/`TaskLog` persistence.                                        |
+| Automation       | `dashboard/task_modules/*`: Playwright drives ITSM/NIAM in sequential batches with one session per account; password/OTP waits on `pwd_event`/`otp_event`.                                                                                             |
 | Region subsystem | `utils/selected_regions.py` (session selection), `RegionLock` model (TTL + heartbeat), `utils/region_status.py` (AND-reduced markers), `utils/region_paths.py` + `utils/consolidated_downloads.py` (per-region paths and per-user consolidations). |
-| Data | Copy-on-write models write to `default` (master) and sync to `replica`; `db_backend.py` picks PostgreSQL (Docker) or SQLite automatically. |
+| Data             | Copy-on-write models write to `default` (master) and sync to `replica`; `db_backend.py` picks PostgreSQL (Docker) or SQLite automatically.                                                                                                             |
 
 ## 4. High-level design (HLD)
 
@@ -227,21 +227,26 @@ region completed, legacy artefact fallback to `Completed`, else `Pending`.
 
 **Per-region artefacts (`utils/region_paths.py`).**
 
-| Task | Env template | Resolved layout |
-| --- | --- | --- |
-| 1 | `RAW_REPORT_DOWNLOAD_FOLDER` | `{date}/Raw_Report_to_Template/{region}/` |
-| 2 | `CR_HYGIENE_CHECKS_FILE` | `{date}/{region}/CR_Hygiene_Checks_{region}.xlsx` |
-| 3 | `PLAN_FILES_DOWNLOAD_FOLDER` | `{date}/Plan_Files_Download/{region}/{CR}_{Circle}/Install Plans\|Test Plans\|Backout Plans` |
-| 4 | `BPMS_CR_HYGIENE_CHECKS_FILE` | `{date}/{region}/BPMS_CR_Hygiene_Checks_{region}.xlsx` |
-| 5 | `MOP_ATTACHMENT_CR_APPROVAL_VALIDATION_FILE` | `{date}/{region}/MOP_Attachment_Approval_status_{region}.xlsx` |
+| Task | Env template                                   | Resolved layout                                                                              |
+| ---- | ---------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| 1    | `RAW_REPORT_DOWNLOAD_FOLDER`                 | `{date}/Raw_Report_to_Template/{region}/`                                                  |
+| 2    | `CR_HYGIENE_CHECKS_FILE`                     | `{date}/CR_Hygiene_Checks/{region}/CR_Hygiene_Checks_{region}.xlsx`                        |
+| 3    | `PLAN_FILES_DOWNLOAD_FOLDER`                 | `{date}/Plan_Files_Download/{region}/{CR}_{Circle}/Install Plans\|Test Plans\|Backout Plans` |
+| 4    | `BPMS_CR_HYGIENE_CHECKS_FILE`                | `{date}/BPMS_CR_Hygiene_Checks/{region}/BPMS_CR_Hygiene_Checks_{region}.xlsx`               |
+| 5    | `MOP_ATTACHMENT_CR_APPROVAL_VALIDATION_FILE` | `{date}/MOP_Attachment_Approvals/{region}/MOP_Attachment_Approval_status_{region}.xlsx`     |
+
+Every task owns a folder and each selected region gets a subfolder inside it,
+so no region folders are created at the date root.
 
 `REGION_TASK_IDS = (1, 2, 3, 4, 5, 9)`; tasks 2–5 write per-region files
 themselves (each containing only that region's CRs, filtered by the
 `Region` column of `SelectedDateTable`), while
 `REGION_FANOUT_TASK_IDS = (1, 9)` rely on `publish_region_output()` copying
 the single artefact into every selected region folder.
-`all_region_files_ready()` is the download AND-gate — for task 3 a region
-folder counts as ready once it contains at least one CR folder.
+`all_region_files_ready()` is the download AND-gate. For task 3 a region
+folder counts as ready as soon as it exists: the task creates one for every
+selected region up front, and an empty folder is the valid result for a
+region with no CRs, so it must not hide the Download button.
 
 **Consolidated downloads (`utils/consolidated_downloads.py`).** Built on
 demand by `download_task_output` when every selected region is ready:
@@ -249,7 +254,11 @@ demand by `download_task_output` when every selected region is ready:
 - Tasks 2/4/5: merge the per-region workbooks into one file. Worksheet names:
   `Non_BPMS_CR_Hygiene_Checks` (2), `BPMS_CR_Hygiene_Checks` (4),
   `MOP Attachment and CR Approval` (5). A missing region file fails the build
-  rather than producing a partial consolidation.
+  rather than producing a partial consolidation. The merge is done with
+  openpyxl: the first region's sheet is the base (header styling, column
+  widths, merged cells) and later regions append their rows with cell styles,
+  fills, borders, alignment and row heights copied, so the merged sheet keeps
+  the formatting of the per-region files.
 - Task 3: zip the `{CR}_{Circle}` folder trees found directly inside the
   selected region folders, hierarchy intact, adding explicit directory
   entries.
@@ -282,8 +291,7 @@ requesting user's own `TaskRun`. Every served path must resolve under
   `run_key`, status, `output_file`, `completed_at`, `message`) is the
   ownership record for logs and private downloads. `TaskLog` rows carry the
   individual log lines.
-- **Sessions.** DB-backed; `SESSION_COOKIE_AGE =
-  USER_IDLE_TIMEOUT_SECONDS` (default 1800).
+- **Sessions.** DB-backed; `SESSION_COOKIE_AGE = USER_IDLE_TIMEOUT_SECONDS` (default 1800).
   `SessionIdleTimeoutMiddleware` logs the user out on real inactivity —
   polling URLs in `NON_ACTIVITY_PATHS` do not extend the clock — clearing the
   runtime registry, the region locks, and the selection.
@@ -304,6 +312,9 @@ requesting user's own `TaskRun`. Every served path must resolve under
 - Delivery: server-rendered into the `base_main.html` footer and refreshed by
   `dashboard.js` from the `logs` array of
   `GET /api/task/dashboard-data/`.
+- Admin view: staff can read any user's mirror through
+  `GET /api/admin/user-logs/` (see §5.8); the per-user panel itself still
+  shows only the logged-in user's lines.
 
 ### 5.7 Frontend contracts
 
@@ -331,27 +342,53 @@ requesting user's own `TaskRun`. Every served path must resolve under
   exception (rows missing region or circle stay editable for every logged-in
   user until both values are saved).
 
-### 5.8 Concurrency and isolation rules
+### 5.8 Operations dashboard (`/admin/`)
 
-| Rule | Enforcement |
-| --- | --- |
-| One process | `wsgi_app.py` forces `WSGI_WORKERS=1` (Gunicorn `gthread` / Waitress threads). |
-| One run per (user, task) | `RUN_REGISTRY.begin_if_idle()` atomic check-and-create. |
-| Private module state | `load_fresh_module()` per run; name popped in `finally`. |
-| One ITSM session per account | Per-account lock; tasks log in → work → log out sequentially in batches. |
-| Shared workbooks | `utils/file_locks.file_lock` (`fcntl` on Linux, `msvcrt` on Windows) around planning-sheet writes. |
-| Region ownership | DB `RegionLock` + TTL + heartbeat + server-side re-checks on start/save. |
-| ORM inside Playwright threads | `_TASK_DB_WRITERS` thread pool (`_write_on_db_thread`). |
-| Simultaneous saves | CoW models + `select_for_update` + unique active-row constraints. |
+- **Routing.** `/admin/` is the custom staff operations dashboard
+  (`views.admin_dashboard_view`), not Django's admin index. Django's model CRUD
+  admin is mounted at `/admin/models/` by the root URLconf.
+- **Access.** Staff only. A signed-in non-staff user is redirected to
+  `/home/`; anonymous requests go through `login_required`.
+- **Shell.** `base_main.html` exposes `body_class`, `top_nav`, and `footer`
+  blocks. `admin_dashboard.html` overrides them to drop the Home/Dashboard/
+  Contact-us links and the Running Task / Task Log Events footer. Every
+  control on the page (anchors, date input, select, buttons) uses the shared
+  theme tokens, and the Manage data button links to `/admin/models/`.
+- **Snapshot.** `_admin_dashboard_snapshot(request)` builds the same payload
+  server-side and for `GET /api/admin/dashboard-data/` (optional `date`):
+  active night, CR counts, per-region/task health, locks, active runs, recent
+  runs, users by role, and the user list for the log viewer. The page polls
+  every 10 s and re-renders a section only when its JSON signature changes.
+- **User logs.** `GET /api/admin/user-logs/?username=&limit=` (staff only)
+  reads the tail of `LOGS_DIR/user_logs/<sanitised username>.log`; when the
+  file is gone it falls back to the matching `TaskLog` rows. The username is
+  sanitised before building the path, so the endpoint cannot escape the log
+  directory. The page's `users` snapshot merges active `UserManagement`
+  accounts with any usernames that still have a log file.
 
-### 5.9 Filesystem layout
+### 5.9 Concurrency and isolation rules
+
+| Rule                          | Enforcement                                                                                              |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------- |
+| One process                   | `wsgi_app.py` forces `WSGI_WORKERS=1` (Gunicorn `gthread` / Waitress threads).                     |
+| One run per (user, task)      | `RUN_REGISTRY.begin_if_idle()` atomic check-and-create.                                                |
+| Private module state          | `load_fresh_module()` per run; name popped in `finally`.                                             |
+| One ITSM session per account  | Per-account lock; tasks log in → work → log out sequentially in batches.                               |
+| Shared workbooks              | `utils/file_locks.file_lock` (`fcntl` on Linux, `msvcrt` on Windows) around planning-sheet writes. |
+| Region ownership              | DB `RegionLock` + TTL + heartbeat + server-side re-checks on start/save.                               |
+| ORM inside Playwright threads | `_TASK_DB_WRITERS` thread pool (`_write_on_db_thread`).                                              |
+| Simultaneous saves            | CoW models + `select_for_update` + unique active-row constraints.                                      |
+
+### 5.10 Filesystem layout
 
 ```text
 <DJANGO_DOWNLOAD_DIR>                       default ~/Automation/PS_Core_Automation/Task_Wise_Automation
 ├── {dd-b-yy}/                              per-night task outputs
-│   ├── {region}/CR_Hygiene_Checks_{region}.xlsx
-│   ├── {region}/BPMS_CR_Hygiene_Checks_{region}.xlsx
-│   ├── {region}/MOP_Attachment_Approval_status_{region}.xlsx
+│   ├── CR_Hygiene_Checks/{region}/CR_Hygiene_Checks_{region}.xlsx
+│   ├── BPMS_CR_Hygiene_Checks/{region}/
+│   │   ├── BPMS_CR_Hygiene_Checks_{region}.xlsx
+│   │   └── Install_and_Backout_Plan_Files/…               manual technical designs
+│   ├── MOP_Attachment_Approvals/{region}/MOP_Attachment_Approval_status_{region}.xlsx
 │   ├── Plan_Files_Download/{region}/{CR}_{Circle}/Install Plans/…
 │   ├── Plan_Files_Download/{region}/{CR}_{Circle}/Test Plans/…
 │   ├── Plan_Files_Download/{region}/{CR}_{Circle}/Backout Plans/…
@@ -367,10 +404,10 @@ requesting user's own `TaskRun`. Every served path must resolve under
 
 ## 6. Cross-references
 
-| Topic | Document |
-| --- | --- |
-| Module/file map, exceptions, runtime flow | [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) |
-| Day-to-day workflows, locks, troubleshooting | [`TEAM_HANDOVER.md`](TEAM_HANDOVER.md) |
-| Endpoints, models, routing, backend internals | [`TECHNICAL_BACKEND.md`](TECHNICAL_BACKEND.md) |
-| Theme tokens, motion, status highlighting, statics | [`FRONTEND_UI.md`](FRONTEND_UI.md) |
-| Setup, configuration, deployment | [`../README.md`](../README.md) |
+| Topic                                              | Document                                                |
+| -------------------------------------------------- | ------------------------------------------------------- |
+| Module/file map, exceptions, runtime flow          | [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) |
+| Day-to-day workflows, locks, troubleshooting       | [`TEAM_HANDOVER.md`](TEAM_HANDOVER.md)                 |
+| Endpoints, models, routing, backend internals      | [`TECHNICAL_BACKEND.md`](TECHNICAL_BACKEND.md)         |
+| Theme tokens, motion, status highlighting, statics | [`FRONTEND_UI.md`](FRONTEND_UI.md)                     |
+| Setup, configuration, deployment                   | [`../README.md`](../README.md)                         |
