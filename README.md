@@ -19,6 +19,7 @@ recommended in production for TLS and caching.
 
 | Document | Use it for |
 | --- | --- |
+| [`docs/ARCHITECTURE_DESIGN.md`](docs/ARCHITECTURE_DESIGN.md) | System design: features, architecture, high-level design (HLD), and low-level design (LLD) of every subsystem. |
 | [`docs/PROJECT_DOCUMENTATION.md`](docs/PROJECT_DOCUMENTATION.md) | Consolidated project guide: modules/files, features, tabs, exceptions, runtime flow, and operations. |
 | [`docs/TEAM_HANDOVER.md`](docs/TEAM_HANDOVER.md) | Day-to-day operations, task workflows, region locks, NIAM MFA, and troubleshooting. |
 | [`docs/TECHNICAL_BACKEND.md`](docs/TECHNICAL_BACKEND.md) | Backend internals: endpoints, runtime isolation, models, routing, and concurrency. |
@@ -111,8 +112,10 @@ open tab cannot keep a session alive forever. Log out (or idle expiry) clears
 the user's in-memory run state immediately.
 
 Every task start creates a `TaskRun` owned by `request.user` and the current
-`session_key`. Logs are written as `TaskLog` rows against that run, and the UI
-only reads logs through that owner/session filter. Private/legacy
+`session_key`. Logs are written as `TaskLog` rows against that run; every line
+carries `[username]` and a timestamp, the UI only reads logs through that
+owner/session filter, and the same lines are mirrored to
+`logs/user_logs/<username>.log`. Private/legacy
 `MEDIA_ROOT/task_runs/<run_key>/` downloads require that ownership, while shared
 region artefacts may be downloaded by any logged-in user once they exist for
 every selected region. Path traversal outside the allowed roots is rejected.
@@ -120,14 +123,23 @@ every selected region. Path traversal outside the allowed roots is rejected.
 Generated task files are region-based:
 
 ```
-settings.HOST_DOWNLOAD_FOLDER/{date}/{Task-Wise folder}/{Region-name}/
+settings.HOST_DOWNLOAD_FOLDER/{date}/{region}/                                    tasks 2, 4, 5
+settings.HOST_DOWNLOAD_FOLDER/{date}/Plan_Files_Download/{region}/{CR}_{Circle}/  task 3 plan files
+settings.HOST_DOWNLOAD_FOLDER/Users/<username>/{date}/<Task-Name>/                consolidated downloads
 ```
 
-Tasks 1-5 use the task's existing `%d-%b-%y` date label and write their artefact
-into every selected region folder. The CR Planning download button is shown
-only when that artefact exists for **all** selected regions, independent of the
-task status badge. Older runs' private `MEDIA_ROOT/task_runs/<run_key>/` copies
-remain downloadable.
+Tasks 2–5 use the `%d-%b-%y` date label and write **one file per selected
+region** — `CR_Hygiene_Checks_{region}.xlsx`,
+`BPMS_CR_Hygiene_Checks_{region}.xlsx`, and
+`MOP_Attachment_Approval_status_{region}.xlsx`, each containing only that
+region's CRs; task 3 downloads each CR's plans only under the CR's own region
+folder. Tasks 1 and 9 write a single artefact that is copied into every
+selected region folder. The CR Planning download button is shown only when the
+artefact exists for **all** selected regions, independent of the task status
+badge; clicking it builds the per-user consolidated file/zip named with the
+selected regions joined by `and` (e.g. `CR_Hygiene_Checks_north_and_west.xlsx`).
+Older runs' private `MEDIA_ROOT/task_runs/<run_key>/` copies remain
+downloadable.
 
 Status badges are shared too. Each run writes a marker per selected region at
 `settings.HOST_DOWNLOAD_FOLDER/.task_status/<task>/<date>/<region>.json`, and the

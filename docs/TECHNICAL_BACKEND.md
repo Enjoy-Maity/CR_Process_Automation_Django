@@ -70,7 +70,7 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 | `/cr_wise_status/` | `CR_Wise_Status_views.cr_wise_status` | CR status page. |
 | `/api/task/start/<int:task_id>/` | `views.start_task` | POST `date`, `region`; starts isolated background run. |
 | `/api/task/dashboard-data/` | `views.task_dashboard_data` | GET polling payload; optional `date`, `regions`, `cr_planning=1`. |
-| `/download/task/<int:task_id>/` | `views.download_task_output` | GET shared region artefact or private run copy. |
+| `/download/task/<int:task_id>/` | `views.download_task_output` | GET shared region artefact, per-user consolidated output (tasks 2–5), or private run copy. |
 | `/api/task/submit-otp/<int:task_id>/` | `views.submit_otp` | POST `otp` + `run_key`; sets runtime OTP event only on an exact match. |
 | `/api/task/submit-password/<int:task_id>/` | `views.submit_password` | POST `password` + `run_key`; sets runtime password event only on an exact match. |
 | `/playwright-auth-iframe/`, `/playwright-password-iframe/` | `views.playwright_auth_iframe`, `views.playwright_password_iframe` | OTP/password form iframes bound to `task_id` + `run_key`; stale submissions are rejected. |
@@ -173,7 +173,7 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 - `submit_otp()` and `submit_password()` require `run_key`, resolve the context with `RUN_REGISTRY.get(user_id, task_id, run_key)`, reject stale/missing states, then write the secret, clear the flag, set the event, and log receipt with `user_id`, `run_key` and `event_id`. The iframe views perform the same guarded update and render `iframe_success.html`.
 - `start_task()` refuses a second start while the same `(user_id, task_id)` is in an active auth/running state, so a new thread cannot replace the runtime an old thread is waiting on.
 - `UserLogList.append/extend/__iadd__/__add__` persists each line through `_persist_user_log()` as a `TaskLog` row linked to `runtime["task_run_id"]`.
-- `log_user()` wraps older plain lists in `UserLogList` so later appends persist. `_user_logs()` filters by `run__triggered_by=request.user` and `run__session_key=request.session.session_key`.
+- `log_user()` wraps older plain lists in `UserLogList` so later appends persist. `_user_logs()` filters by `run__triggered_by=request.user` and `run__session_key=request.session.session_key`, and prefixes every returned line with `[username]` so the panel never shows common or cross-user logs.
 
 ### Dashboard payload
 
@@ -196,9 +196,10 @@ For region tasks with `date` + `regions`, `download_ready` comes from `region_pa
 
 ### Downloads
 
-`download_task_output()` allows two paths:
+`download_task_output()` allows three paths:
 
-- Shared region artefacts: requires `date` and `regions` query parameters, task in `REGION_TASK_IDS`, and `all_region_files_ready()` for every selected region. Any logged-in user can download.
+- Consolidated user downloads (tasks 2–5): requires `date` and `regions` query parameters and `all_region_files_ready()` for every selected region. `consolidated_downloads.build_consolidated_output()` then merges the per-region files (or zips the plan folders) into `HOST_DOWNLOAD_FOLDER/Users/<username>/{date}/<Task-Name>/` and serves that file. Any logged-in user can download.
+- Shared region artefacts (tasks 1/9): same query requirements; serves the region file directly.
 - Private/legacy `task_runs` copies: requires the requesting user's own `TaskRun` matching `triggered_by`, `session_key`, and `run_key`.
 
 Resolved files must be under `settings.HOST_DOWNLOAD_FOLDER` or the user's private `MEDIA_ROOT/task_runs/<run_key>` directory.
@@ -212,7 +213,7 @@ Resolved files must be under `settings.HOST_DOWNLOAD_FOLDER` or the user's priva
 | `CoWModel` | Abstract copy-on-write base: `is_active`, `version`, `parent_reference`; `save()` pins reads/writes to `default` and wraps updates in `transaction.atomic(using="default")`. |
 | `AutomationTask` | Unique `sequence_no`, display `name`, flags, status, active flag. Tasks 7–9 may be created on demand by `start_task()`. |
 | `TaskRun` | Per-run ownership: `task`, `triggered_by`, `session_key`, `run_key`, `status`, `output_file`, `started_at`, `completed_at`, `message`. |
-| `TaskLog` | Log lines linked to `TaskRun` via `run`; filtered per user/session for the UI. |
+| `TaskLog` | Log lines linked to `TaskRun` via `run`; filtered per user/session for the UI and mirrored to `logs/user_logs/<username>.log`. |
 | `MasterCRDatabase` | CoW master CR rows. `save()` has an override; `_after_cow_save()` is a no-op. |
 | `SelectedDateTable` | CoW selected-night CR rows. `_after_cow_save()` calls `_sync_to_master_cr_database()`. |
 | `CRWiseStatus` | Status flags keyed by `cr_no`; custom CoW `save()` with a unique active-row constraint. |
@@ -307,10 +308,10 @@ It returns a dict with `status`, `message`, `download_ready`, usually `download_
 | ID | Module | Backend behavior / returned artefact |
 |---|---|---|
 | 1 | `dashboard.task_modules.raw_report_to_template.tasks` | ITSM auth; reads shared raw report and planning sheet; syncs regional SQLite DBs; returns `report_file`. |
-| 2 | `dashboard.task_modules.cr_hygiene_checks.tasks` | ITSM auth; runs hygiene checks; writes `CR_HYGIENE_CHECKS_FILE`; returns `counts: {}`. |
-| 3 | `dashboard.task_modules.install_test_plan_downloads.tasks` | ITSM auth; filters planned CRs; writes `PLAN_FILES_ZIP_FILE` with `label`; returns `counts: {}`. |
-| 4 | `dashboard.task_modules.bpms_cr_hygiene_checks.tasks` | ITSM auth; BPMS CR hygiene checks; writes `BPMS_CR_HYGIENE_CHECKS_FILE`; returns `counts: {}`. |
-| 5 | `dashboard.task_modules.mop_attachment_approvals.tasks` | ITSM auth; MOP attachment/approval validation; writes `MOP_ATTACHMENT_CR_APPROVAL_VALIDATION_FILE`; returns `counts: {}`. |
+| 2 | `dashboard.task_modules.cr_hygiene_checks.tasks` | ITSM auth; runs hygiene checks; writes one `CR_HYGIENE_CHECKS_FILE` per selected region (sheet `Non_BPMS_CR_Hygiene_Checks`); returns `counts: {}`. |
+| 3 | `dashboard.task_modules.install_test_plan_downloads.tasks` | ITSM auth; filters planned CRs; downloads each CR's plans into `PLAN_FILES_DOWNLOAD_FOLDER/{region}/{CR}_{Circle}/`; the Download endpoint zips them on demand; returns `counts: {}`. |
+| 4 | `dashboard.task_modules.bpms_cr_hygiene_checks.tasks` | ITSM auth; BPMS CR hygiene checks; writes one `BPMS_CR_HYGIENE_CHECKS_FILE` per selected region (sheet `BPMS_CR_Hygiene_Checks`); returns `counts: {}`. |
+| 5 | `dashboard.task_modules.mop_attachment_approvals.tasks` | ITSM auth; MOP attachment/approval validation; writes one `MOP_ATTACHMENT_CR_APPROVAL_VALIDATION_FILE` per selected region; returns `counts: {}`. |
 | 6 | `dashboard.task_modules.final_email_package.tasks` | Declared in `TASKS`/`TASK_MODULE_MAP` but absent from the repository; `start_task()` fails at import. |
 | 7 | `dashboard.task_modules.niam_ticket_generation.tasks` | Strict NIAM input generation; upserts `NIAMTicketGenerationTable`, writes RITM Input workbook. |
 | 8 | `dashboard.task_modules.niam_ticket_generation.tasks` | Fetch CRs for night; rebuilds scoped `SelectedDateTable`; adds eligible NIAM rows; writes RITM Input workbook. |
@@ -319,7 +320,7 @@ It returns a dict with `status`, `message`, `download_ready`, usually `download_
 Notes for maintainers:
 
 - Task modules still declare module-level globals (`glogs`, queues, dictionaries). Isolation depends on `load_fresh_module()` and the per-run cleanup in `_runner()`.
-- Only `REGION_TASK_IDS` artefacts are fanned out to all selected region folders; other outputs use the private `task_runs` copy.
+- Tasks 2–5 write one artefact per selected region themselves. Only the `REGION_FANOUT_TASK_IDS` (1, 9) artefacts are fanned out to all selected region folders; other outputs use the private `task_runs` copy.
 - Task status strings consumed by the UI include `Running`, `Completed`, `Failed`, `Waiting for OTP`, `Waiting for Password`, and `Waiting for Sign-in Approval`.
 
 ## 7. NIAM subsystem

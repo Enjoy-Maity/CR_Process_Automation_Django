@@ -56,7 +56,7 @@ Related documents:
 | `GET /api/task/dashboard-data/` | `views.task_dashboard_data` | Polls status, logs, auth flags, shared region status, readiness and download links. |
 | `POST /api/task/submit-otp/<int:task_id>/` | `views.submit_otp` | Supplies OTP to an active run; requires matching `run_key`. |
 | `POST /api/task/submit-password/<int:task_id>/` | `views.submit_password` | Supplies password to an active run; requires matching `run_key`. |
-| `GET /download/task/<int:task_id>/` | `views.download_task_output` | Streams an authorised shared region artefact or private run copy. |
+| `GET /download/task/<int:task_id>/` | `views.download_task_output` | Streams an authorised shared region artefact, the per-user consolidated output (tasks 2–5), or a private run copy. |
 | `POST /api/region-locks/acquire/` | `views.acquire_region_locks` | Acquires/renews DB-backed region locks. |
 | `POST /api/region-locks/release/` | `views.release_region_locks` | Releases the current user's locks. |
 | `GET /api/region-locks/status/` | `views.region_lock_status` | Returns lock state for frontend polling. |
@@ -487,7 +487,7 @@ All templates extending `dashboard/base_main.html` inherit `dashboard/css/style.
 |---|---|
 | Task 6 | `final_email_package.tasks` is mapped but absent; starting it fails before the thread starts. |
 | Task 7 UI | Startable via generic API but has no dedicated NIAM page button. |
-| Region fan-out | Only tasks 1–5 and 9 are in `REGION_TASK_IDS`; NIAM input workbooks for tasks 7/8 are not fanned out. |
+| Region fan-out | `REGION_TASK_IDS` is (1, 2, 3, 4, 5, 9) but only `REGION_FANOUT_TASK_IDS` (1, 9) rely on the copy fan-out; tasks 2–5 write per-region outputs natively, and NIAM input workbooks for tasks 7/8 are not fanned out. |
 | NIAM metadata | `NIAMTicketGenerationTable` has no `region` field; its display/edit region is derived from node details (CR region as fallback), and workbook write-back is scoped to that derived region. |
 | Status markers | Stale markers and the legacy artefact fallback can show Completed after older runs. |
 | Process-local state | `RUN_REGISTRY`, `TASK_RUNTIME`, and Night Execution `_JOBS` do not survive restarts or multiple workers. The launcher now forces `WSGI_WORKERS=1`; scale with threads only. |

@@ -45,7 +45,7 @@ Useful API routes:
 
 - `/api/task/start/<task_id>/`, `/api/task/dashboard-data/`, `/download/task/<task_id>/`
 - `/api/region-locks/acquire/`, `/api/region-locks/release/`, `/api/region-locks/status/`
-- `/api/region-selection/` — GET reads, POST replaces the persisted selected-region list. Unchecking a region removes it immediately; unload/lock release does not. The Region CRs region tabs write this same list.
+- `/api/region-selection/` — GET reads, POST replaces the persisted selected-region list. Unchecking a region removes it immediately; losing or releasing its lock does not. The Region CRs region tabs write this same list.
 - `/filter-region-crs/` — refreshes per-region CR counts from `MasterCRDatabase`, narrowed to the persisted selection.
 - `/api/niam/fetch-crs/`, `/api/niam/generate-ticket/`, `/api/niam/save-changes/`
 - `/api/user/update-niam-credentials/`
@@ -181,7 +181,7 @@ NIAM workbooks:
 <root>/<night>/NIAM_Excel_files/<region>/RITM Output_PS_Core_<night>.xlsx
 ```
 
-`REGION_TASK_IDS = (1, 2, 3, 4, 5, 9)`. A run of one of these tasks publishes its artefact into every selected region folder. Shared outputs may be downloaded by any logged-in user once all selected regions have the file; private/legacy run copies still require ownership. Path traversal outside allowed roots is rejected.
+`REGION_TASK_IDS = (1, 2, 3, 4, 5, 9)`. Tasks 2–5 write one artefact per selected region themselves; only tasks 1 and 9 fan their artefact out to every selected region folder. The Download endpoint builds the per-user consolidated file/zip from the per-region outputs when all selected regions are ready; shared outputs may be downloaded by any logged-in user once all selected regions have the file, and private/legacy run copies still require ownership. Path traversal outside allowed roots is rejected.
 
 `raw_report_file` and `planning_sheet` remain guarded by the task modules' own file locks.
 
