@@ -285,9 +285,13 @@ STORAGES = {
         'BACKEND': 'django.core.files.storage.FileSystemStorage',
     },
     'staticfiles': {
+        # The manifest storage requires a collectstatic'd manifest, which
+        # development deliberately skips (WhiteNoise serves via finders when
+        # DEBUG). Using it in DEBUG makes any newly added static file 500 the
+        # page it is referenced from until collectstatic runs.
         'BACKEND': (
             'whitenoise.storage.CompressedManifestStaticFilesStorage'
-            if _HAS_WHITENOISE
+            if _HAS_WHITENOISE and not DEBUG
             else 'django.contrib.staticfiles.storage.StaticFilesStorage'
         ),
     },

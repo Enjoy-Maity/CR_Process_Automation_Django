@@ -1,0 +1,814 @@
+/*
+ * CR Process Automation - Django admin theme.
+ *
+ * Loaded by templates/admin/base_site.html after Django's own admin CSS.
+ * It reuses the palette, type, radius and shadow of dashboard/css/style.css
+ * so /admin/models/ reads as the same product as /admin/ and the app shell.
+ * Layout and behaviour stay Django's; only surfaces, type and state colours
+ * change.
+ */
+
+/* ── Light theme ───────────────────────────────────────────────────── */
+
+:root,
+html[data-theme="light"] {
+    --app-bg: #edf3fa;
+    --app-surface: #ffffff;
+    --app-surface-2: #f7f9fc;
+    --app-surface-3: #eef4fb;
+    --app-primary: #0a5ea8;
+    --app-primary-dark: #08457a;
+    --app-header-from: #0b6bb8;
+    --app-header-to: #073f6d;
+    --app-text: #1b2b3d;
+    --app-muted: #5f6c7c;
+    --app-border: #d5dde8;
+    --app-success: #147d4b;
+    --app-warning: #b45309;
+    --app-danger: #c62d42;
+    --app-on-primary: #ffffff;
+    --app-shadow: 0 10px 28px rgba(10, 35, 66, 0.08);
+    --app-radius: 10px;
+    --app-focus: rgba(10, 94, 168, 0.55);
+
+    /* Django admin variable contract. */
+    --primary: var(--app-primary);
+    --secondary: var(--app-primary-dark);
+    --accent: #eaf6f8;
+    --primary-fg: #ffffff;
+
+    --body-fg: var(--app-text);
+    --body-bg: var(--app-bg);
+    --body-quiet-color: var(--app-muted);
+    --body-medium-color: #3c4c5e;
+    --body-loud-color: #0d1a28;
+
+    --header-color: #ffffff;
+    --header-branding-color: #ffffff;
+    --header-bg: var(--app-primary);
+    --header-link-color: #ffffff;
+
+    --breadcrumbs-fg: var(--app-muted);
+    --breadcrumbs-link-fg: var(--app-primary);
+    --breadcrumbs-bg: var(--app-surface-2);
+
+    --link-fg: var(--app-primary);
+    --link-hover-color: var(--app-primary-dark);
+    --link-selected-fg: var(--app-primary-dark);
+
+    --hairline-color: var(--app-border);
+    --border-color: var(--app-border);
+    --error-fg: var(--app-danger);
+
+    --message-debug-bg: var(--app-surface-3);
+    --message-info-bg: color-mix(in srgb, var(--app-primary) 12%, var(--app-surface));
+    --message-success-bg: color-mix(in srgb, var(--app-success) 14%, var(--app-surface));
+    --message-warning-bg: color-mix(in srgb, var(--app-warning) 16%, var(--app-surface));
+    --message-error-bg: color-mix(in srgb, var(--app-danger) 12%, var(--app-surface));
+
+    --darkened-bg: var(--app-surface-2);
+    --selected-bg: #e3edf7;
+    --selected-row: #e3f1fb;
+
+    --button-fg: #ffffff;
+    --button-bg: var(--app-primary);
+    --button-hover-bg: var(--app-primary-dark);
+    --default-button-bg: var(--app-primary-dark);
+    --default-button-hover-bg: var(--app-primary);
+    --close-button-bg: #334155;
+    --close-button-hover-bg: #1e293b;
+    --delete-button-bg: var(--app-danger);
+    --delete-button-hover-bg: #9f1239;
+
+    --object-tools-fg: #ffffff;
+    --object-tools-bg: #334155;
+    --object-tools-hover-bg: #1e293b;
+
+    --font-family-primary: "Aptos", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --font-family-monospace: "Cascadia Code", "Consolas", "SFMono-Regular", monospace;
+
+    color-scheme: light;
+}
+
+/* ── Dark theme ────────────────────────────────────────────────────── */
+
+html[data-theme="dark"] {
+    --app-bg: #0a1214;
+    --app-surface: #101b1e;
+    --app-surface-2: #152428;
+    --app-surface-3: #1c3036;
+    --app-primary: #67d4e8;
+    --app-primary-dark: #8ce3f0;
+    --app-header-from: #123039;
+    --app-header-to: #08171b;
+    --app-text: #e6f1f2;
+    --app-muted: #9db6b9;
+    --app-border: #263c42;
+    --app-success: #5ee0a0;
+    --app-warning: #f4b860;
+    --app-danger: #ff8296;
+    --app-on-primary: #071316;
+    --app-shadow: 0 16px 40px rgba(0, 0, 0, 0.4);
+    --app-focus: rgba(103, 212, 232, 0.6);
+
+    --primary: var(--app-primary);
+    --secondary: #123039;
+    --accent: #eaf6f8;
+    --primary-fg: var(--app-on-primary);
+
+    --body-fg: var(--app-text);
+    --body-bg: var(--app-bg);
+    --body-quiet-color: var(--app-muted);
+    --body-medium-color: #c3d6d8;
+    --body-loud-color: #ffffff;
+
+    --header-color: #eaf6f8;
+    --header-branding-color: #eaf6f8;
+    --header-bg: var(--app-surface-3);
+    --header-link-color: var(--app-text);
+
+    --breadcrumbs-fg: var(--app-muted);
+    --breadcrumbs-link-fg: var(--app-primary);
+    --breadcrumbs-bg: #0d181b;
+
+    --link-fg: var(--app-primary);
+    --link-hover-color: var(--app-primary-dark);
+    --link-selected-fg: var(--app-primary-dark);
+
+    --hairline-color: var(--app-border);
+    --border-color: var(--app-border);
+    --error-fg: var(--app-danger);
+
+    --message-debug-bg: var(--app-surface-2);
+    --message-info-bg: color-mix(in srgb, var(--app-primary) 14%, var(--app-surface));
+    --message-success-bg: color-mix(in srgb, var(--app-success) 14%, var(--app-surface));
+    --message-warning-bg: color-mix(in srgb, var(--app-warning) 16%, var(--app-surface));
+    --message-error-bg: color-mix(in srgb, var(--app-danger) 14%, var(--app-surface));
+
+    --darkened-bg: var(--app-surface-2);
+    --selected-bg: var(--app-surface-3);
+    --selected-row: var(--app-surface-2);
+
+    --button-fg: var(--app-on-primary);
+    --button-bg: var(--app-primary);
+    --button-hover-bg: var(--app-primary-dark);
+    --default-button-bg: #3aa9c0;
+    --default-button-hover-bg: var(--app-primary);
+    --close-button-bg: var(--app-surface-3);
+    --close-button-hover-bg: var(--app-border);
+    --delete-button-bg: var(--app-danger);
+    --delete-button-hover-bg: #ffa0ae;
+
+    --object-tools-fg: var(--app-text);
+    --object-tools-bg: var(--app-surface-3);
+    --object-tools-hover-bg: var(--app-border);
+
+    color-scheme: dark;
+}
+
+/* "Auto" follows the OS, exactly like Django's own dark_mode.css. */
+@media (prefers-color-scheme: dark) {
+    html[data-theme="auto"],
+    html:not([data-theme]) {
+        --app-bg: #0a1214;
+        --app-surface: #101b1e;
+        --app-surface-2: #152428;
+        --app-surface-3: #1c3036;
+        --app-primary: #67d4e8;
+        --app-primary-dark: #8ce3f0;
+        --app-header-from: #123039;
+        --app-header-to: #08171b;
+        --app-text: #e6f1f2;
+        --app-muted: #9db6b9;
+        --app-border: #263c42;
+        --app-success: #5ee0a0;
+        --app-warning: #f4b860;
+        --app-danger: #ff8296;
+        --app-on-primary: #071316;
+        --app-shadow: 0 16px 40px rgba(0, 0, 0, 0.4);
+        --app-focus: rgba(103, 212, 232, 0.6);
+
+        --primary: var(--app-primary);
+        --secondary: #123039;
+        --accent: #eaf6f8;
+        --primary-fg: var(--app-on-primary);
+
+        --body-fg: var(--app-text);
+        --body-bg: var(--app-bg);
+        --body-quiet-color: var(--app-muted);
+        --body-medium-color: #c3d6d8;
+        --body-loud-color: #ffffff;
+
+        --header-color: #eaf6f8;
+        --header-branding-color: #eaf6f8;
+        --header-bg: var(--app-surface-3);
+        --header-link-color: var(--app-text);
+
+        --breadcrumbs-fg: var(--app-muted);
+        --breadcrumbs-link-fg: var(--app-primary);
+        --breadcrumbs-bg: #0d181b;
+
+        --link-fg: var(--app-primary);
+        --link-hover-color: var(--app-primary-dark);
+        --link-selected-fg: var(--app-primary-dark);
+
+        --hairline-color: var(--app-border);
+        --border-color: var(--app-border);
+        --error-fg: var(--app-danger);
+
+        --message-debug-bg: var(--app-surface-2);
+        --message-info-bg: color-mix(in srgb, var(--app-primary) 14%, var(--app-surface));
+        --message-success-bg: color-mix(in srgb, var(--app-success) 14%, var(--app-surface));
+        --message-warning-bg: color-mix(in srgb, var(--app-warning) 16%, var(--app-surface));
+        --message-error-bg: color-mix(in srgb, var(--app-danger) 14%, var(--app-surface));
+
+        --darkened-bg: var(--app-surface-2);
+        --selected-bg: var(--app-surface-3);
+        --selected-row: var(--app-surface-2);
+
+        --button-fg: var(--app-on-primary);
+        --button-bg: var(--app-primary);
+        --button-hover-bg: var(--app-primary-dark);
+        --default-button-bg: #3aa9c0;
+        --default-button-hover-bg: var(--app-primary);
+        --close-button-bg: var(--app-surface-3);
+        --close-button-hover-bg: var(--app-border);
+        --delete-button-bg: var(--app-danger);
+        --delete-button-hover-bg: #ffa0ae;
+
+        --object-tools-fg: var(--app-text);
+        --object-tools-bg: var(--app-surface-3);
+        --object-tools-hover-bg: var(--app-border);
+
+        color-scheme: dark;
+    }
+}
+
+/* ── Shell ────────────────────────────────────────────────────────── */
+
+body {
+    font-family: var(--font-family-primary);
+    -webkit-font-smoothing: antialiased;
+}
+
+#container {
+    background: var(--body-bg);
+}
+
+#header {
+    background: linear-gradient(135deg, var(--app-header-from), var(--app-header-to));
+    color: #ffffff;
+    padding: 12px 24px;
+    box-shadow: var(--app-shadow);
+}
+
+#header a,
+#header a:link,
+#header a:visited {
+    color: #ffffff;
+}
+
+#header a:hover {
+    color: #d7f2f7;
+}
+
+#site-name {
+    font-size: 1.25rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    margin-inline-end: 18px;
+}
+
+#site-name a:link,
+#site-name a:visited {
+    color: #ffffff;
+}
+
+#user-tools {
+    font-size: 0.8125rem;
+    letter-spacing: 0;
+}
+
+#user-tools strong {
+    font-weight: 700;
+}
+
+#logout-form button {
+    color: #ffffff;
+    background: #be123c;
+    border-radius: 9px;
+    padding: 6px 12px;
+    font-weight: 600;
+    transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+#logout-form button:hover {
+    background: #9f1239;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+
+.theme-toggle {
+    border-radius: 8px;
+    transition: background-color 140ms ease;
+}
+
+.theme-toggle:hover {
+    background: rgba(255, 255, 255, 0.12);
+}
+
+/* ── Breadcrumbs ──────────────────────────────────────────────────── */
+
+div.breadcrumbs {
+    background: var(--breadcrumbs-bg);
+    color: var(--breadcrumbs-fg);
+    border-bottom: 1px solid var(--hairline-color);
+    padding: 10px 24px;
+    font-size: 0.8125rem;
+}
+
+div.breadcrumbs a {
+    color: var(--breadcrumbs-link-fg);
+    font-weight: 600;
+}
+
+div.breadcrumbs a:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+/* ── Content surfaces ─────────────────────────────────────────────── */
+
+#content {
+    padding: 24px;
+}
+
+#content h1 {
+    color: var(--body-fg);
+    font-weight: 700;
+    letter-spacing: -0.01em;
+}
+
+.module {
+    background: var(--app-surface);
+    border: 1px solid var(--hairline-color);
+    border-radius: var(--app-radius);
+    overflow: hidden;
+    box-shadow: var(--app-shadow);
+}
+
+.module h2,
+.module caption,
+.inline-group h2 {
+    padding: 10px 14px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+}
+
+.module caption,
+.inline-group h2 {
+    font-size: 0.75rem;
+}
+
+.module table th,
+.module table td {
+    border-bottom: 1px solid var(--hairline-color);
+}
+
+.module table tr:last-child td,
+.module table tr:last-child th {
+    border-bottom: 0;
+}
+
+.module table th a,
+.module table td a {
+    font-weight: 600;
+}
+
+.module table tr:hover td {
+    background: var(--darkened-bg);
+}
+
+.dashboard .module table th {
+    padding: 9px 14px;
+}
+
+.dashboard .module table td {
+    padding: 9px 14px;
+}
+
+#recent-actions-module h2 {
+    background: var(--header-bg);
+    color: var(--header-link-color);
+}
+
+/* ── Tables, lists and pagination ─────────────────────────────────── */
+
+#result_list {
+    background: var(--app-surface);
+    border: 1px solid var(--hairline-color);
+    border-radius: var(--app-radius);
+    overflow: hidden;
+}
+
+#result_list thead th {
+    background: var(--app-surface-3);
+    color: var(--body-fg);
+    border-bottom: 1px solid var(--hairline-color);
+    font-weight: 700;
+}
+
+#result_list thead th a {
+    color: var(--body-fg);
+}
+
+#result_list tbody td,
+#result_list tbody th {
+    border-bottom: 1px solid var(--hairline-color);
+}
+
+#result_list tbody tr:last-child td,
+#result_list tbody tr:last-child th {
+    border-bottom: 0;
+}
+
+#result_list tbody tr:hover td,
+#result_list tbody tr:hover th {
+    background: var(--darkened-bg);
+}
+
+.paginator {
+    background: var(--app-surface);
+    border: 1px solid var(--hairline-color);
+    border-radius: var(--app-radius);
+    padding: 8px 12px;
+}
+
+.paginator a,
+.paginator a:link,
+.paginator a:visited {
+    border-radius: 7px;
+}
+
+/* ── Actions, buttons and object tools ────────────────────────────── */
+
+.button,
+input[type="submit"],
+input[type="button"],
+.submit-row input,
+.submit-row a.button {
+    background: var(--button-bg);
+    color: var(--button-fg);
+    border: 1px solid transparent;
+    border-radius: 9px;
+    padding: 8px 14px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.button:hover,
+input[type="submit"]:hover,
+input[type="button"]:hover,
+.submit-row input:hover,
+.submit-row a.button:hover {
+    background: var(--button-hover-bg);
+}
+
+.button.default,
+input[type="submit"].default,
+.submit-row input.default {
+    background: var(--default-button-bg);
+}
+
+.button.default:hover,
+input[type="submit"].default:hover,
+.submit-row input.default:hover {
+    background: var(--default-button-hover-bg);
+}
+
+.submit-row {
+    background: var(--app-surface-2);
+    border: 1px solid var(--hairline-color);
+    border-radius: var(--app-radius);
+    padding: 12px 14px;
+}
+
+.submit-row a.deletelink {
+    border-radius: 9px;
+    padding: 8px 14px;
+    font-weight: 600;
+}
+
+.submit-row a.closelink {
+    border-radius: 9px;
+    padding: 8px 14px;
+    font-weight: 600;
+}
+
+.object-tools a,
+.object-tools a:link,
+.object-tools a:visited {
+    background: var(--object-tools-bg);
+    color: var(--object-tools-fg);
+    border-radius: 9px;
+    padding: 7px 14px;
+    font-weight: 600;
+    transition: background-color 140ms ease;
+}
+
+.object-tools a:hover,
+.object-tools a:focus {
+    background: var(--object-tools-hover-bg);
+}
+
+.object-tools a.addlink {
+    background: var(--button-bg);
+    color: var(--button-fg);
+}
+
+.object-tools a.addlink:hover,
+.object-tools a.addlink:focus {
+    background: var(--button-hover-bg);
+}
+
+/* ── Forms ───────────────────────────────────────────────────────── */
+
+input[type="text"],
+input[type="password"],
+input[type="email"],
+input[type="url"],
+input[type="number"],
+input[type="tel"],
+input[type="search"],
+input[type="date"],
+input[type="time"],
+input[type="datetime-local"],
+textarea,
+select,
+.vTextField,
+.vURLField,
+.vBigIntegerField,
+.vForeignKeyRawIdAdminField {
+    background: var(--app-surface);
+    color: var(--app-text);
+    border: 1px solid var(--hairline-color);
+    border-radius: 8px;
+    padding: 7px 10px;
+    min-height: 34px;
+}
+
+select {
+    padding-right: 26px;
+}
+
+textarea {
+    min-height: 80px;
+}
+
+input[type="text"]:focus,
+input[type="password"]:focus,
+input[type="email"]:focus,
+input[type="url"]:focus,
+input[type="number"]:focus,
+input[type="tel"]:focus,
+input[type="search"]:focus,
+input[type="date"]:focus,
+input[type="time"]:focus,
+input[type="datetime-local"]:focus,
+textarea:focus,
+select:focus,
+.vTextField:focus {
+    border-color: var(--primary);
+    outline: 2px solid var(--app-focus);
+    outline-offset: 1px;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+    accent-color: var(--primary);
+}
+
+.form-row {
+    border-bottom: 1px solid var(--hairline-color);
+    padding: 10px 0;
+}
+
+.form-row:last-child {
+    border-bottom: 0;
+}
+
+.aligned label {
+    color: var(--body-fg);
+    font-weight: 600;
+}
+
+.help,
+p.help,
+form p.help {
+    color: var(--body-quiet-color);
+}
+
+.readonly {
+    background: var(--app-surface-2);
+    border-radius: 8px;
+    padding: 7px 10px;
+}
+
+fieldset.module {
+    padding: 0;
+}
+
+fieldset.module h2 {
+    margin: 0;
+}
+
+.errorlist {
+    color: var(--error-fg);
+}
+
+.errornote {
+    background: var(--message-error-bg);
+    border: 1px solid color-mix(in srgb, var(--app-danger) 35%, transparent);
+    border-radius: var(--app-radius);
+    padding: 10px 14px;
+}
+
+/* Filter/select widgets used by many-to-many and FK fields. */
+.selector select {
+    border-radius: 8px;
+}
+
+.selector-chosen h2 {
+    background: var(--header-bg);
+    color: var(--header-link-color);
+}
+
+/* ── Changelist ──────────────────────────────────────────────────── */
+
+#changelist {
+    background: transparent;
+    border: 0;
+}
+
+#changelist .actions {
+    background: var(--app-surface);
+    border: 1px solid var(--hairline-color);
+    border-radius: var(--app-radius);
+    padding: 8px 12px;
+}
+
+#changelist-filter {
+    background: var(--app-surface);
+    border: 1px solid var(--hairline-color);
+    border-radius: var(--app-radius);
+    overflow: hidden;
+}
+
+#changelist-filter h2 {
+    padding: 10px 14px;
+    font-weight: 700;
+}
+
+#changelist-filter h3 {
+    color: var(--body-fg);
+}
+
+#changelist-search input[type="text"] {
+    min-width: 240px;
+}
+
+#toolbar {
+    background: var(--app-surface);
+    border: 1px solid var(--hairline-color);
+    border-radius: var(--app-radius);
+    padding: 10px 14px;
+}
+
+/* ── Messages ───────────────────────────────────────────────────── */
+
+ul.messagelist li {
+    border-radius: var(--app-radius);
+    border: 1px solid color-mix(in srgb, var(--body-fg) 12%, transparent);
+}
+
+ul.messagelist li.success {
+    border-color: color-mix(in srgb, var(--app-success) 35%, transparent);
+}
+
+ul.messagelist li.warning {
+    border-color: color-mix(in srgb, var(--app-warning) 35%, transparent);
+}
+
+ul.messagelist li.error {
+    border-color: color-mix(in srgb, var(--app-danger) 35%, transparent);
+}
+
+/* ── Nav sidebar (collapsible admin menu) ────────────────────────── */
+
+#nav-sidebar {
+    background: var(--app-surface);
+    border-right: 1px solid var(--hairline-color);
+}
+
+#nav-sidebar .current-model,
+#nav-sidebar a:hover {
+    background: var(--darkened-bg);
+}
+
+.toggle-nav-sidebar {
+    background: var(--app-surface);
+    border-right: 1px solid var(--hairline-color);
+}
+
+/* ── Login and popups ───────────────────────────────────────────── */
+
+body.login {
+    background:
+        radial-gradient(
+            circle at 15% 0%,
+            color-mix(in srgb, var(--app-primary) 16%, transparent),
+            transparent 55%
+        ),
+        var(--app-bg);
+}
+
+body.login #container {
+    background: var(--app-surface);
+    border: 1px solid var(--hairline-color);
+    border-radius: 14px;
+    box-shadow: var(--app-shadow);
+    overflow: hidden;
+    width: min(92vw, 430px);
+    margin: 9vh auto;
+}
+
+body.login #header {
+    padding: 16px 20px;
+    justify-content: flex-start;
+}
+
+body.login #content {
+    padding: 24px;
+}
+
+body.login .form-row {
+    padding: 8px 0;
+}
+
+body.login .form-row label {
+    font-weight: 600;
+}
+
+body.login .submit-row {
+    background: transparent;
+    border: 0;
+    padding: 12px 0 0;
+}
+
+body.login .submit-row input {
+    width: 100%;
+}
+
+body.popup #header {
+    padding: 10px 16px;
+}
+
+/* ── Focus, motion, and narrow screens ──────────────────────────── */
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+.theme-toggle:focus-visible {
+    outline: 2px solid var(--app-focus);
+    outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #header a,
+    #logout-form button,
+    .theme-toggle,
+    .button,
+    input[type="submit"],
+    input[type="button"],
+    .submit-row input,
+    .submit-row a,
+    .object-tools a {
+        transition: none;
+    }
+}
+
+@media (max-width: 767px) {
+    #header {
+        padding: 10px 16px;
+    }
+
+    div.breadcrumbs {
+        padding: 8px 16px;
+    }
+
+    #content {
+        padding: 16px;
+    }
+}
