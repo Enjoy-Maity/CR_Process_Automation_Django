@@ -370,7 +370,7 @@ markers rather than the viewing user's own run.
 | `cr_process_automation/db_backend.py` | Shared backend resolver with Docker Engine probe (`auto`, `sqlite`, `postgresql`). |
 | `dashboard/management/commands/import_master_cr.py` | Imports the daily planning sheet into `MasterCRDatabase` using CoW versioning. |
 | `cr_process_automation/extra_depency_module.py` | Empty placeholder; filename spelling is intentional as found in the repo. |
-| `cr_process_automation/db_start.py` | Follows `DB_BACKEND`; starts PostgreSQL or prepares SQLite, migrates, loads `sync_data.json`, waits for PostgreSQL replay unless `--no-sync`. Flags: `--db`, `--fresh`, `--status`, `--no-sync`. |
+| `cr_process_automation/db_start.py` | Follows `DB_BACKEND`; starts PostgreSQL or prepares SQLite, migrates, loads `sync_data.json` when the database is empty, waits for PostgreSQL replay unless `--no-sync`. Flags: `--db`, `--fresh`, `--status`, `--no-sync`, `--force-sync`. |
 | `cr_process_automation/db_stop.py` | Follows `DB_BACKEND`; dumps/writes fixtures, cleans temp/log artefacts, and backs up/stops only the active backend. Flags: `--db`, `--backup`, `--no-sync`, `--wipe`. |
 | `cr_process_automation/docker-compose.yml` | Master/replica PostgreSQL services with health checks and ports `5432`/`5433`. |
 | `cr_process_automation/setup.sh`, `pre-start.sh` | Prepare DB volume directories and start Compose services. |

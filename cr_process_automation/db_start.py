@@ -519,12 +519,52 @@ def migrate(python: str) -> None:
     run([python, str(MANAGE_PY), "migrate", "--database", "default"])
     ok("Migrations applied.")
 
-def load_fixture(python: str) -> None:
+def database_has_data(python: str) -> bool:
+    """True when the target database already holds application rows.
+
+    Loading a full snapshot fixture into a populated database collides with
+    the copy-on-write unique constraints (a newer fixture row can share
+    ``cr_no`` with an older active row), so the loader is skipped unless the
+    caller forces it.
+    """
+    probe = (
+        "from dashboard.models import ("
+        "MasterCRDatabase, SelectedDateTable, CRWiseStatus,"
+        " NIAMTicketGenerationTable, UserManagement, TaskRun);"
+        "print('SYNC_ROWS',"
+        " MasterCRDatabase.objects.using('default').count()"
+        " + SelectedDateTable.objects.using('default').count()"
+        " + CRWiseStatus.objects.using('default').count()"
+        " + NIAMTicketGenerationTable.objects.using('default').count()"
+        " + UserManagement.objects.using('default').count()"
+        " + TaskRun.objects.using('default').count())"
+    )
+    result = run(
+        [python, str(MANAGE_PY), "shell", "-c", probe],
+        capture=True,
+        check=False,
+    )
+    for line in (result.stdout or "").splitlines():
+        if line.startswith("SYNC_ROWS"):
+            try:
+                return int(line.split()[1]) > 0
+            except (IndexError, ValueError):
+                return False
+    return False
+
+def load_fixture(python: str, force: bool = False) -> None:
     if not FIXTURE.exists():
         warn(f"Fixture not found: {FIXTURE} — skipping.")
         return
+    if not force and database_has_data(python):
+        warn("Database already contains data - skipping sync_data.json load.")
+        warn("Use --fresh to rebuild from the fixture, or --force-sync to load it anyway.")
+        return
     step(f"Loading fixture '{FIXTURE.name}' into db-master...")
-    run([python, str(MANAGE_PY), "loaddata", "--database", "default", str(FIXTURE)])
+    run([
+        python, str(MANAGE_PY), "loaddata", "--database", "default",
+        "--ignorenonexistent", str(FIXTURE),
+    ])
     ok("Fixture loaded.")
 
 def show_status(dc: list[str], python: str) -> None:
@@ -584,6 +624,13 @@ def main() -> None:
         "--no-sync", action="store_true",
         help="Skip loading sync_data.json this run.",
     )
+    parser.add_argument(
+        "--force-sync", action="store_true",
+        help=(
+            "Load sync_data.json even when the database already has data. "
+            "May fail with UNIQUE constraint errors on copy-on-write tables."
+        ),
+    )
     args = parser.parse_args()
 
     python = _find_python()
@@ -602,7 +649,7 @@ def main() -> None:
         prepare_sqlite(destroy_volumes=args.fresh)
         migrate(python)
         if not args.no_sync:
-            load_fixture(python)
+            load_fixture(python, force=args.force_sync)
         else:
             info("Skipping sync_data.json load (--no-sync).")
         ok("SQLite database ready.")
@@ -627,7 +674,7 @@ def main() -> None:
     migrate(python)
 
     if not args.no_sync:
-        load_fixture(python)
+        load_fixture(python, force=args.force_sync)
         _wait_for_sync(dc)
     else:
         info("Skipping sync_data.json load (--no-sync).")

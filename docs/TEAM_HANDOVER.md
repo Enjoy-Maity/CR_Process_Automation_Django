@@ -279,14 +279,7 @@ cd cr_process_automation
 python db_start.py --no-sync
 ```
 
-`--no-sync` skips loading `sync_data.json`. In PostgreSQL mode it still
-starts/recreates containers, waits for master health and replica streaming, and
-runs migrations on the master; the replay-position check for the fixture load is
-skipped. In SQLite mode it runs migrations against `db.master.sqlite3` and never
-touches Docker. `--fresh` destroys PostgreSQL volumes or SQLite files and must
-not be used for routine restarts; `--status` reports the active backend.
-`db_start.py` normalizes shell-script line endings only before starting PostgreSQL
-containers.
+`db_start.py` also skips the `sync_data.json` load automatically when the target database already contains application rows, because a full snapshot fixture can collide with the copy-on-write unique constraints (for example `master_cr_database.cr_no`). Use `--no-sync` to skip it explicitly, or `--force-sync` to attempt the load anyway. In PostgreSQL mode it still starts/recreates containers, waits for master health and replica streaming, and runs migrations on the master; the replay-position check for the fixture load is skipped when the load is skipped. In SQLite mode it runs migrations against `db.master.sqlite3` and never touches Docker. `--fresh` destroys PostgreSQL volumes or SQLite files and must not be used for routine restarts; `--status` reports the active backend. `db_start.py` normalizes shell-script line endings only before starting PostgreSQL containers.
 
 `db_stop.py` uses the same selection: it writes `sync_data.json` for either
 backend, creates a `.sqlite3` backup for SQLite or a `.sql` dump for PostgreSQL,
