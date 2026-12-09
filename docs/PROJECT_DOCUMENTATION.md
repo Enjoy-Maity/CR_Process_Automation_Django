@@ -103,7 +103,7 @@ Related documents:
 | 3 | Install/Test Plan Downloads | CR Planning | ITSM | Plan files per CR under `{date}/Plan_Files_Download/{region}/{CR}_{Circle}/`; Download zips the selected regions' CR folders to `Users/<user>/<date>/Install_Test_Plan_Downloads/Plan_Files_Download_<regions and>.zip`. |
 | 4 | BPMS CR Hygiene Checks | CR Planning | ITSM | `{date}/BPMS_CR_Hygiene_Checks/{region}/BPMS_CR_Hygiene_Checks_{region}.xlsx` per selected region; Download consolidates to `Users/<user>/<date>/BPMS CR Hygiene Checks/BPMS_CR_Hygiene_Checks_<regions and>.xlsx` (sheet `BPMS_CR_Hygiene_Checks`). |
 | 5 | MOP Attachment & Approvals | CR Planning | ITSM | `{date}/MOP_Attachment_Approvals/{region}/MOP_Attachment_Approval_status_{region}.xlsx` per selected region; Download consolidates to `Users/<user>/<date>/MOP_Attachment_Approvals/MOP_Attachment_Approval_status_<regions and>.xlsx`. |
-| 6 | Final Email Package | CR Planning table only | — | Declared but module is absent; starting it fails at import. |
+| 6 | Final Email Package | CR Planning | — | Exports the night's **planned** `SelectedDateTable` rows using only the planning-sheet template columns (CoW metadata such as `version` and `is_active` is excluded) to `{date}/Final_Package_Preparation/Final_Package.xlsx`. |
 | 7 | NIAM Ticket Generation | generic task API | NIAM | Strict NIAM input generation. |
 | 8 | Fetch CRs | NIAM Template Database | NIAM | Rebuilds selected-date rows, adds eligible NIAM rows. |
 | 9 | Raise NIAM Tickets | NIAM Template Database | NIAM | Writes `RITM Output_PS_Core_<night>.xlsx`. |
@@ -260,8 +260,6 @@ views layer fans the task-1/9 artefact out to every selected region.
 
 ### 3.5 Task/utility limitations
 
-- Task 6 is mapped to `dashboard.task_modules.final_email_package.tasks`, but no
-  such module exists; starting it fails before the thread starts.
 - `REGION_TASK_IDS` includes 9 but excludes 7 and 8, even though tasks 7/8 use
   region-based NIAM paths.
 - `views.py` has its own `TASKS_REQUIRING_AUTH = {1, 2, 3, 4, 5}` alongside
@@ -491,7 +489,6 @@ All templates extending `dashboard/base_main.html` inherit `dashboard/css/style.
 
 | Area | Limitation |
 |---|---|
-| Task 6 | `final_email_package.tasks` is mapped but absent; starting it fails before the thread starts. |
 | Task 7 UI | Startable via generic API but has no dedicated NIAM page button. |
 | Region fan-out | `REGION_TASK_IDS` is (1, 2, 3, 4, 5, 9) but only `REGION_FANOUT_TASK_IDS` (1, 9) rely on the copy fan-out; tasks 2–5 write per-region outputs natively, and NIAM input workbooks for tasks 7/8 are not fanned out. |
 | NIAM metadata | `NIAMTicketGenerationTable` has no `region` field; its display/edit region is derived from node details (CR region as fallback), and workbook write-back is scoped to that derived region. |

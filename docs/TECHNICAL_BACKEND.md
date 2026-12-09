@@ -259,7 +259,7 @@ Resolved files must be under `settings.HOST_DOWNLOAD_FOLDER` or the user's priva
 ### Keys and paths
 
 - Keys: `north`, `west`, `east`, `south`; default when absent: `all`.
-- `region_paths.REGION_TASK_IDS = (1, 2, 3, 4, 5, 9)`; task 6 is deliberately excluded.
+- `region_paths.REGION_TASK_IDS = (1, 2, 3, 4, 5, 9)`; task 6 is deliberately excluded because it produces one package for the date, not a per-region artefact.
 - `region_paths.REGION_FANOUT_TASK_IDS = (1, 9)`: only these tasks rely on the
   views layer copying their single artefact into every selected region folder.
   Tasks 2–5 write one artefact per selected region themselves (each file holds
@@ -317,7 +317,7 @@ It returns a dict with `status`, `message`, `download_ready`, usually `download_
 | 3 | `dashboard.task_modules.install_test_plan_downloads.tasks` | ITSM auth; filters planned CRs; downloads each CR's plans into `PLAN_FILES_DOWNLOAD_FOLDER/{region}/{CR}_{Circle}/`; the Download endpoint zips them on demand; returns `counts: {}`. |
 | 4 | `dashboard.task_modules.bpms_cr_hygiene_checks.tasks` | ITSM auth; BPMS CR hygiene checks; writes one `BPMS_CR_HYGIENE_CHECKS_FILE` per selected region (sheet `BPMS_CR_Hygiene_Checks`); returns `counts: {}`. |
 | 5 | `dashboard.task_modules.mop_attachment_approvals.tasks` | ITSM auth; MOP attachment/approval validation; writes one `MOP_ATTACHMENT_CR_APPROVAL_VALIDATION_FILE` per selected region; returns `counts: {}`. |
-| 6 | `dashboard.task_modules.final_email_package.tasks` | Declared in `TASKS`/`TASK_MODULE_MAP` but absent from the repository; `start_task()` fails at import. |
+| 6 | `dashboard.task_modules.final_email_package.tasks` | Reads the planned `SelectedDateTable` rows for the execution date and exports only the planning-sheet template columns (no CoW metadata) to `{date}/Final_Package_Preparation/Final_Package.xlsx`; returns `counts: {total_crs}`. |
 | 7 | `dashboard.task_modules.niam_ticket_generation.tasks` | Strict NIAM input generation; upserts `NIAMTicketGenerationTable`, writes RITM Input workbook. |
 | 8 | `dashboard.task_modules.niam_ticket_generation.tasks` | Fetch CRs for night; rebuilds scoped `SelectedDateTable`; adds eligible NIAM rows; writes RITM Input workbook. |
 | 9 | `dashboard.task_modules.niam_ticket_generation.niam_ticket_generation_tasks` | Playwright NIAM ticket raising; updates statuses/failure reasons; writes RITM Output workbook (yellow bold header; `NIAM Ticket Status` green on Success, red with white text on Failure). |
@@ -449,7 +449,6 @@ Datetimes are stored in UTC because `USE_TZ=True`. Every user-facing time (task-
 
 | Area | Limitation |
 |---|---|
-| Task 6 | `final_email_package.tasks` does not exist; starting task 6 fails before thread start. |
 | NIAM region metadata | `NIAMTicketGenerationTable` has no `region` field. `utils/niam_region.py` derives one from `node_details` (CR region fallback); unknown/mixed rows stay read-only and workbook write-back is scoped per derived region. |
 | NIAM fan-out | Only task 9 (`RITM Output`) is in `REGION_TASK_IDS`; task 7/8 input workbooks are not fanned out by `publish_region_output()`. |
 | Replica sync | `check_replica_sync_status()` always returns `complete`/`ready`; `utils/replica_sync.py` is still SQLite-oriented while settings use PostgreSQL. |

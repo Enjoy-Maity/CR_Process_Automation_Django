@@ -1449,6 +1449,120 @@ class NiamRowMaintenanceTests(SimpleTestCase):
             self.assertEqual(Path(target).read_text(encoding="utf-8"), "data")
 
 
+class FinalEmailPackageTests(SimpleTestCase):
+    """Task 6 exports SelectedDateTable using only planning-sheet columns."""
+
+    def _module(self):
+        from dashboard.task_modules.final_email_package import tasks as package
+
+        return package
+
+    def test_export_columns_match_the_planning_sheet_template(self):
+        from django.conf import settings
+
+        package = self._module()
+        labels = [label for label, _ in package.planning_columns()]
+        fields = [field for _, field in package.planning_columns()]
+
+        self.assertEqual(labels, settings.PLANNING_SHEET_COLUMNS)
+        for metadata in ("version", "is_active", "parent_reference_id"):
+            self.assertNotIn(metadata, fields)
+
+    def test_package_path_is_outside_the_region_hierarchy(self):
+        package = self._module()
+        with tempfile.TemporaryDirectory() as root:
+            with patch.object(package.settings, "HOST_DOWNLOAD_FOLDER", root):
+                target = package.package_output_path("2026-12-01")
+
+        self.assertEqual(
+            target,
+            Path(root)
+            / "01-Dec-26"
+            / "Final_Package_Preparation"
+            / "Final_Package.xlsx",
+        )
+
+    def test_run_task_exports_template_columns_only(self):
+        from django.conf import settings
+        from openpyxl import load_workbook
+
+        package = self._module()
+        columns = package.planning_columns()
+        row = {field: "" for _, field in columns}
+        row.update({
+            "sno": 1,
+            "cr_no": "CRQ000000000001",
+            "planning_status": "Planned",
+            "execution_date": datetime(2026, 12, 2).date(),
+            "scheduled_start_date": datetime(
+                2026, 12, 2, 10, 0, tzinfo=dt_timezone.utc
+            ),
+        })
+        not_planned = dict(row)
+        not_planned.update({
+            "sno": 2,
+            "cr_no": "CRQ000000000002",
+            "planning_status": "Discussed",
+        })
+
+        with tempfile.TemporaryDirectory() as root:
+            runtime = {"run_dir": str(Path(root) / "run"), "download_ready": False}
+            objects = MagicMock()
+            objects.using.return_value.filter.return_value.order_by.return_value \
+                .values.return_value = [row, not_planned]
+            with (
+                patch.object(package.settings, "HOST_DOWNLOAD_FOLDER", root),
+                patch("dashboard.models.SelectedDateTable.objects", objects),
+            ):
+                result = package.run_task(
+                    request=None,
+                    task={"name": "Final Email Package"},
+                    runtime=runtime,
+                    selected_date="2026-12-01",
+                )
+
+            self.assertEqual(result["status"], "Completed")
+            self.assertTrue(result["download_ready"])
+            self.assertEqual(runtime["total_crs"], 1)
+            target = Path(result["download_name"])
+            self.assertEqual(
+                target,
+                Path(root)
+                / "01-Dec-26"
+                / "Final_Package_Preparation"
+                / "Final_Package.xlsx",
+            )
+            ws = load_workbook(target)["Final Email Package"]
+            headers = [cell.value for cell in ws[1]]
+            self.assertEqual(headers, settings.PLANNING_SHEET_COLUMNS)
+            self.assertNotIn("version", headers)
+            self.assertNotIn("is_active", headers)
+            # Only the planned row is exported.
+            self.assertEqual(ws.max_row, 2)
+            cr_column = headers.index("CR No") + 1
+            self.assertEqual(
+                ws.cell(row=2, column=cr_column).value, "CRQ000000000001"
+            )
+
+    def test_run_task_without_rows_has_no_download(self):
+        package = self._module()
+        runtime = {"run_dir": "run", "download_ready": False}
+        objects = MagicMock()
+        objects.using.return_value.filter.return_value.order_by.return_value \
+            .values.return_value = []
+        with patch("dashboard.models.SelectedDateTable.objects", objects):
+            result = package.run_task(
+                request=None,
+                task={"name": "Final Email Package"},
+                runtime=runtime,
+                selected_date="2026-12-01",
+            )
+
+        self.assertEqual(result["status"], "Completed")
+        self.assertFalse(result["download_ready"])
+        self.assertFalse(runtime["download_ready"])
+
+
 class AdminThemeTests(SimpleTestCase):
     """Django's model admin at /admin/models/ carries the app's theme."""
 
