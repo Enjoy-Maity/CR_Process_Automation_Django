@@ -187,7 +187,13 @@ window.waitForRegionSelection = function () {
     return regionSelectionWriteChain;
 };
 
+let regionFilterRequestSeq = 0;
+// Set as soon as the user touches the date or a region, so the async session
+// restore cannot overwrite their newer choice.
+let homeUserInteracted = false;
+
 async function applyRegionFilter(silent) {
+    const seq = ++regionFilterRequestSeq;
     const dateInput = document.getElementById("cr_filter_date");
     const date = dateInput ? dateInput.value.trim() : '';
     const checkboxes = document.querySelectorAll(".region-checkbox:checked");
@@ -203,6 +209,10 @@ async function applyRegionFilter(silent) {
     try {
         const response = await fetch(`/filter-region-crs/?${params.toString()}`);
         const data = await response.json();
+        // Several filter requests can be in flight at once (date change,
+        // region change, Apply). Only the newest may touch the table; an older
+        // response landing last used to overwrite it with stale counts.
+        if (seq !== regionFilterRequestSeq) return false;
         if (!data.ok) {
             if (!silent) alert(data.message || "Failed to fetch region CR counts.");
             return false;
@@ -230,7 +240,9 @@ async function applyRegionFilter(silent) {
         saveHomeSessionState(date, regions, countsAll, countsPlanned);
         return true;
     } catch (e) {
-        if (!silent) alert("Error fetching region CR data.");
+        if (seq === regionFilterRequestSeq && !silent) {
+            alert("Error fetching region CR data.");
+        }
         return false;
     }
 }
@@ -262,6 +274,11 @@ async function restoreHomeSessionState() {
         // Fall back to the server-rendered selection.
         regions = Array.isArray(window.SELECTED_REGIONS) ? window.SELECTED_REGIONS : [];
     }
+
+    // The user may have picked a date or region while this fetch was in
+    // flight; their intent wins over the restored snapshot.
+    if (homeUserInteracted) return true;
+
     window.SELECTED_REGIONS = regions;
 
     if (window.RegionLocks && typeof window.RegionLocks.syncPersistedSelection === "function") {
@@ -276,17 +293,36 @@ async function restoreHomeSessionState() {
     return true;
 }
 
-document.getElementById("apply_region_filter_btn").addEventListener("click", function () {
+document.getElementById("apply_region_filter_btn").addEventListener("click", async function () {
+    // Never race a pending /api/region-selection/ write: the server narrows
+    // the filter to the persisted selection, so a click that arrives first
+    // silently drops the newly checked regions.
+    if (typeof window.waitForRegionSelection === "function") {
+        await window.waitForRegionSelection();
+    }
     applyRegionFilter(false);
 });
 
 // Selecting the night or changing regions refreshes the counts from the
 // backend immediately; the Apply button remains for an explicit re-fetch.
 document.getElementById("cr_filter_date").addEventListener("change", function () {
+    homeUserInteracted = true;
     applyRegionFilter(true);
 });
 document.querySelectorAll(".region-checkbox").forEach(function (checkbox) {
     checkbox.addEventListener("change", async function () {
+        homeUserInteracted = true;
+        // Mirror the intent immediately. The 3s lock heartbeat reads this
+        // list to tell an intentional check from a region held by someone
+        // else; without it a stale lock response could uncheck the region
+        // while the selection POST was still in flight.
+        const selected = new Set(
+            (window.SELECTED_REGIONS || []).map(value => String(value).toLowerCase())
+        );
+        if (checkbox.checked) selected.add(checkbox.value);
+        else selected.delete(checkbox.value);
+        window.SELECTED_REGIONS = Array.from(selected);
+
         // Persist the exact checked set before refreshing counts/tasks. An
         // unchecked region is removed here, not on page unload.
         await persistRegionSelection();
