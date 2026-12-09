@@ -73,9 +73,9 @@ logger = logging.getLogger(__name__)
 
 TASKS = [
     {"id": 1, "sequence_no": 1, "name": "RAW Report to Template", "download_required": True},
-    {"id": 2, "sequence_no": 2, "name": "CR Hygiene Checks", "download_required": True},
+    {"id": 2, "sequence_no": 2, "name": "CR Hygiene Checks (Non-BPMS)", "download_required": True},
     {"id": 3, "sequence_no": 3, "name": "Install/Test Plan Downloads", "download_required": True},
-    {"id": 4, "sequence_no": 4, "name": "BPMS CR Hygiene Checks", "download_required": True},
+    {"id": 4, "sequence_no": 4, "name": "CR Hygiene Checks (BPMS)", "download_required": True},
     {"id": 5, "sequence_no": 5, "name": "MOP Attachment & Approvals", "download_required": True},
     {"id": 6, "sequence_no": 6, "name": "Final Email Package", "download_required": True},
 ]
@@ -2184,7 +2184,7 @@ def dashboard_view(request):
 ADMIN_REGION_KEYS = ("north", "west", "east", "south")
 
 ADMIN_TASK_HEALTH_COLUMNS = (
-    ("CR_Hygiene_Checks", "CR Hygiene Checks"),
+    ("CR_Hygiene_Checks", "CR Hygiene Checks (Non-BPMS)"),
     ("Install_Test_Plan_Downloads", "Install/Test Plans"),
     ("MOP_Attachment", "MOP Attachment"),
     ("CR_Approvals", "CR Approvals"),

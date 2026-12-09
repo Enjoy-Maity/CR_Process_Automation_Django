@@ -232,7 +232,7 @@ class Task2BatchIsolationTests(SimpleTestCase):
 
         logs = []
         runtime = {"run_key": "task2-test-run", "status": "Running"}
-        task = {"name": "CR Hygiene Checks"}
+        task = {"name": "CR Hygiene Checks (Non-BPMS)"}
         df = pd.DataFrame({"CR No": ["CRQ-1", "CRQ-2", "CRQ-3"]})
 
         task2.glogs = Queue()
@@ -1672,7 +1672,7 @@ class AdminDashboardTests(SimpleTestCase):
         ordered.__getitem__.return_value = [
             {
                 "id": 12,
-                "task__name": "CR Hygiene Checks",
+                "task__name": "CR Hygiene Checks (Non-BPMS)",
                 "triggered_by__username": "karan",
                 "status": "Successful",
                 "completed_at": datetime(2026, 12, 4, 14, 35, 0, tzinfo=dt_timezone.utc),
@@ -1730,14 +1730,14 @@ class AdminDashboardTests(SimpleTestCase):
 
         # Completed contexts are not live runs.
         self.assertEqual(len(snapshot["active_runs"]), 1)
-        self.assertEqual(snapshot["active_runs"][0]["task_name"], "CR Hygiene Checks")
+        self.assertEqual(snapshot["active_runs"][0]["task_name"], "CR Hygiene Checks (Non-BPMS)")
         self.assertEqual(snapshot["active_runs"][0]["username"], "karan")
 
         self.assertEqual(
             snapshot["recent_runs"][0],
             {
                 "id": 12,
-                "task": "CR Hygiene Checks",
+                "task": "CR Hygiene Checks (Non-BPMS)",
                 "user": "karan",
                 "status": "Successful",
                 "completed_at": "04 Dec 20:05",
