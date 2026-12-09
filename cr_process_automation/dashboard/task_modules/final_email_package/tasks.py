@@ -8,7 +8,8 @@ export because only ``PLANNING_SHEET_COLUMNS`` mapped through
 
 The package is written outside the region hierarchy::
 
-    HOST_DOWNLOAD_FOLDER/<dd-b-yy>/Final_Package_Preparation/Final_Package.xlsx
+    HOST_DOWNLOAD_FOLDER/<dd-b-yy>/Final_Package_Preparation/
+        Final_Package_<d-Mon-yyyy>.xlsx
 """
 
 from __future__ import annotations
@@ -20,12 +21,74 @@ from typing import List
 import dateutil.parser as dp
 import pandas as pd
 from django.conf import settings
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 
 from dashboard.utils.file_locks import file_lock
 
 PACKAGE_FOLDER_NAME = "Final_Package_Preparation"
-PACKAGE_FILE_NAME = "Final_Package.xlsx"
+PACKAGE_FILE_PREFIX = "Final_Package"
 PACKAGE_SHEET_NAME = "Final Email Package"
+
+# Columns whose blank / whitespace / "NA" cells are flagged red.
+RED_WHEN_EMPTY_COLUMNS = [
+    "S.No.",
+    "MS/Project",
+    "Execution Date",
+    "Maintainence Window",
+    "CR No",
+    "Priority",
+    "Risk",
+    "Region",
+    "Circle",
+    "Node Details",
+    "Node Count",
+    "Activity Description",
+    "BPMS CR (Yes/No)",
+    "Planning Status",
+    "Activity Executor",
+    "Auditor Name",
+    "Technical Validator",
+    "Service Affecting",
+    "Impact",
+    "Test Cases",
+    "KPI SPOC (Night)",
+    "KPI SPOC (Morning)",
+    "Inter-Domain Activity",
+    "Inter-Domain KPI Required",
+    "Activity Type",
+    "Vendor",
+    "Protocol",
+    "Execution Type",
+    "Team",
+    "Scheduled Start Date+",
+    "Scheduled End Date+",
+]
+
+# Columns that are never coloured, even when empty.
+NO_EMPTY_RULE_COLUMNS = [
+    "Activity Status",
+    "Reason For Rollback/Cancel",
+    "KPI Name",
+    "Inter-Domain Measuring KPIs",
+    "CLI Availability",
+    "NIAM Ticket Required (Yes/No)",
+    "NIAM Node Type",
+    "Additional Info",
+]
+
+_RED_WHEN_EMPTY = set(RED_WHEN_EMPTY_COLUMNS)
+_EMPTY_MARKERS = {"na", "n/a"}
+
+_HEADER_FILL = PatternFill("solid", fgColor="4472C4")
+_HEADER_FONT = Font(bold=True, color="FFFFFF")
+_EMPTY_FILL = PatternFill("solid", fgColor="FF0000")
+_EMPTY_FONT = Font(bold=True, color="000000")
+_THIN = Side(style="thin", color="BFBFBF")
+_BORDER = Border(left=_THIN, right=_THIN, top=_THIN, bottom=_THIN)
+_MAX_WIDTH = 60.0
+_MIN_WIDTH = 10.0
+_WIDTH_SAMPLE_ROWS = 300
 
 
 def _night_datetime(selected_date) -> datetime:
@@ -52,6 +115,12 @@ def planning_columns() -> List[tuple]:
     ]
 
 
+def package_file_name(selected_date) -> str:
+    """``Final_Package_9-Dec-2026.xlsx`` (no zero padding on the day)."""
+    night = _night_datetime(selected_date)
+    return f"{PACKAGE_FILE_PREFIX}_{night.day}-{night.strftime('%b-%Y')}.xlsx"
+
+
 def package_output_path(selected_date) -> Path:
     """Shared package path, outside any region folder."""
     date_label = _night_datetime(selected_date).strftime("%d-%b-%y")
@@ -59,7 +128,7 @@ def package_output_path(selected_date) -> Path:
         Path(settings.HOST_DOWNLOAD_FOLDER)
         / date_label
         / PACKAGE_FOLDER_NAME
-        / PACKAGE_FILE_NAME
+        / package_file_name(selected_date)
     )
 
 
@@ -108,6 +177,56 @@ def _naive_excel_datetimes(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _is_empty(value) -> bool:
+    """Blank, whitespace-only, NaN/NaT, or NA/N/A."""
+    if value is None:
+        return True
+    try:
+        if pd.isna(value):
+            return True
+    except (TypeError, ValueError):
+        pass
+    text = str(value).strip()
+    return not text or text.casefold() in _EMPTY_MARKERS
+
+
+def _autosize_columns(worksheet, df: pd.DataFrame) -> None:
+    for index in range(df.shape[1]):
+        longest = len(str(df.columns[index]))
+        for value in df.iloc[:, index].head(_WIDTH_SAMPLE_ROWS):
+            if value is None or value == "":
+                continue
+            text = str(value)
+            if text:
+                longest = max(longest, max(len(line) for line in text.splitlines()))
+        worksheet.column_dimensions[get_column_letter(index + 1)].width = min(
+            max(_MIN_WIDTH, longest + 2), _MAX_WIDTH
+        )
+
+
+def _style_worksheet(worksheet, df: pd.DataFrame) -> None:
+    """Reference look: blue header, borders, wrapped text, red empty cells."""
+    for cell in worksheet[1]:
+        cell.fill = _HEADER_FILL
+        cell.font = _HEADER_FONT
+        cell.alignment = Alignment(
+            horizontal="center", vertical="center", wrap_text=True
+        )
+        cell.border = _BORDER
+
+    for row_index in range(2, worksheet.max_row + 1):
+        for column_index, column_name in enumerate(df.columns, start=1):
+            cell = worksheet.cell(row=row_index, column=column_index)
+            cell.border = _BORDER
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+            if column_name in _RED_WHEN_EMPTY and _is_empty(cell.value):
+                cell.fill = _EMPTY_FILL
+                cell.font = _EMPTY_FONT
+
+    _autosize_columns(worksheet, df)
+    worksheet.freeze_panes = "A2"
+
+
 def run_task(
     request,
     task,
@@ -137,7 +256,7 @@ def run_task(
 
     if df.empty:
         message = (
-            "No CRs found for the night of "
+            "No planned CRs found for the night of "
             f"{_night_datetime(selected_date).date()}."
         )
         GLOBAL_LOGS.append(f"Final Email Package: {message} ---- {timestamp_fn()}")
@@ -152,9 +271,10 @@ def run_task(
     with file_lock(output_path):
         with pd.ExcelWriter(output_path, engine="openpyxl") as writer:
             df.to_excel(writer, index=False, sheet_name=PACKAGE_SHEET_NAME)
+            _style_worksheet(writer.sheets[PACKAGE_SHEET_NAME], df)
 
     message = (
-        f"Final email package prepared with {len(df)} CR(s): "
+        f"Final email package prepared with {len(df)} planned CR(s): "
         f"{output_path.name}"
     )
     GLOBAL_LOGS.append(f"Final Email Package: {message} ---- {timestamp_fn()}")

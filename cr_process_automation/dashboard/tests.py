@@ -1479,7 +1479,7 @@ class FinalEmailPackageTests(SimpleTestCase):
             Path(root)
             / "01-Dec-26"
             / "Final_Package_Preparation"
-            / "Final_Package.xlsx",
+            / "Final_Package_1-Dec-2026.xlsx",
         )
 
     def test_run_task_exports_template_columns_only(self):
@@ -1493,6 +1493,9 @@ class FinalEmailPackageTests(SimpleTestCase):
             "sno": 1,
             "cr_no": "CRQ000000000001",
             "planning_status": "Planned",
+            "priority": "",
+            "risk": "NA",
+            "impact": "   ",
             "execution_date": datetime(2026, 12, 2).date(),
             "scheduled_start_date": datetime(
                 2026, 12, 2, 10, 0, tzinfo=dt_timezone.utc
@@ -1530,7 +1533,7 @@ class FinalEmailPackageTests(SimpleTestCase):
                 Path(root)
                 / "01-Dec-26"
                 / "Final_Package_Preparation"
-                / "Final_Package.xlsx",
+                / "Final_Package_1-Dec-2026.xlsx",
             )
             ws = load_workbook(target)["Final Email Package"]
             headers = [cell.value for cell in ws[1]]
@@ -1542,6 +1545,26 @@ class FinalEmailPackageTests(SimpleTestCase):
             cr_column = headers.index("CR No") + 1
             self.assertEqual(
                 ws.cell(row=2, column=cr_column).value, "CRQ000000000001"
+            )
+            # Reference formatting: blue header, red empty cells only in the
+            # restricted columns.
+            self.assertEqual(ws["A1"].fill.fgColor.rgb, "004472C4")
+            self.assertEqual(ws["A1"].font.color.rgb, "00FFFFFF")
+            for label in ("Priority", "Impact"):
+                column = headers.index(label) + 1
+                self.assertEqual(
+                    ws.cell(row=2, column=column).fill.fgColor.rgb,
+                    "00FF0000",
+                    label,
+                )
+            risk_column = headers.index("Risk") + 1
+            self.assertEqual(
+                ws.cell(row=2, column=risk_column).fill.fgColor.rgb, "00FF0000"
+            )
+            status_column = headers.index("Activity Status") + 1
+            self.assertNotEqual(
+                ws.cell(row=2, column=status_column).fill.fgColor.rgb,
+                "00FF0000",
             )
 
     def test_run_task_without_rows_has_no_download(self):

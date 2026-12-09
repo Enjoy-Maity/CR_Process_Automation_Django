@@ -401,6 +401,7 @@ requesting user's own `TaskRun`. Every served path must resolve under
 │   ├── Plan_Files_Download/{region}/{CR}_{Circle}/Backout Plans/…
 │   ├── Raw_Report_to_Template/{region}/…                  (task 1, fanned out)
 │   ├── Planning_Sheet/{region}/Standard_Planning_Sheet.xlsx
+│   ├── Final_Package_Preparation/Final_Package_<d-Mon-yyyy>.xlsx  (task 6, non-region)
 │   └── NIAM_Excel_files/{region}/RITM {Input,Output}_PS_Core_<dd_%b_%Y>.xlsx
 ├── Users/<username>/{dd-b-yy}/<Task-Name>/                consolidated downloads
 ├── .task_status/<task>/<date>/<region>.json               shared status markers
