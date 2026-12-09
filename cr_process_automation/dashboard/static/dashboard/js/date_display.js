@@ -59,6 +59,18 @@
 
         input.addEventListener("input", refresh);
         input.addEventListener("change", refresh);
+        // The native control is transparent and covers the whole field, but a
+        // click on its text area only focuses it in most browsers. Open the
+        // picker explicitly so anywhere inside the field opens the widget.
+        input.addEventListener("click", function () {
+            if (input.disabled || input.readOnly) return;
+            if (typeof input.showPicker !== "function") return;
+            try {
+                input.showPicker();
+            } catch (error) {
+                // Already open (clicked the native indicator) or unsupported.
+            }
+        });
         input._dateRefresh = refresh;
         refresh();
     }
