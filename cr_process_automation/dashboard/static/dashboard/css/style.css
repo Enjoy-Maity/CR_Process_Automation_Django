@@ -98,6 +98,8 @@ input {
 }
 
 .top-header {
+    position: relative;
+    z-index: 20;
     background: linear-gradient(135deg, var(--header-from), var(--header-to));
     color: #fff;
     display: grid;
@@ -142,7 +144,7 @@ input {
 
 .top-nav {
     display: flex;
-    gap: 16px;
+    gap: 6px;
 }
 
 .top-nav a {
@@ -158,10 +160,10 @@ input {
     gap: 8px;
     min-height: 36px;
     padding: 0 12px;
-    border: 1px solid transparent;
-    border-radius: 9px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    border-radius: 10px;
     color: #ffffff;
-    background: rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.1);
     font-size: 13px;
     font-weight: 700;
     white-space: nowrap;
@@ -169,8 +171,8 @@ input {
 }
 
 .user-summary:hover {
-    background: rgba(255, 255, 255, 0.2);
-    border-color: rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.45);
 }
 
 .user-summary-role {
@@ -198,7 +200,7 @@ input {
     height: 36px;
     padding: 0;
     border: 1px solid transparent;
-    border-radius: 9px;
+    border-radius: 10px;
     color: #fff;
     background: #be123c;
     font-weight: 600;
@@ -1405,7 +1407,7 @@ textarea {
 
 /* Icon-only primary nav: the icon is the label, the tooltip is the hint. */
 .header-right {
-    gap: 8px;
+    gap: 6px;
 }
 
 .top-nav .nav-icon-link,
@@ -1417,10 +1419,10 @@ textarea {
     width: 36px;
     height: 36px;
     padding: 0;
-    border: 1px solid transparent;
-    border-radius: 9px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    border-radius: 10px;
     color: #ffffff;
-    background: transparent;
+    background: rgba(255, 255, 255, 0.1);
     transition: background-color var(--motion-fast), border-color var(--motion-fast),
         color var(--motion-fast);
 }
@@ -1428,28 +1430,44 @@ textarea {
 .top-nav .nav-icon-link:hover,
 .header-right .nav-icon-link:hover {
     color: #ffffff;
-    background: rgba(255, 255, 255, 0.12);
-    border-color: rgba(255, 255, 255, 0.24);
+    background: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.45);
 }
 
 .top-nav .nav-icon-link:focus-visible,
 .header-right .nav-icon-link:focus-visible {
     color: #ffffff;
-    background: rgba(255, 255, 255, 0.12);
-    border-color: rgba(255, 255, 255, 0.24);
+    background: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.45);
     outline: 2px solid rgba(255, 255, 255, 0.78);
     outline-offset: 2px;
 }
 
 .top-nav .nav-icon-link.active {
     color: #ffffff;
-    background: rgba(255, 255, 255, 0.18);
-    border-color: rgba(255, 255, 255, 0.42);
+    background: rgba(255, 255, 255, 0.26);
+    border-color: rgba(255, 255, 255, 0.62);
 }
 
 .nav-icon {
     display: block;
+    width: 22px;
+    height: 22px;
     pointer-events: none;
+}
+
+/* One icon language across the header: identical optical size, stroke
+   weight and joins for the custom and theme-toggle glyphs. */
+.top-nav svg,
+.header-right svg {
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.header-right .theme-toggle .theme-toggle-icon {
+    width: 22px;
+    height: 22px;
 }
 
 .nav-tooltip {
