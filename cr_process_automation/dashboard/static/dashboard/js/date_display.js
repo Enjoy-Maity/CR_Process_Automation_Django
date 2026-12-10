@@ -61,8 +61,9 @@
         input.addEventListener("change", refresh);
         // The native control is transparent and covers the whole field, but a
         // click on its text area only focuses it in most browsers. Open the
-        // picker explicitly so anywhere inside the field opens the widget.
-        input.addEventListener("click", function () {
+        // picker explicitly from the wrapper so every pixel of the field
+        // (including its padding) triggers the widget.
+        field.addEventListener("click", function () {
             if (input.disabled || input.readOnly) return;
             if (typeof input.showPicker !== "function") return;
             try {
