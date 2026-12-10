@@ -18,7 +18,7 @@ from django.db import connection, connections, transaction, IntegrityError
 from django.db.models import Count, Max, Q
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse, FileResponse, Http404
 from django.shortcuts import render, redirect
@@ -26,7 +26,7 @@ from django.utils import timezone
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 from django.core.serializers.json import DjangoJSONEncoder
-from .forms import LoginForm, TwoFactorAuthForm, PasswordAuthForm, NiamCredentialsForm
+from .forms import LoginForm, TwoFactorAuthForm, PasswordAuthForm, NiamCredentialsForm, ChangePasswordForm
 # from django.contrib.auth import get_user_model
 from .models import (
     MasterCRDatabase,
@@ -2656,8 +2656,74 @@ def update_niam_credentials(request):
     )
 
 
-VENDOR_ANALYSIS_FIELDS = [
-    "circle",
+# ────────────────────────────────────────────────────────────────
+# Change Password (self-service)
+# ────────────────────────────────────────────────────────────────
+@login_required(login_url="login")
+def change_password_view(request):
+    """Render the Change Password page for the logged-in user."""
+    ctx = _common_context(request)
+    ctx["selected_option"] = "change_password"
+    return render(request, "dashboard/change_password.html", ctx)
+
+
+@require_POST
+@login_required(login_url="login")
+@handle_exceptions
+def update_password(request):
+    """
+    Change the current user's password after verifying the current one.
+
+    Accepts JSON body:
+        {
+            "current_password": "...",
+            "new_password": "...",
+            "confirm_password": "..."
+        }
+    The session is kept alive after the password changes.
+    """
+    try:
+        payload = json.loads(request.body or b"{}")
+    except json.JSONDecodeError:
+        raise ValidationException("Invalid JSON payload.")
+
+    if not isinstance(payload, dict):
+        raise ValidationException("Request body must be a JSON object.")
+
+    form = ChangePasswordForm(data=payload, user=request.user)
+    if not form.is_valid():
+        errors = {
+            field: [str(err) for err in errs]
+            for field, errs in form.errors.items()
+        }
+        first_message = next(
+            (msgs[0] for msgs in errors.values() if msgs),
+            "Please correct the errors and try again.",
+        )
+        return JsonResponse(
+            {
+                "ok": False,
+                "title": "Validation Error",
+                "message": first_message,
+                "errors": errors,
+                "status_code": 400,
+            },
+            status=400,
+        )
+
+    user = request.user
+    user.set_password(form.cleaned_data["new_password"])
+    user.save(update_fields=["password"])
+    # Keep this login valid: Django rotates the session auth hash on save.
+    update_session_auth_hash(request, user)
+
+    logger.info("User %s changed their password", user.username)
+    return JsonResponse(
+        {"ok": True, "message": "Password updated successfully."}
+    )
+
+
+VENDOR_ANALYSIS_FIELDS = [    "circle",
     "region",
     "cr_no",
     "activity_status",

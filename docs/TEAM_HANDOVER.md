@@ -39,6 +39,7 @@ All routes are registered in `dashboard/urls.py`; the menu labels come from `das
 | `/cr_history/` | CR History | Fetch by execution date or 1/3/6-month ranges (PAN-INDIA); supports download (without CoW `version`/`parent_reference_id` columns, with the same red-empty highlighting as the Final Email Package). Files are named `CR_History_<period>_<from>_to_<to>.xlsx` or `CR_History_<date>.xlsx` (`dd-Mon-yy`). Long values wrap in fixed-height rows with an in-cell scrollbar. |
 | `/niam-template-db/` | NIAM Template Database | Fetch CRs (task 8), view/edit NIAM rows, download the RITM Input template, and raise NIAM tickets (task 9). |
 | `/niam-credentials/` | NIAM Credentials | Update your own NIAM OLM ID and password. |
+| `/change-password/` | Change Password | Update your own application password (key icon in the header); the current password is verified and the session stays signed in. |
 | `/dashboard/` | — | Dashboard route also exists; the CR Planning page is `/home/`. |
 | `/admin/` | — | Staff-only operations dashboard: region board, task health, live runs/locks, recent runs, and a per-user task-log viewer. Non-staff are redirected to `/home/`. |
 | `/admin/models/` | — | Django's model CRUD admin (users, tasks, runs, CR data). |

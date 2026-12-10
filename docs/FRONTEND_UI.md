@@ -192,7 +192,7 @@ The region tabs (`North`/`West`/`East`/`South`) drive that selection from this p
 
 ### Header icon navigation
 
-- The primary links (Home, Dashboard, Contact us, and the staff-only Admin dashboard) are icon links with themed tooltips; each keeps an `aria-label`. The right side mirrors this with the theme toggle, identity chip and logout icon. Tooltips appear on hover and `:focus-visible`.
+- The primary links (Home, Dashboard, Contact us, and the staff-only Admin dashboard) are icon links with themed tooltips; each keeps an `aria-label`. The right side mirrors this with the theme toggle, identity chip, change-password key and logout icon. Tooltips appear on hover and `:focus-visible`.
 - The Contact Us destination is a real page (`/contact-us/`) with one card per PS-CORE contact (name, mailto email, phone placeholder).
 - Staff users get the Admin dashboard anchor in the header; non-staff users never see it.
 

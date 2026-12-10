@@ -50,6 +50,7 @@ Related documents:
 | `/automation-cr-analysis/` | `views.automation_cr_analysis_view` | `dashboard/automation_cr_analysis.html` | **Automation CR Analysis** page. |
 | `/niam-template-db/` | `views.niam_template_db_view` | `dashboard/niam_template_db.html` | **NIAM Template Database**: fetch, view/edit, save, download, and raise tickets. |
 | `/niam-credentials/` | `views.niam_credentials_view` | `dashboard/niam_credentials.html` | **NIAM Credentials**: self-service OLM ID/password update. |
+| `/change-password/` | `views.change_password_view` | `dashboard/change_password.html` | **Change Password**: self-service application password update (also linked from the header key icon). |
 
 ### 2.2 APIs, downloads, auth dialogs and iframes
 
@@ -94,6 +95,7 @@ Related documents:
 | `POST /api/niam/generate-ticket/` | `views.start_niam_ticket_generation` | Starts task 9 after NIAM row checks. |
 | `POST /api/niam/save-changes/` | `views.save_niam_template_changes` | Saves editable NIAM fields to DB and workbook. |
 | `POST /api/user/update-niam-credentials/` | `views.update_niam_credentials` | Updates the current user's NIAM credentials. |
+| `POST /api/user/update-password/` | `views.update_password` | Verifies the current password, validates and saves a new application password, and keeps the session alive. |
 
 ### 2.3 Task catalogue
 
@@ -396,6 +398,7 @@ All templates extending `dashboard/base_main.html` inherit `dashboard/css/style.
 | `cr_wise_status.html` | PAN-India CR Wise Status table. | `fetch_cr_wise_status`. |
 | `niam_template_db.html` | NIAM fetch/edit/save/download/generate UI. | NIAM APIs plus task dashboard polling. |
 | `niam_credentials.html` | Self-service OLM ID/password form. | `update-niam-credentials`. |
+| `change_password.html` | Self-service application password form (mirrors the NIAM Credentials layout). | `update-password`. |
 | `night_execution.html` | Night Execution date picker, CR table, task buttons. | Injects `window.USER_EMAIL`; loads `night_execution.js`. |
 | `night_spoc.html` | Intentional placeholder page. | No API. |
 | `iframe_alert.html` | Blocking backend alert iframe. | Polls dashboard data every 2s; posts close message. |

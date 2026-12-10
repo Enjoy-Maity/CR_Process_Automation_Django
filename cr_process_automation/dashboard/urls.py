@@ -96,4 +96,6 @@ urlpatterns = [
     path("api/niam/save-changes/", views.save_niam_template_changes, name="save_niam_template_changes"),
     path("niam-credentials/", views.niam_credentials_view, name="niam_credentials"),
     path("api/user/update-niam-credentials/", views.update_niam_credentials, name="update_niam_credentials"),
+    path("change-password/", views.change_password_view, name="change_password"),
+    path("api/user/update-password/", views.update_password, name="update_password"),
 ]

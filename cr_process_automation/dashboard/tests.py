@@ -23,7 +23,7 @@ from dashboard.apps import reconcile_stale_task_runs
 from dashboard.Night_Execution import views as night_views
 from dashboard.Region_CRs import views as region_views
 from dashboard.exceptions import CustomException
-from dashboard.forms import PasswordAuthForm, TwoFactorAuthForm
+from dashboard.forms import PasswordAuthForm, TwoFactorAuthForm, ChangePasswordForm
 from dashboard.middleware import SessionIdleTimeoutMiddleware
 from dashboard.task_modules.cr_hygiene_checks import tasks as task2
 from dashboard.task_modules.dependencies import playwright_common_methods_ as pcm
@@ -1055,6 +1055,106 @@ class ContactUsTests(SimpleTestCase):
         self.assertContains(response, "enjoy.maity@ericsson.com")
         self.assertContains(response, "Karan Loomba")
         self.assertContains(response, "karan.k.loomba@ericsson.com")
+
+
+class ChangePasswordTests(SimpleTestCase):
+    """Self-service password change validates and persists safely."""
+
+    OLD = "oldpass123"
+    NEW = "Newpass456"
+
+    def _user(self):
+        return SimpleNamespace(
+            is_authenticated=True,
+            username="tester",
+            email="tester@example.com",
+            check_password=lambda value: value == self.OLD,
+            set_password=MagicMock(),
+            save=MagicMock(),
+        )
+
+    def _request(self, payload):
+        request = RequestFactory().post(
+            "/api/user/update-password/",
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+        request.user = self._user()
+        request.session = {}
+        return request
+
+    def _data(self, **overrides):
+        data = {
+            "current_password": self.OLD,
+            "new_password": self.NEW,
+            "confirm_password": self.NEW,
+        }
+        data.update(overrides)
+        return data
+
+    def test_form_rejects_wrong_current_password(self):
+        with patch("dashboard.forms.validate_password"):
+            form = ChangePasswordForm(
+                data=self._data(current_password="wrong"),
+                user=self._user(),
+            )
+            self.assertFalse(form.is_valid())
+            self.assertIn("current_password", form.errors)
+
+    def test_form_rejects_mismatch_and_reused_password(self):
+        with patch("dashboard.forms.validate_password"):
+            mismatch = ChangePasswordForm(
+                data=self._data(confirm_password="Different789"),
+                user=self._user(),
+            )
+            self.assertFalse(mismatch.is_valid())
+            self.assertIn("confirm_password", mismatch.errors)
+
+            reused = ChangePasswordForm(
+                data=self._data(new_password=self.OLD, confirm_password=self.OLD),
+                user=self._user(),
+            )
+            self.assertFalse(reused.is_valid())
+            self.assertIn("new_password", reused.errors)
+
+    def test_form_accepts_a_valid_change(self):
+        with patch("dashboard.forms.validate_password") as validator:
+            form = ChangePasswordForm(data=self._data(), user=self._user())
+            self.assertTrue(form.is_valid(), form.errors)
+            validator.assert_called_once()
+
+    def test_view_rejects_wrong_current_password(self):
+        request = self._request(self._data(current_password="wrong"))
+        with patch("dashboard.forms.validate_password"):
+            response = views.update_password(request)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(json.loads(response.content)["ok"])
+        request.user.set_password.assert_not_called()
+
+    def test_view_saves_password_and_keeps_the_session(self):
+        request = self._request(self._data())
+        with (
+            patch("dashboard.forms.validate_password"),
+            patch("dashboard.views.update_session_auth_hash") as keep_session,
+        ):
+            response = views.update_password(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(json.loads(response.content)["ok"])
+        request.user.set_password.assert_called_once_with(self.NEW)
+        request.user.save.assert_called_once_with(update_fields=["password"])
+        keep_session.assert_called_once_with(request, request.user)
+
+    def test_page_renders(self):
+        request = RequestFactory().get("/change-password/")
+        request.user = SimpleNamespace(is_authenticated=True, username="tester")
+        request.session = {"selected_regions": []}
+        with patch("dashboard.views._common_context", return_value={}):
+            response = views.change_password_view(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Change Password")
 
 
 class RunningTaskStackTests(SimpleTestCase):

@@ -104,6 +104,7 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 | `/api/niam/generate-ticket/` | `views.start_niam_ticket_generation` | POST `date`; delegates to `start_task(9)`. |
 | `/api/niam/save-changes/` | `views.save_niam_template_changes` | POST JSON `{date, rows}`. |
 | `/niam-credentials/`, `/api/user/update-niam-credentials/` | `views.niam_credentials_view`, `views.update_niam_credentials` | Self-service NIAM OLM ID/password update. |
+| `/change-password/`, `/api/user/update-password/` | `views.change_password_view`, `views.update_password` | Self-service application password change: verifies the current password, runs Django's password validators, saves the hash and keeps the session alive (JSON POST). |
 
 ### Page context
 
