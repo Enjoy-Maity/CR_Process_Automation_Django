@@ -15,6 +15,7 @@ urlpatterns = [
     path("logout/", views.logout_view, name="logout"),
     # path("*logout/", views.logout_view, name="logout"),
     path("home/", views.cr_planning_view, name="cr_planning"),
+    path("contact-us/", views.contact_us_view, name="contact_us"),
     path("dashboard/", views.dashboard_view, name="dashboard"),
     # Operations admin dashboard replaces the default Django admin index;
     # Django's model CRUD admin is mounted at /admin/models/.

@@ -1040,6 +1040,23 @@ class CrHistoryDownloadTests(SimpleTestCase):
         response.close()
 
 
+class ContactUsTests(SimpleTestCase):
+    """The Contact Us page lists the PS-CORE team."""
+
+    def test_contact_page_lists_the_team(self):
+        request = RequestFactory().get("/contact-us/")
+        request.user = SimpleNamespace(is_authenticated=True, username="tester")
+        request.session = {"selected_regions": []}
+        with patch("dashboard.views._common_context", return_value={}):
+            response = views.contact_us_view(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Enjoy Maity")
+        self.assertContains(response, "enjoy.maity@ericsson.com")
+        self.assertContains(response, "Karan Loomba")
+        self.assertContains(response, "karan.k.loomba@ericsson.com")
+
+
 class RunningTaskStackTests(SimpleTestCase):
     """The Running Task panel stacks live runs and the Start button follows."""
 
@@ -1919,6 +1936,15 @@ class AdminDashboardTests(SimpleTestCase):
             response = views.admin_dashboard_view(self._request(staff=True))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "admin-dash-board")
+
+    def test_admin_dashboard_renders_admin_login_for_anonymous(self):
+        request = self.factory.get("/admin/")
+        request.user = SimpleNamespace(is_authenticated=False)
+
+        response = views.admin_dashboard_view(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Admin Sign In")
 
     def test_admin_user_logs_requires_staff(self):
         response = views.admin_user_logs(

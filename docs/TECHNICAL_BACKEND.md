@@ -65,8 +65,9 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 | `/logout/` | `views.logout_view` | Clears `RUN_REGISTRY`, deletes user `RegionLock` rows, logs out and flushes the session (including selected regions). |
 | `/health`, `/health/` | `views.health_check` | Liveness/DB probe. |
 | `/home/` | `views.cr_planning_view` | CR Planning page. |
+| `/contact-us/` | `views.contact_us_view` | Contact Us page listing the PS-CORE automation team (name, email, phone placeholders). |
 | `/dashboard/` | `views.dashboard_view` | Analysis dashboard page. |
-| `/admin/` | `views.admin_dashboard_view` | Staff-only operations dashboard; non-staff redirect to `cr_planning`. |
+| `/admin/` | `views.admin_dashboard_view` | GET/POST. Anonymous visitors get an admin sign-in page at this URL; staff see the operations dashboard; a signed-in non-staff user redirects to `cr_planning`. |
 | `/api/admin/dashboard-data/` | `views.admin_dashboard_data` | Staff-only GET dashboard snapshot; optional `date`. |
 | `/api/admin/user-logs/` | `views.admin_user_logs` | Staff-only GET `username`, `limit`; tail of `logs/user_logs/<username>.log`, with a `TaskLog` fallback. |
 | `/admin/models/`, `/admin/models/...` | Django admin site | Model CRUD admin, mounted by the root URLconf. |

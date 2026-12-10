@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#0b6bb8">
 
-    <title>Login | Automation Tool</title>
+    <title>{% if admin_login %}Admin Login{% else %}Login{% endif %} | Automation Tool</title>
 
     <link rel="icon" type="image/x-icon" href="{% static 'dashboard/favicon.ico' %}">
     <link rel="shortcut icon" type="image/x-icon" href="{% static 'dashboard/favicon.ico' %}">
@@ -463,8 +463,8 @@
                 {% include 'dashboard/theme_toggle.html' %}
             </div>
             <div class="login-form-wrap">
-                <h2 id="login-title">Welcome Back</h2>
-                <p>Sign in with your application credentials to continue.</p>
+                <h2 id="login-title">{% if admin_login %}Admin Sign In{% else %}Welcome Back{% endif %}</h2>
+                <p>{% if admin_login %}Sign in with your staff credentials to open the operations dashboard.{% else %}Sign in with your application credentials to continue.{% endif %}</p>
 
                 {% if message %}
                     <div class="login-error" role="alert">
@@ -498,7 +498,7 @@
                     </div>
 
                     <button type="submit" class="login-submit-btn">
-                        Sign In
+                        {% if admin_login %}Sign In to Admin{% else %}Sign In{% endif %}
                     </button>
                 </form>
             </div>

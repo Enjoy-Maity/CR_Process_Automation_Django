@@ -151,12 +151,31 @@ input {
 }
 
 .user-summary {
-    display: flex;
+    position: relative;
+    display: inline-flex;
     align-items: center;
-    gap: 12px;
+    justify-content: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 0 12px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    color: #ffffff;
     background: rgba(255, 255, 255, 0.12);
-    padding: 10px 14px;
-    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 700;
+    white-space: nowrap;
+    transition: background-color var(--motion-fast), border-color var(--motion-fast);
+}
+
+.user-summary:hover {
+    background: rgba(255, 255, 255, 0.2);
+    border-color: rgba(255, 255, 255, 0.28);
+}
+
+.user-summary-role {
+    font-weight: 600;
+    opacity: 0.9;
 }
 
 .user-summary-text {
@@ -171,10 +190,17 @@ input {
 }
 
 .logout-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 9px;
     color: #fff;
     background: #be123c;
-    padding: 10px 14px;
-    border-radius: 9px;
     font-weight: 600;
     transition: background-color var(--motion-fast), box-shadow var(--motion-fast);
 }
@@ -182,6 +208,11 @@ input {
 .logout-btn:hover {
     background: #9f1239;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+
+.logout-btn:focus-visible {
+    outline: 2px solid rgba(255, 255, 255, 0.78);
+    outline-offset: 2px;
 }
 
 
@@ -1372,6 +1403,102 @@ textarea {
     border-bottom-color: #ffffff;
 }
 
+/* Icon-only primary nav: the icon is the label, the tooltip is the hint. */
+.header-right {
+    gap: 8px;
+}
+
+.top-nav .nav-icon-link {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    color: #ffffff;
+    background: transparent;
+    transition: background-color var(--motion-fast), border-color var(--motion-fast),
+        color var(--motion-fast);
+}
+
+.top-nav .nav-icon-link:hover {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.24);
+}
+
+.top-nav .nav-icon-link:focus-visible {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.24);
+    outline: 2px solid rgba(255, 255, 255, 0.78);
+    outline-offset: 2px;
+}
+
+.top-nav .nav-icon-link.active {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.42);
+}
+
+.nav-icon {
+    display: block;
+    pointer-events: none;
+}
+
+.nav-tooltip {
+    position: absolute;
+    top: calc(100% + 9px);
+    left: 50%;
+    z-index: 1200;
+    padding: 5px 9px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--surface-3);
+    color: var(--text);
+    box-shadow: var(--shadow);
+    font-size: 11.5px;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transform: translate(-50%, -4px);
+    transition: opacity var(--motion-fast), transform var(--motion-fast),
+        visibility var(--motion-fast);
+}
+
+.nav-icon-link:hover .nav-tooltip,
+.nav-icon-link:focus-visible .nav-tooltip,
+.user-summary:hover .nav-tooltip,
+.user-summary:focus-visible .nav-tooltip,
+.logout-btn:hover .nav-tooltip,
+.logout-btn:focus-visible .nav-tooltip {
+    opacity: 1;
+    visibility: visible;
+    transform: translate(-50%, 0);
+}
+
+/* The identity and logout controls sit on the right edge: anchor their
+   tooltips to the right so they never spill out of the header. */
+.user-summary .nav-tooltip,
+.logout-btn .nav-tooltip {
+    left: auto;
+    right: 0;
+    transform: translate(0, -4px);
+}
+
+.user-summary:hover .nav-tooltip,
+.user-summary:focus-visible .nav-tooltip,
+.logout-btn:hover .nav-tooltip,
+.logout-btn:focus-visible .nav-tooltip {
+    transform: translate(0, 0);
+}
+
 @media (max-width: 1100px) {
     .top-header {
         grid-template-columns: 1fr;
@@ -2355,6 +2482,92 @@ html[data-theme="dark"] .analytics-workspace .dashboard-option-card {
 html[data-theme="dark"] .dashboard-option-vendor_wise { background: #142c33; border-color: #2b4a52; }
 html[data-theme="dark"] .dashboard-option-team_performance { background: #332c17; border-color: #6b5722; }
 html[data-theme="dark"] .dashboard-option-automation_cr_analysis { background: #2a2139; border-color: #52406f; }
+
+/* Contact Us page. */
+.contact-page {
+    padding: 4px;
+}
+
+.contact-intro {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+.contact-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 16px;
+    margin-top: 20px;
+}
+
+.contact-person {
+    display: flex;
+    gap: 14px;
+    padding: 18px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+
+.contact-avatar {
+    flex: 0 0 46px;
+    width: 46px;
+    height: 46px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--primary);
+    color: var(--on-primary);
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+}
+
+.contact-person-body {
+    min-width: 0;
+}
+
+.contact-name {
+    margin: 2px 0 12px;
+    color: var(--text);
+    font-size: 17px;
+}
+
+.contact-details {
+    margin: 0;
+    display: grid;
+    gap: 10px;
+}
+
+.contact-detail {
+    display: grid;
+    gap: 2px;
+}
+
+.contact-detail dt {
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.contact-detail dd {
+    margin: 0;
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.contact-detail dd a {
+    color: var(--primary);
+}
+
+.contact-detail dd a:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
 
 @media (prefers-reduced-motion: reduce) {
     *,

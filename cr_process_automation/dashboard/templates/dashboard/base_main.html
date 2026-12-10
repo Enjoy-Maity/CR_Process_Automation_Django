@@ -37,9 +37,39 @@
             <div class="header-left">
                 {% block top_nav %}
                 <nav class="top-nav" aria-label="Primary">
-                     <a href="{% url 'cr_planning' %}" class="{% if selected_option == 'cr_planning' %}active{% endif %}">Home</a>
-                    <a href="{% url 'dashboard' %}" class="{% if selected_option == 'dashboard' %}active{% endif %}">Dashboard</a>
-                    <a href="#">Contact us</a>
+                    <a href="{% url 'cr_planning' %}" class="nav-icon-link{% if selected_option == 'cr_planning' %} active{% endif %}" aria-label="Home">
+                        <svg class="nav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                            <path d="M3 10.5 12 3l9 7.5"/>
+                            <path d="M5 9.5V21h14V9.5"/>
+                            <path d="M9 21v-6h6v6"/>
+                        </svg>
+                        <span class="nav-tooltip" aria-hidden="true">Home</span>
+                    </a>
+                    <a href="{% url 'dashboard' %}" class="nav-icon-link{% if selected_option == 'dashboard' %} active{% endif %}" aria-label="Dashboard">
+                        <svg class="nav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                            <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+                            <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+                            <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+                            <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+                        </svg>
+                        <span class="nav-tooltip" aria-hidden="true">Dashboard</span>
+                    </a>
+                    <a href="{% url 'contact_us' %}" class="nav-icon-link{% if selected_option == 'contact_us' %} active{% endif %}" aria-label="Contact us">
+                        <svg class="nav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                            <rect x="3" y="5" width="18" height="14" rx="2"/>
+                            <path d="m3 7 9 6 9-6"/>
+                        </svg>
+                        <span class="nav-tooltip" aria-hidden="true">Contact us</span>
+                    </a>
+                    {% if user.is_staff %}
+                    <a href="{% url 'admin_dashboard' %}" class="nav-icon-link" aria-label="Admin dashboard">
+                        <svg class="nav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                            <path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6L12 3Z"/>
+                            <path d="m9.2 12 1.9 1.9 3.7-3.8"/>
+                        </svg>
+                        <span class="nav-tooltip" aria-hidden="true">Admin dashboard</span>
+                    </a>
+                    {% endif %}
                 </nav>
                 {% endblock %}
             </div>
@@ -51,11 +81,21 @@
             <div class="header-right">
                 {% include 'dashboard/theme_toggle.html' %}
                 <div class="user-summary">
+                    <svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                        <circle cx="12" cy="8" r="4"/>
+                        <path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/>
+                    </svg>
                     <span class="user-summary-text">{{ user_name }}</span>
                     <span class="user-summary-separator">|</span>
-                    <span class="user-summary-text">{{ user_role }}</span>
+                    <span class="user-summary-text user-summary-role">{{ user_role }}</span>
                 </div>
-                <a href="{% url 'logout' %}" class="logout-btn">Logout</a>
+                <a href="{% url 'logout' %}" class="logout-btn" aria-label="Logout">
+                    <svg class="nav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                        <path d="M12 3v9"/>
+                        <path d="M6.4 6.4a8 8 0 1 0 11.2 0"/>
+                    </svg>
+                    <span class="nav-tooltip" aria-hidden="true">Logout</span>
+                </a>
             </div>
         </header>
 

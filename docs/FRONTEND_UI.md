@@ -190,6 +190,12 @@ The region tabs (`North`/`West`/`East`/`South`) drive that selection from this p
   files, fetches `/api/admin/user-logs/`, and shows newest-last lines with a
   Live log file / Saved run history label.
 
+### Header icon navigation
+
+- The primary links (Home, Dashboard, Contact us, and the staff-only Admin dashboard) are icon links with themed tooltips; each keeps an `aria-label`. The right side mirrors this with the theme toggle, identity chip and logout icon. Tooltips appear on hover and `:focus-visible`.
+- The Contact Us destination is a real page (`/contact-us/`) with one card per PS-CORE contact (name, mailto email, phone placeholder).
+- Staff users get the Admin dashboard anchor in the header; non-staff users never see it.
+
 ### Django model admin (`/admin/models/`)
 
 - `templates/admin/base_site.html` (project template dir, searched before

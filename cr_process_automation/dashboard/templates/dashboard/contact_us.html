@@ -1,0 +1,32 @@
+{% extends 'dashboard/base_module.html' %}
+{% block module_content %}
+<div class="contact-page">
+    <div class="page-head compact-page-head">
+        <h2 class="module-page-title compact-module-title">Contact Us</h2>
+        <p class="contact-intro">
+            Reach the PS-CORE automation team for access, issues or change requests.
+        </p>
+    </div>
+
+    <div class="contact-grid">
+        {% for person in contacts %}
+        <article class="contact-person">
+            <div class="contact-avatar" aria-hidden="true">{{ person.initials }}</div>
+            <div class="contact-person-body">
+                <h3 class="contact-name">{{ person.name }}</h3>
+                <dl class="contact-details">
+                    <div class="contact-detail">
+                        <dt>Email</dt>
+                        <dd><a href="mailto:{{ person.email }}">{{ person.email }}</a></dd>
+                    </div>
+                    <div class="contact-detail">
+                        <dt>Phone</dt>
+                        <dd>{{ person.phone }}</dd>
+                    </div>
+                </dl>
+            </div>
+        </article>
+        {% endfor %}
+    </div>
+</div>
+{% endblock %}

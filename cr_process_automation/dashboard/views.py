@@ -569,6 +569,7 @@ def _common_context(request):
             {"key": "cr_history", "label": "CR History", "url_name": "cr_history"},
             {"key": "niam_template_db", "label": "NIAM Template Database", "url_name": "niam_template_db"},
             {"key": "niam_credentials", "label": "NIAM Credentials", "url_name": "niam_credentials"},
+            {"key": "contact_us", "label": "Contact Us", "url_name": "contact_us"},
         ]
     }
 
@@ -594,6 +595,33 @@ def _running_tasks_for(user_id):
 def cr_planning_view(request):
     """Render CR planning page."""
     return render(request, "dashboard/home.html", _common_context(request))
+
+
+# People shown on the Contact Us page. Phone numbers are placeholders until
+# the real ones are supplied.
+CONTACT_PEOPLE = (
+    {
+        "name": "Enjoy Maity",
+        "initials": "EM",
+        "email": "enjoy.maity@ericsson.com",
+        "phone": "+91 XXXXX XXXXX",
+    },
+    {
+        "name": "Karan Loomba",
+        "initials": "KL",
+        "email": "karan.k.loomba@ericsson.com",
+        "phone": "+91 XXXXX XXXXX",
+    },
+)
+
+
+@login_required(login_url="login")
+def contact_us_view(request):
+    """Render the Contact Us page for the PS-CORE automation team."""
+    ctx = _common_context(request)
+    ctx["selected_option"] = "contact_us"
+    ctx["contacts"] = CONTACT_PEOPLE
+    return render(request, "dashboard/contact_us.html", ctx)
 
 
 # @login_required(login_url="login")
@@ -2452,9 +2480,42 @@ def _admin_dashboard_snapshot(request):
     }
 
 
-@login_required(login_url="login")
+@require_http_methods(["GET", "POST"])
 def admin_dashboard_view(request):
-    """Operations dashboard at /admin/ (staff only)."""
+    """Operations dashboard at /admin/ (staff only).
+
+    Anonymous visitors get a dedicated sign-in page at this URL, so /admin/
+    can be opened directly; a successful login lands them back on /admin/.
+    """
+    if not request.user.is_authenticated:
+        message = ""
+        if request.method == "POST":
+            form = LoginForm(request.POST)
+            if form.is_valid():
+                user = authenticate(
+                    request,
+                    username=form.cleaned_data["username"],
+                    password=form.cleaned_data["password"],
+                )
+                if user is not None:
+                    login(request, user)
+                    logger.info(
+                        "User %s logged in through /admin/", user.username
+                    )
+                    return redirect("admin_dashboard")
+                message = "Invalid username or password"
+                logger.warning(
+                    "Failed /admin/ login attempt for %s",
+                    form.cleaned_data["username"],
+                )
+        else:
+            form = LoginForm()
+        return render(
+            request,
+            "dashboard/login.html",
+            {"form": form, "message": message, "admin_login": True},
+        )
+
     if not request.user.is_staff:
         return redirect("cr_planning")
     ctx = _common_context(request)
