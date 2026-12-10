@@ -239,7 +239,7 @@ function renderHistoryTable(rows) {
                 if (col === 'sno') {
                     return `<td class="${cls}" ${style}>${rowIndex + 1}</td>`;
                 }
-                return `<td class="${cls}" ${style}>${escapeHtml(row[col] ?? '')}</td>`;
+                return `<td class="${cls}" ${style}><div class="history-cell-scroll">${escapeHtml(row[col] ?? '')}</div></td>`;
             }).join('')}
         </tr>
     `).join('');

@@ -53,8 +53,17 @@ function updateDownloadArea(row, task) {
     }
 }
 
-function updateStatusCell(row, status) {
+function updateStatusCell(row, task) {
+    const status = (task && task.status) || 'Pending';
     const statusCell = row.querySelector('.js-task-status');
+
+    const startBtn = row.querySelector('.js-start-task');
+    if (startBtn) {
+        const active = !!(task && task.is_active);
+        startBtn.disabled = active;
+        startBtn.textContent = active ? 'Running...' : 'Start';
+    }
+
     if (!statusCell) return;
 
     const live = LIVE_TASK_STATUSES.has(status);
@@ -234,6 +243,43 @@ function isActiveTaskStatus(status) {
     return ACTIVE_TASK_STATUSES.has(String(status || "").trim());
 }
 
+function renderRunningTasks(container, runningTasks) {
+    if (!container) return;
+    const items = Array.isArray(runningTasks) ? runningTasks : [];
+    const signature = items
+        .map(item => `${item.task_id}|${item.name}|${item.status}`)
+        .join("~");
+    if (container.dataset.signature === signature) return;
+    container.dataset.signature = signature;
+    container.replaceChildren();
+
+    if (!items.length) {
+        const empty = document.createElement("p");
+        empty.className = "running-task-empty";
+        empty.textContent = "No task is running currently.";
+        container.appendChild(empty);
+        return;
+    }
+
+    const list = document.createElement("ul");
+    list.className = "running-task-list";
+    items.forEach(function (item) {
+        const entry = document.createElement("li");
+        entry.className = "running-task-item";
+        entry.dataset.taskId = item.task_id;
+        const name = document.createElement("span");
+        name.className = "running-task-name";
+        name.textContent = item.name;
+        const status = document.createElement("span");
+        status.className = "running-task-status";
+        status.textContent = item.status;
+        entry.appendChild(name);
+        entry.appendChild(status);
+        list.appendChild(entry);
+    });
+    container.appendChild(list);
+}
+
 function currentCrPlanningFilters() {
     const body = document.body;
     if (!body || body.dataset.selectedOption !== 'cr_planning') return null;
@@ -268,7 +314,7 @@ async function refreshTaskPanels() {
         const runningBox = document.getElementById('running-task-box');
         const logBox = document.getElementById('task-log-box');
 
-        if (runningBox) runningBox.textContent = data.running_task;
+        if (runningBox) renderRunningTasks(runningBox, data.running_tasks);
         if (logBox) {
             const logs = data.logs || [];
             const signature = logs.slice(0, 3).map(item => item.message).join('|');
@@ -311,7 +357,7 @@ async function refreshTaskPanels() {
         const task = (data.tasks || []).find(item => Number(item.id) === taskId);
         if (!task) return;
 
-        updateStatusCell(row, task.status);
+        updateStatusCell(row, task);
         updateDownloadArea(row, task);
         updateCountCells(row, task);
 
@@ -428,11 +474,16 @@ async function startTask(taskId, row) {
 
         // Success handling
         if (row) {
-            updateStatusCell(row, data.status || 'Running');
+            updateStatusCell(row, { status: data.status || 'Running', is_active: true });
         }
         await refreshTaskPanels();
         
     } catch (error) {
+        const btn = document.querySelector(`button[data-task-id="${taskId}"]`);
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = 'Start';
+        }
         console.error("Error:", error);
         showErrorAlert('Network Error', 'Failed to communicate with server.');
     }
@@ -461,12 +512,6 @@ document.addEventListener('click', async function (e) {
 
     const row = startBtn.closest('tr');
     await startTask(startBtn.dataset.taskId, row);
-
-    // 4. Reset after a delay
-    setTimeout(() => {
-        startBtn.disabled = false;
-        startBtn.textContent = 'Start';
-    }, 3000);
 }, true);
 
 // Listener for when the Iframe successfully posts the password or 2FA code

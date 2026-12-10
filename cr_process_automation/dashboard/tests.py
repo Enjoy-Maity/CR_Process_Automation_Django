@@ -942,6 +942,148 @@ class StaleTaskRunRecoveryTests(SimpleTestCase):
         queryset.exclude.assert_not_called()
 
 
+class CrHistoryDownloadTests(SimpleTestCase):
+    """CR History download drops CoW metadata and reuses the red rules."""
+
+    def test_download_drops_cow_metadata_and_highlights_empties(self):
+        import io
+
+        from openpyxl import load_workbook
+
+        row = {field: "" for field in region_views.CR_HISTORY_EXPORT_FIELDS}
+        row.update({
+            "cr_no": "CRQ1",
+            "region": "north",
+            "planning_status": "Planned",
+            "priority": "",
+            "risk": "NA",
+            "activity_status": "",
+            "additional_info": "",
+            "execution_date": datetime(2026, 12, 9).date(),
+        })
+        qs = MagicMock()
+        qs.values.return_value = [row]
+
+        request = RequestFactory().get(
+            "/download-cr-history/", {"date": "2026-12-08"}
+        )
+        request.user = SimpleNamespace(is_authenticated=True, username="tester")
+        request.session = {"selected_regions": ["north"]}
+
+        with patch.object(
+            region_views,
+            "_get_cr_history_queryset",
+            return_value=(
+                qs,
+                datetime(2026, 12, 8).date(),
+                datetime(2026, 12, 8).date(),
+                None,
+            ),
+        ):
+            response = region_views.download_cr_history(request)
+            content = b"".join(response.streaming_content)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            "CR_History_08-Dec-26.xlsx", response["Content-Disposition"]
+        )
+        ws = load_workbook(io.BytesIO(content))["CR History"]
+        headers = [cell.value for cell in ws[1]]
+        for removed in (
+            "Version", "Parent Reference ID", "version", "parent_reference_id"
+        ):
+            self.assertNotIn(removed, headers)
+
+        priority_col = headers.index("Priority") + 1
+        risk_col = headers.index("Risk") + 1
+        status_col = headers.index("Activity Status") + 1
+        info_col = headers.index("Additional Info") + 1
+        self.assertEqual(
+            ws.cell(row=2, column=priority_col).fill.fgColor.rgb, "00FF0000"
+        )
+        self.assertEqual(
+            ws.cell(row=2, column=risk_col).fill.fgColor.rgb, "00FF0000"
+        )
+        self.assertNotEqual(
+            ws.cell(row=2, column=status_col).fill.fgColor.rgb, "00FF0000"
+        )
+        self.assertNotEqual(
+            ws.cell(row=2, column=info_col).fill.fgColor.rgb, "00FF0000"
+        )
+        response.close()
+
+    def test_range_download_name_lists_the_queried_period(self):
+        qs = MagicMock()
+        qs.values.return_value = []
+        request = RequestFactory().get(
+            "/download-cr-history/", {"range": "3m"}
+        )
+        request.user = SimpleNamespace(is_authenticated=True, username="tester")
+        request.session = {"selected_regions": ["north"]}
+
+        with patch.object(
+            region_views,
+            "_get_cr_history_queryset",
+            return_value=(
+                qs,
+                datetime(2026, 9, 10).date(),
+                datetime(2026, 12, 10).date(),
+                None,
+            ),
+        ):
+            response = region_views.download_cr_history(request)
+
+        self.assertIn(
+            "CR_History_last_3_months_10-Sep-26_to_10-Dec-26.xlsx",
+            response["Content-Disposition"],
+        )
+        response.close()
+
+
+class RunningTaskStackTests(SimpleTestCase):
+    """The Running Task panel stacks live runs and the Start button follows."""
+
+    USER_ID = 9931
+
+    def tearDown(self):
+        RUN_REGISTRY.clear_all_for_user(self.USER_ID)
+
+    def test_running_tasks_are_stacked_oldest_first(self):
+        first = RUN_REGISTRY.begin(self.USER_ID, 2)
+        first["status"] = "Running"
+        first["started_at"] = 100.0
+        second = RUN_REGISTRY.begin(self.USER_ID, 4)
+        second["status"] = "Waiting for Password"
+        second["started_at"] = 200.0
+        finished = RUN_REGISTRY.begin(self.USER_ID, 5)
+        finished["status"] = "Completed"
+        finished["started_at"] = 300.0
+
+        items = views._running_tasks_for(self.USER_ID)
+
+        self.assertEqual([item["task_id"] for item in items], [2, 4])
+        self.assertEqual(items[0]["name"], "CR Hygiene Checks (Non-BPMS)")
+        self.assertEqual(items[1]["status"], "Waiting for Password")
+
+    def test_task_is_active_only_while_running(self):
+        runtime = RUN_REGISTRY.begin(self.USER_ID, 2)
+
+        runtime["status"] = "Running"
+        self.assertTrue(
+            views._merge_runtime_for_request(self.USER_ID, 2)["is_active"]
+        )
+
+        runtime["status"] = "Completed"
+        self.assertFalse(
+            views._merge_runtime_for_request(self.USER_ID, 2)["is_active"]
+        )
+
+        runtime["status"] = "Failed"
+        self.assertFalse(
+            views._merge_runtime_for_request(self.USER_ID, 2)["is_active"]
+        )
+
+
 class RegionPathAndConsolidationTests(SimpleTestCase):
     """Per-region outputs and the consolidated user downloads."""
 

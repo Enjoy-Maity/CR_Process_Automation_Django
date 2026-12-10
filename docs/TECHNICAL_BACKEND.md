@@ -25,11 +25,12 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 |  | `cr_process_automation/dashboard/utils/region_paths.py` | Region-safe paths, date labels, artefact discovery, region fan-out (tasks 1/9), per-user consolidated paths. |
 |  | `cr_process_automation/dashboard/utils/consolidated_downloads.py` | Builds the per-user Download artefacts (status merge for 2/4/5, CR-folder zip for 3). |
 |  | `cr_process_automation/dashboard/utils/region_status.py` | Per-region status marker files and combined status. |
+|  | `cr_process_automation/dashboard/utils/planning_sheet_formatting.py` | Shared red-empty column rules and cell highlighting used by the Final Email Package and CR History exports. |
 |  | `cr_process_automation/dashboard/utils/niam_paths.py` | NIAM input/output workbook paths. |
 |  | `cr_process_automation/dashboard/utils/file_locks.py` | Cross-platform advisory file lock. |
 |  | `cr_process_automation/dashboard/utils/replica_sync.py` | Legacy SQLite master→replica copy helper. |
 |  | `cr_process_automation/dashboard/utils/exception_handler.py` | `handle_exceptions` decorator. |
-| Task implementations | `cr_process_automation/dashboard/task_modules/<module>/tasks.py` | Task IDs 1–5, 7, 8; task 9 lives in `niam_ticket_generation/niam_ticket_generation_tasks.py`. |
+| Task implementations | `cr_process_automation/dashboard/task_modules/<module>/tasks.py` | Task IDs 1–8; task 9 lives in `niam_ticket_generation/niam_ticket_generation_tasks.py`. |
 |  | `cr_process_automation/dashboard/task_modules/dependencies/extra_dependencies.py` | Shared NIAM/CR DataFrame, workbook, dropdown, and renumbering helpers. |
 | Sub-apps | `cr_process_automation/dashboard/Region_CRs/` | Region CR table, history, save/edit, CoW sync helpers. |
 |  | `cr_process_automation/dashboard/CR_Wise_Status/` | CR-wise status view and fetch API. |
@@ -84,7 +85,7 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 | `/filter-region-crs/` | `views.filter_region_crs` | GET `date`, optional `regions` (narrows only); returns `counts_all`, `counts_planned`, `rows`, `cr_rows`. Selected night maps to `execution_date = date + 1`. |
 | `/region-crs/fetch-region-cr-details/`, `/cr_history/fetch-region-cr-details/` | `Region_views.fetch_region_cr_details` | Fetch region CR rows. |
 | `/region-crs/save-region-cr-details` | `Region_views.save_region_cr_details` | Save edits (no trailing slash in route). |
-| `/fetch-cr-history/`, `/download-cr-history/` | `Region_views.fetch_cr_history`, `Region_views.download_cr_history` | History query/export. |
+| `/fetch-cr-history/`, `/download-cr-history/` | `Region_views.fetch_cr_history`, `Region_views.download_cr_history` | History query/export. The export omits the CoW metadata columns (`version`, `parent_reference_id`), red-flags empty cells in the same restricted columns as the Final Email Package, and is named `CR_History_<period>_<from>_to_<to>.xlsx` (or `CR_History_<date>.xlsx`) with `dd-Mon-yy` dates. |
 | `/fetch-cr-wise-status/` | `CR_Wise_Status_views.fetch_cr_wise_status` | CR status data. |
 | `/fetch-user-options/` | `views.fetch_user_options` | Active `UserManagement` employee options. |
 | `/api/replica-sync-status/<str:sync_id>/` | `views.check_replica_sync_status` | Placeholder polling endpoint. |
@@ -105,7 +106,7 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 
 ### Page context
 
-`_common_context()` builds `page_title`, selected menu option, `user_name`/`user_role`, `running_task`, `task_logs`, and `tasks` via `_build_tasks_for_ui()`. `menu_items` includes CR Planning, Night Execution, Night-SPOC, Region CRs, CR-Wise Status, CR History, NIAM Template Database, and NIAM Credentials. The staff dashboard is separate: `admin_dashboard_view()` adds `admin_snapshot` (the same payload as `GET /api/admin/dashboard-data/`) and the template hides the shared top nav and footer through `base_main.html` blocks.
+`_common_context()` builds `page_title`, selected menu option, `user_name`/`user_role`, `running_tasks` (the active-run stack), `task_logs`, and `tasks` via `_build_tasks_for_ui()`. `menu_items` includes CR Planning, Night Execution, Night-SPOC, Region CRs, CR-Wise Status, CR History, NIAM Template Database, and NIAM Credentials. The staff dashboard is separate: `admin_dashboard_view()` adds `admin_snapshot` (the same payload as `GET /api/admin/dashboard-data/`) and the template hides the shared top nav and footer through `base_main.html` blocks.
 
 ## 3. Runtime model
 
@@ -185,8 +186,11 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 `task_dashboard_data()` returns:
 
 ```text
-running_task, logs[{message, timestamp}], tasks[], user_name, user_role, user_email
+running_task, running_tasks[{task_id, name, status, started_at}],
+logs[{message, timestamp}], tasks[], user_name, user_role, user_email
 ```
+
+`running_tasks` lists the requesting user's active runs oldest-first (the footer stack order); `running_task` remains the newest one for older clients.
 
 Each `tasks[]` item includes:
 
@@ -194,8 +198,11 @@ Each `tasks[]` item includes:
 id, status, download_ready, download_name, download_url,
 total_crs, north_crs, west_crs, east_crs, south_crs,
 requires_auth, otp_required, password_required,
-notice_required, notice_text, alert_required, alert_title, alert_text, alert_seq, run_key
+notice_required, notice_text, alert_required, alert_title, alert_text, alert_seq,
+run_key, is_active
 ```
+
+`is_active` is true only while this user's own runtime for the task is in `ACTIVE_RUN_STATUSES`; the Start button stays disabled until it ends, and the state survives navigation because it is also rendered server-side.
 
 For region tasks with `date` + `regions`, `download_ready` comes from `region_paths.all_region_files_ready()` and `status` from `region_status.combined_status()` rather than the viewing user's runtime flag. Ready region downloads get `?date=...&regions=...` appended to `download_url`.
 

@@ -52,7 +52,7 @@
                         <td>{{ task.sequence_no }}</td>
                         <td class="task-name-cell">{{ task.name }}</td>
                         <td>
-                            <button type="button" class="action-btn start-btn compact-btn js-start-task" data-task-id="{{ task.id }}">Start</button>
+                            <button type="button" class="action-btn start-btn compact-btn js-start-task" data-task-id="{{ task.id }}"{% if task.is_active %} disabled{% endif %}>{% if task.is_active %}Running...{% else %}Start{% endif %}</button>
                         </td>
                         <td class="js-total-crs">{{ task.total_crs }}</td>
                         <td class="js-north-crs">{{ task.north_crs }}</td>

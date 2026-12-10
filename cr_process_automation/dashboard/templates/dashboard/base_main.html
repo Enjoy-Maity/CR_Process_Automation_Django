@@ -67,7 +67,20 @@
         <footer class="bottom-footer">
             <section class="footer-panel">
                 <h3>Running Task</h3>
-                <div class="panel-body running-task-box" id="running-task-box" aria-live="polite">{{ running_task }}</div>
+                <div class="panel-body running-task-box" id="running-task-box" aria-live="polite" aria-relevant="additions removals">
+                    {% if running_tasks %}
+                        <ul class="running-task-list">
+                            {% for item in running_tasks %}
+                                <li class="running-task-item" data-task-id="{{ item.task_id }}">
+                                    <span class="running-task-name">{{ item.name }}</span>
+                                    <span class="running-task-status">{{ item.status }}</span>
+                                </li>
+                            {% endfor %}
+                        </ul>
+                    {% else %}
+                        <p class="running-task-empty">No task is running currently.</p>
+                    {% endif %}
+                </div>
             </section>
 
             <section class="footer-panel footer-panel-wide">

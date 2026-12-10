@@ -18,6 +18,7 @@ import importlib.util
 import os
 import threading
 import sys
+import time
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -52,6 +53,7 @@ def make_runtime(task_id: int) -> Dict[str, Any]:
         "task_id": task_id,
         "run_key": uuid.uuid4().hex,
         "status": "Pending",
+        "started_at": None,
         "download_ready": False,
         "download_name": "",
         "download_url": "",
@@ -87,6 +89,7 @@ class _RuntimeRegistry:
 
     def begin(self, user_id: Any, task_id: int) -> Dict[str, Any]:
         ctx = make_runtime(task_id)
+        ctx["started_at"] = time.time()
         with self._lock:
             self._contexts[(user_id, task_id)] = ctx
         return ctx
@@ -107,6 +110,7 @@ class _RuntimeRegistry:
                 return None
             ctx = make_runtime(task_id)
             ctx["status"] = "Running"
+            ctx["started_at"] = time.time()
             self._contexts[(user_id, task_id)] = ctx
             return ctx
 

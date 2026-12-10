@@ -166,6 +166,16 @@ The region tabs (`North`/`West`/`East`/`South`) drive that selection from this p
   filtered to that user's session, so no common or cross-user logs appear.
 - The same lines are appended to `logs/user_logs/<username>.log` server-side.
 
+### Running task stack and Start buttons
+
+- The footer Running Task panel is a stack: one row per active run of the
+  logged-in user, oldest first and newest last. A run is removed from the stack
+  as soon as its runtime status becomes `Completed` or `Failed`.
+- Start buttons stay disabled for the whole life of that user's run - including
+  password/OTP waits - and re-enable only when the task ends. The disabled state
+  is rendered server-side (`is_active`) so it survives navigation, and the
+  500 ms poll keeps it in sync.
+
 ### Operations dashboard (`/admin/`)
 
 - Staff-only page built on `base_main.html` with the `top_nav` and `footer`
@@ -223,6 +233,12 @@ existing fetch/save payloads and restored session state are unchanged. The
 script mirrors direct `input.value = ...` assignments used by page restore
 functions. The native picker remains available through the full-field click
 target, and keyboard focus shows the shared focus ring.
+
+### CR History table
+
+Rows keep a fixed height. Long cell values wrap and scroll vertically inside the
+cell (thin themed scrollbar) instead of stretching the row or being truncated,
+so the table stays scannable while every value remains reachable.
 
 ## 6. Motion contract
 

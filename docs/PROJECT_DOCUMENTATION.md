@@ -69,7 +69,7 @@ Related documents:
 | `GET /region-crs/fetch-region-cr-details/`, `/cr_history/fetch-region-cr-details/` | `Region_views.fetch_region_cr_details` | Fetches editable region CR rows. |
 | `POST /region-crs/save-region-cr-details` | `Region_views.save_region_cr_details` | Saves edited region CR rows with CoW handling. |
 | `GET /fetch-cr-history/` | `Region_views.fetch_cr_history` | Fetches CR history rows. |
-| `GET /download-cr-history/` | `Region_views.download_cr_history` | Exports CR history. |
+| `GET /download-cr-history/` | `Region_views.download_cr_history` | Exports CR history without the `version` / `parent_reference_id` columns, applying the Final Email Package red-empty highlighting. Named `CR_History_<period>_<from>_to_<to>.xlsx` or `CR_History_<date>.xlsx`. |
 | `GET /playwright-auth-iframe/` | `views.playwright_auth_iframe` | OTP input iframe; bound to `task_id` + `run_key`. |
 | `GET /playwright-password-iframe/` | `views.playwright_password_iframe` | Password input iframe; bound to `task_id` + `run_key`. |
 | `GET /playwright-notice-iframe/` | `views.playwright_notice_iframe` | Read-only Authenticator sign-in code/notice iframe; bound to `task_id` + `run_key`. |

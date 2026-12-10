@@ -678,6 +678,41 @@ input {
     font-size: 16px;
 }
 
+.running-task-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.running-task-item {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface-3);
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.running-task-status {
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.running-task-empty {
+    margin: 0;
+    color: var(--muted);
+    font-weight: 600;
+}
+
 .task-log-box {
     max-height: 140px;
     overflow: auto;
@@ -1174,6 +1209,49 @@ input {
 .history-range-option input[type="checkbox"]:disabled + span {
     opacity: 0.55;
     cursor: not-allowed;
+}
+
+/* CR History table: fixed row height, long cell values wrap and scroll
+   vertically inside the cell instead of stretching the row. */
+#history-cr-table tbody tr {
+    height: 48px;
+}
+
+#history-cr-table tbody td {
+    height: 48px;
+    max-height: 48px;
+    padding: 4px 10px;
+    vertical-align: middle;
+    white-space: normal;
+    overflow: hidden;
+    text-overflow: clip;
+}
+
+#history-cr-table .history-cell-scroll {
+    max-height: 38px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    text-align: left;
+    line-height: 1.35;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+}
+
+#history-cr-table .history-cell-scroll::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+
+#history-cr-table .history-cell-scroll::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 3px;
+}
+
+#history-cr-table .history-cell-scroll::-webkit-scrollbar-track {
+    background: transparent;
 }
 
 .status-info {

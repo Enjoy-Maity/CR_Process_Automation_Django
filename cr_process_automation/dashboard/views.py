@@ -463,8 +463,14 @@ def _merge_runtime_for_request(user_id, task_id):
         "west_crs": defaults.get("west_crs", 0),
         "east_crs": defaults.get("east_crs", 0),
         "south_crs": defaults.get("south_crs", 0),
+        # True while this user's own run for the task is still live; the Start
+        # button stays disabled across navigation until it ends.
+        "is_active": False,
     }
     ctx = RUN_REGISTRY.peek(user_id, task_id) if user_id is not None else None
+    merged["is_active"] = bool(
+        ctx and ctx.get("status") in ACTIVE_RUN_STATUSES
+    )
     if ctx:
         merged.update({
             "status": ctx.get("status", merged["status"]),
@@ -537,13 +543,13 @@ def _common_context(request):
         user_name = request.user.get_full_name() or request.user.username
         user_role = getattr(request.user, 'role', 'User')
         user_id = request.user.id
-        running_task = _current_running_task_for(user_id)
+        running_tasks = _running_tasks_for(user_id)
         task_logs = _user_logs(request)
     else:
         user_name = "Guest"
         user_role = "Standard User"
         user_id = None
-        running_task = "No task is running currently."
+        running_tasks = []
         task_logs = []
 
     return {
@@ -551,7 +557,7 @@ def _common_context(request):
         "selected_option": "cr_planning",
         "user_name": user_name,
         "user_role": user_role,
-        "running_task": running_task,
+        "running_tasks": running_tasks,
         "task_logs": [_split_log(x) for x in task_logs],
         "tasks": _build_tasks_for_ui(user_id),
         "menu_items": [
@@ -567,18 +573,21 @@ def _common_context(request):
     }
 
 
-def _current_running_task_for(user_id):
-    """Human-readable label for the task the given user currently runs."""
+def _running_tasks_for(user_id):
+    """Active runs for one user, oldest first (stack order for the footer)."""
+    items = []
     for task_id, ctx in RUN_REGISTRY.all_for_user(user_id).items():
-        if ctx.get("status") in (
-            "Running",
-            "Waiting for OTP",
-            "Waiting for Password",
-            "Waiting for Sign-in Approval",
-        ):
-            task = _task_by_id(task_id)
-            return task["name"] if task else f"Task {task_id}"
-    return "No task is running currently."
+        if ctx.get("status") not in ACTIVE_RUN_STATUSES:
+            continue
+        task = _task_by_id(task_id)
+        items.append({
+            "task_id": task_id,
+            "name": task["name"] if task else f"Task {task_id}",
+            "status": ctx.get("status", "Running"),
+            "started_at": ctx.get("started_at") or 0,
+        })
+    items.sort(key=lambda item: (item["started_at"], item["task_id"]))
+    return items
 
 
 @login_required(login_url="login")
@@ -1368,7 +1377,10 @@ def task_dashboard_data(request):
         requires_auth = _requires_auth(task_id)
         status = task["status"]
         runtime_ctx = RUN_REGISTRY.peek(request.user.id, task_id)
-        if runtime_ctx and runtime_ctx.get("status") in ACTIVE_RUN_STATUSES:
+        own_run_active = bool(
+            runtime_ctx and runtime_ctx.get("status") in ACTIVE_RUN_STATUSES
+        )
+        if own_run_active:
             # Auth waits are per-run UI state; a shared region marker must not
             # hide "Waiting for Password/OTP/Sign-in Approval" for this user.
             status = runtime_ctx["status"]
@@ -1439,10 +1451,17 @@ def task_dashboard_data(request):
             "alert_text": task.get("alert_text", "") or "",
             "alert_seq": int(task.get("alert_seq", 0) or 0),
             "run_key": task.get("run_key", "") or "",
+            "is_active": own_run_active,
         })
 
+    running_tasks = _running_tasks_for(request.user.id)
     return JsonResponse({
-        "running_task": _current_running_task_for(request.user.id),
+        "running_task": (
+            running_tasks[-1]["name"]
+            if running_tasks
+            else "No task is running currently."
+        ),
+        "running_tasks": running_tasks,
         "logs": [_split_log(x) for x in _user_logs(request)],
         "tasks": tasks,
         "user_name": request.user.get_full_name() or request.user.username,

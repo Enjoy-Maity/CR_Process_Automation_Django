@@ -35,7 +35,7 @@ All routes are registered in `dashboard/urls.py`; the menu labels come from `das
 | `/night-spoc/` | Night-SPOC | Intentionally blank for now. |
 | `/region-crs/` | Region CRs | Fetch/save CR rows by **execution date** and region. Save permission is limited to Admin, Validator, and Night-SPOC roles, except rows missing region/circle, which any logged-in user can edit until both values are saved. Clicking a region tab selects that region and makes its rows editable. |
 | `/cr_wise_status/` | CR-Wise Status | Fetch a status table by **execution date** (PAN-INDIA). |
-| `/cr_history/` | CR History | Fetch by execution date or 1/3/6-month ranges (PAN-INDIA); supports download. |
+| `/cr_history/` | CR History | Fetch by execution date or 1/3/6-month ranges (PAN-INDIA); supports download (without CoW `version`/`parent_reference_id` columns, with the same red-empty highlighting as the Final Email Package). Files are named `CR_History_<period>_<from>_to_<to>.xlsx` or `CR_History_<date>.xlsx` (`dd-Mon-yy`). Long values wrap in fixed-height rows with an in-cell scrollbar. |
 | `/niam-template-db/` | NIAM Template Database | Fetch CRs (task 8), view/edit NIAM rows, download the RITM Input template, and raise NIAM tickets (task 9). |
 | `/niam-credentials/` | NIAM Credentials | Update your own NIAM OLM ID and password. |
 | `/dashboard/` | — | Dashboard route also exists; the CR Planning page is `/home/`. |

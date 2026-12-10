@@ -34,6 +34,10 @@ from datetime import datetime, timedelta
 from io import BytesIO
 from django.utils import timezone
 from openpyxl.styles import Font, Alignment, Border, Side, PatternFill
+from dashboard.utils.planning_sheet_formatting import (
+    RED_WHEN_EMPTY_COLUMNS,
+    highlight_empty_cells,
+)
 
 # CHANGED: define module logger (used by bootstrap_selected_date_table,
 # _trigger_replica_sync_on_commit, and save_region_cr_details).
@@ -129,9 +133,6 @@ CR_HISTORY_EXPORT_FIELDS = [
     "niam_ticket_required",
     "niam_node_type",
     "additional_info",
-    # CoW metadata fields included in export for audit trail
-    "version",
-    "parent_reference_id",
 ]
 
 CR_HISTORY_EXPORT_FIELDS_VIEW = [
@@ -1216,6 +1217,18 @@ def download_cr_history(request):
 
     df = df.rename(columns=header_label_map)
 
+    # Reuse the Final Email Package rule: red-fill blank / whitespace / NA
+    # cells for the same semantic columns, matched through the DB field names
+    # because CR History uses slightly different header labels.
+    red_fields = {
+        settings.PL_TO_DB_COLUMNS_MAPPING[label]
+        for label in RED_WHEN_EMPTY_COLUMNS
+        if label in settings.PL_TO_DB_COLUMNS_MAPPING
+    }
+    red_history_columns = {
+        header_label_map.get(field, field) for field in red_fields
+    }
+
     range_label_map = {
         "1m":  "last_month",
         "3m":  "last_3_months",
@@ -1257,6 +1270,8 @@ def download_cr_history(request):
                 body_cell.alignment = center_align
                 body_cell.border    = cell_border
 
+        highlight_empty_cells(worksheet, df.columns, red_history_columns)
+
         for col_idx in range(1, max_col + 1):
             column_letter = worksheet.cell(row=1, column=col_idx).column_letter
             max_length = max(
@@ -1272,11 +1287,12 @@ def download_cr_history(request):
     output.seek(0)
 
     if date_str:
-        filename = f"Final_Planning_Sheet_{start_date.strftime('%Y%m%d')}.xlsx"
+        filename = f"CR_History_{start_date.strftime('%d-%b-%y')}.xlsx"
     else:
         filename = (
-            f"cr_history_{range_label_map.get(range_key, 'history')}"
-            f"_{timezone.localdate().strftime('%Y%m%d')}.xlsx"
+            f"CR_History_{range_label_map.get(range_key, 'history')}"
+            f"_{start_date.strftime('%d-%b-%y')}"
+            f"_to_{end_date.strftime('%d-%b-%y')}.xlsx"
         )
 
     return FileResponse(

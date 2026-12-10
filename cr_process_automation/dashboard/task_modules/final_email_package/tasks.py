@@ -25,65 +25,18 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from dashboard.utils.file_locks import file_lock
+from dashboard.utils.planning_sheet_formatting import (
+    NO_EMPTY_RULE_COLUMNS,
+    RED_WHEN_EMPTY_COLUMNS,
+    highlight_empty_cells,
+)
 
 PACKAGE_FOLDER_NAME = "Final_Package_Preparation"
 PACKAGE_FILE_PREFIX = "Final_Package"
 PACKAGE_SHEET_NAME = "Final Email Package"
 
-# Columns whose blank / whitespace / "NA" cells are flagged red.
-RED_WHEN_EMPTY_COLUMNS = [
-    "S.No.",
-    "MS/Project",
-    "Execution Date",
-    "Maintainence Window",
-    "CR No",
-    "Priority",
-    "Risk",
-    "Region",
-    "Circle",
-    "Node Details",
-    "Node Count",
-    "Activity Description",
-    "BPMS CR (Yes/No)",
-    "Planning Status",
-    "Activity Executor",
-    "Auditor Name",
-    "Technical Validator",
-    "Service Affecting",
-    "Impact",
-    "Test Cases",
-    "KPI SPOC (Night)",
-    "KPI SPOC (Morning)",
-    "Inter-Domain Activity",
-    "Inter-Domain KPI Required",
-    "Activity Type",
-    "Vendor",
-    "Protocol",
-    "Execution Type",
-    "Team",
-    "Scheduled Start Date+",
-    "Scheduled End Date+",
-]
-
-# Columns that are never coloured, even when empty.
-NO_EMPTY_RULE_COLUMNS = [
-    "Activity Status",
-    "Reason For Rollback/Cancel",
-    "KPI Name",
-    "Inter-Domain Measuring KPIs",
-    "CLI Availability",
-    "NIAM Ticket Required (Yes/No)",
-    "NIAM Node Type",
-    "Additional Info",
-]
-
-_RED_WHEN_EMPTY = set(RED_WHEN_EMPTY_COLUMNS)
-_EMPTY_MARKERS = {"na", "n/a"}
-
 _HEADER_FILL = PatternFill("solid", fgColor="4472C4")
 _HEADER_FONT = Font(bold=True, color="FFFFFF")
-_EMPTY_FILL = PatternFill("solid", fgColor="FF0000")
-_EMPTY_FONT = Font(bold=True, color="000000")
 _THIN = Side(style="thin", color="BFBFBF")
 _BORDER = Border(left=_THIN, right=_THIN, top=_THIN, bottom=_THIN)
 _MAX_WIDTH = 60.0
@@ -177,19 +130,6 @@ def _naive_excel_datetimes(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def _is_empty(value) -> bool:
-    """Blank, whitespace-only, NaN/NaT, or NA/N/A."""
-    if value is None:
-        return True
-    try:
-        if pd.isna(value):
-            return True
-    except (TypeError, ValueError):
-        pass
-    text = str(value).strip()
-    return not text or text.casefold() in _EMPTY_MARKERS
-
-
 def _autosize_columns(worksheet, df: pd.DataFrame) -> None:
     for index in range(df.shape[1]):
         longest = len(str(df.columns[index]))
@@ -219,10 +159,8 @@ def _style_worksheet(worksheet, df: pd.DataFrame) -> None:
             cell = worksheet.cell(row=row_index, column=column_index)
             cell.border = _BORDER
             cell.alignment = Alignment(vertical="top", wrap_text=True)
-            if column_name in _RED_WHEN_EMPTY and _is_empty(cell.value):
-                cell.fill = _EMPTY_FILL
-                cell.font = _EMPTY_FONT
 
+    highlight_empty_cells(worksheet, df.columns, RED_WHEN_EMPTY_COLUMNS)
     _autosize_columns(worksheet, df)
     worksheet.freeze_panes = "A2"
 

@@ -20,7 +20,7 @@ from django.db.models import Q
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 
 import dashboard.views
-from dashboard.views import _timestamp, CURRENT_RUNNING_TASK
+from dashboard.views import _timestamp, _running_tasks_for, CURRENT_RUNNING_TASK
 from dashboard.Night_Execution.services import (
     NIGHT_EXECUTION_TASKS,
     build_cr_status_payload_from_itsm,
@@ -130,7 +130,11 @@ def night_execution(request):
         "user_name": (request.user.get_full_name() or request.user.username)
                      if request.user.is_authenticated else "Guest",
         "user_role": getattr(request.user, "role", "") if request.user.is_authenticated else "",
-        "running_task": "",
+        "running_tasks": (
+            _running_tasks_for(request.user.id)
+            if request.user.is_authenticated
+            else []
+        ),
         "task_logs": [],
         "user_email": request.user.email if request.user.is_authenticated else "",
         "menu_items": [
