@@ -426,7 +426,7 @@ const COLUMN_WIDTHS = {
     sno: 60,
     ms_project: 100,
     execution_date: 120,
-    maintenance_window: 180,
+    maintenance_window: 170,
     cr_no: 170,
     scheduled_start_date: 180,
     scheduled_end_date: 180,
@@ -434,20 +434,6 @@ const COLUMN_WIDTHS = {
     test_cases: 280,
     inter_domain_measuring_kpis: 300,
     impact: 280,
-    activity_description: 320,
-    reason_for_rollback_cancel: 280,
-    additional_info: 260,
-    kpi_name: 200,
-    region: 100,
-    circle: 90,
-    priority: 90,
-    risk: 130,
-    planning_status: 130,
-    activity_status: 140,
-    niam_ticket_required: 170,
-    niam_node_type: 180,
-    bpms_cr_yes_no: 140,
-    node_count: 110,
 };
 const DEFAULT_COLUMN_WIDTH = 160;
 
@@ -458,6 +444,21 @@ const NO_WRAP_COLUMNS = new Set([
 ]);
 
 const WRAP_AFTER_CHARS = 60;
+
+// Explicit alignment for the wide text columns. Every other column keeps the
+// table default.
+const ALIGN_LEFT_COLUMNS = new Set([
+    'activity_description', 'impact', 'test_cases',
+]);
+const ALIGN_CENTER_COLUMNS = new Set([
+    'inter_domain_measuring_kpis', 'node_details',
+]);
+
+function columnAlignClass(col) {
+    if (ALIGN_LEFT_COLUMNS.has(col)) return 'cell-align-left';
+    if (ALIGN_CENTER_COLUMNS.has(col)) return 'cell-align-center';
+    return '';
+}
 
 function getColumnWidth(col) {
     return COLUMN_WIDTHS[col] || DEFAULT_COLUMN_WIDTH;
@@ -536,17 +537,19 @@ function renderTable(rows) {
                 if (col === 'sno') {
                     return `<td class="${cls}" ${style}>${rowIndex + 1}</td>`;
                 }
+                const alignCls = columnAlignClass(col);
+                const cellCls = [cls, alignCls].filter(Boolean).join(' ');
                 if (isEditableColumn(col, row)) {
-                    return `<td class="${cls} editable-cell" ${style}>${renderEditableCell(row, col)}</td>`;
+                    return `<td class="${cellCls} editable-cell" ${style}>${renderEditableCell(row, col)}</td>`;
                 }
                 const text = row[col] ?? '';
                 const canWrap =
                     !NO_WRAP_COLUMNS.has(col) &&
                     String(text).length > WRAP_AFTER_CHARS;
                 if (canWrap) {
-                    return `<td class="${cls} wrap-cell" ${style}><div class="region-cell-scroll">${escapeHtml(text)}</div></td>`;
+                    return `<td class="${cellCls} wrap-cell" ${style}><div class="region-cell-scroll">${escapeHtml(text)}</div></td>`;
                 }
-                return `<td class="${cls}" ${style}${cellTitle(text)}>${escapeHtml(text)}</td>`;
+                return `<td class="${cellCls}" ${style}${cellTitle(text)}>${escapeHtml(text)}</td>`;
             }).join('')}
         </tr>
     `).join('');

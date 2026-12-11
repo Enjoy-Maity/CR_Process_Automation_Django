@@ -1181,7 +1181,7 @@ input {
 #region-cr-table,
 #history-cr-table {
     table-layout: fixed;
-    width: auto;
+    width: max-content;
     min-width: 100%;
 }
 
@@ -1243,6 +1243,32 @@ input {
 
 #region-cr-table td.editable-cell {
     vertical-align: middle;
+}
+
+/* Per-column text alignment for the wide cells. */
+#region-cr-table td.cell-align-left,
+#history-cr-table td.cell-align-left {
+    text-align: left;
+}
+
+#region-cr-table td.cell-align-center,
+#history-cr-table td.cell-align-center {
+    text-align: center;
+}
+
+#region-cr-table td.cell-align-left .region-cell-scroll,
+#history-cr-table td.cell-align-left .history-cell-scroll {
+    text-align: left;
+}
+
+#region-cr-table td.cell-align-center .region-cell-scroll,
+#history-cr-table td.cell-align-center .history-cell-scroll {
+    text-align: center;
+}
+
+#region-cr-table td.cell-align-left .region-cr-input,
+#region-cr-table td.cell-align-left .region-cr-textarea {
+    text-align: left;
 }
 
 .dirty-input {
