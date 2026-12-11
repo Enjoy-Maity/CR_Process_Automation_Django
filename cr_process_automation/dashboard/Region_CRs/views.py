@@ -265,7 +265,15 @@ def sync_selected_date_table(execution_date):
             model_instances.append(SelectedDateTable(**row_data))
 
         if model_instances:
-            # Use bulk_create with ignore_conflicts to handle any remaining unique constraint issues
+            # A CR that moved to this execution date may still hold its active
+            # SelectedDateTable row on the previous date. The table allows only
+            # one active row per cr_no, so release those stale rows first;
+            # otherwise bulk_create silently drops the new row (ignore_conflicts)
+            # and the date ends up missing the CR.
+            SelectedDateTable.objects.using(DB_MASTER).filter(
+                cr_no__in=[instance.cr_no for instance in model_instances],
+                is_active=True,
+            ).delete()
             SelectedDateTable.objects.using(DB_MASTER).bulk_create(
                 model_instances, 
                 ignore_conflicts=True

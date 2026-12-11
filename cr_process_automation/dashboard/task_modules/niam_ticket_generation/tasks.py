@@ -510,6 +510,59 @@ NIAM_GENERATE_TASK_ID = 7
 FETCH_CRS_TASK_ID = 8
 
 
+def _rebuild_selected_date_rows(execution_date, source):
+    """Mirror the active master rows for one execution date into SelectedDateTable.
+
+    ``selected_date_table`` only allows ONE active row per ``cr_no`` across the
+    whole table (``unique_active_selected_table_cr_no``), while a CR can move to
+    a different execution date in the master table. Replacing only this date's
+    rows therefore left the CR's previous active row parked on the earlier date
+    and the insert failed with "UNIQUE constraint failed: selected_date_table.cr_no".
+
+    The rebuild is still scoped in the sense that unrelated CRs and dates are
+    untouched, but any active row for a CR being written here is released first,
+    whatever date it currently sits on.
+
+    Returns the number of rows written.
+    """
+    with transaction.atomic(using="default"):
+        SelectedDateTable.objects.using("default").filter(
+            execution_date=execution_date
+        ).delete()
+
+        if not source:
+            return 0
+
+        valid_fields = {f.name for f in SelectedDateTable._meta.get_fields()}
+        # Defensive dedupe: keep the newest master version per cr_no so a drifted
+        # master table (two active rows for one CR) cannot break the insert.
+        latest = {}
+        for row in source:
+            cr_no = row.get("cr_no")
+            current = latest.get(cr_no)
+            if current is None or (
+                (row.get("version") or 0, row.get("id") or 0)
+                > (current.get("version") or 0, current.get("id") or 0)
+            ):
+                latest[cr_no] = row
+
+        instances = [
+            SelectedDateTable(
+                **{k: v for k, v in row.items() if k in valid_fields and k != "id"}
+            )
+            for row in latest.values()
+        ]
+
+        # Release the partial unique index slots these CRs may still hold on an
+        # older execution date before inserting the fresh rows.
+        SelectedDateTable.objects.using("default").filter(
+            cr_no__in=list(latest), is_active=True
+        ).delete()
+
+        SelectedDateTable.objects.using("default").bulk_create(instances)
+        return len(instances)
+
+
 def fetch_crs_for_date(selected_date, GLOBAL_LOGS, timestamp_fn, runtime=None):
     """Validate the selected (night) date and (re)build that night's CRs.
 
@@ -613,28 +666,23 @@ def fetch_crs_for_date(selected_date, GLOBAL_LOGS, timestamp_fn, runtime=None):
         ).values(*fields)
     )
 
-    # Scoped rebuild: only the execution date's rows are replaced; every other
-    # date's SelectedDateTable data is left untouched. The date's existing rows
-    # (active + legacy CoW versions) are replaced atomically with fresh rows
-    # built from the active MasterCRDatabase versions.
+    # Scoped rebuild: the execution date's rows are replaced atomically with
+    # fresh rows built from the active MasterCRDatabase versions. Other dates
+    # are untouched, except for the CRs being written here: their active rows
+    # are released wherever they currently sit, because SelectedDateTable's
+    # partial unique index allows only one active row per cr_no.
     #
     # NOTE: "id" is deliberately NOT copied from MasterCRDatabase — those ids
     # are the *master* table's keys and are not free in SelectedDateTable
     # (rows for other dates may already hold them). Letting the auto-pk assign
     # fresh ids avoids primary-key collisions (selected_date_table_pkey).
-    with transaction.atomic(using="default"):
-        SelectedDateTable.objects.using("default").filter(
-            execution_date=execution_date
-        ).delete()
-        if source:
-            valid_fields = {f.name for f in SelectedDateTable._meta.get_fields()}
-            instances = [
-                SelectedDateTable(
-                    **{k: v for k, v in row.items() if k in valid_fields and k != "id"}
-                )
-                for row in source
-            ]
-            SelectedDateTable.objects.using("default").bulk_create(instances)
+    written = _rebuild_selected_date_rows(execution_date, source)
+    if written != len(source):
+        GLOBAL_LOGS.append(
+            "Fetch CRs: collapsed duplicate active master row(s) for "
+            f"{len(source) - written} CR(s) on {execution_date} "
+            f"---- {timestamp_fn()}"
+        )
 
     if runtime is not None:
         runtime["total_crs"] = len(source)

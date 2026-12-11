@@ -1809,6 +1809,60 @@ class NiamRowMaintenanceTests(SimpleTestCase):
             self.assertEqual(Path(target).read_text(encoding="utf-8"), "data")
 
 
+class SelectedDateRebuildTests(SimpleTestCase):
+    """A CR that moves to another execution date must not break the rebuild."""
+
+    def test_rebuild_releases_stale_active_rows_and_dedupes_master_drift(self):
+        from dashboard.task_modules.niam_ticket_generation import tasks as niam_tasks
+
+        selected = MagicMock()
+        transaction_mock = MagicMock()
+        transaction_mock.atomic.return_value = nullcontext()
+        execution_date = datetime(2026, 12, 12).date()
+        source = [
+            {"id": 11, "cr_no": "CRQ1", "version": 1, "is_active": True},
+            {"id": 12, "cr_no": "CRQ1", "version": 3, "is_active": True},
+            {"id": 13, "cr_no": "CRQ2", "version": 2, "is_active": True},
+        ]
+
+        with (
+            patch.object(niam_tasks.SelectedDateTable, "objects", selected),
+            patch.object(niam_tasks, "transaction", transaction_mock),
+        ):
+            written = niam_tasks._rebuild_selected_date_rows(
+                execution_date, source
+            )
+
+        self.assertEqual(written, 2)
+        created = selected.using.return_value.bulk_create.call_args.args[0]
+        self.assertEqual([row.cr_no for row in created], ["CRQ1", "CRQ2"])
+        # Newest master version wins when the master has drift.
+        self.assertEqual(created[0].version, 3)
+        # The stale rows on other dates are released before the insert.
+        selected.using.return_value.filter.assert_any_call(
+            cr_no__in=["CRQ1", "CRQ2"], is_active=True
+        )
+        selected.using.return_value.filter.return_value.delete.assert_called()
+
+    def test_rebuild_without_master_rows_only_clears_the_date(self):
+        from dashboard.task_modules.niam_ticket_generation import tasks as niam_tasks
+
+        selected = MagicMock()
+        transaction_mock = MagicMock()
+        transaction_mock.atomic.return_value = nullcontext()
+
+        with (
+            patch.object(niam_tasks.SelectedDateTable, "objects", selected),
+            patch.object(niam_tasks, "transaction", transaction_mock),
+        ):
+            written = niam_tasks._rebuild_selected_date_rows(
+                datetime(2026, 12, 12).date(), []
+            )
+
+        self.assertEqual(written, 0)
+        selected.using.return_value.bulk_create.assert_not_called()
+
+
 class FinalEmailPackageTests(SimpleTestCase):
     """Task 6 exports SelectedDateTable using only planning-sheet columns."""
 
