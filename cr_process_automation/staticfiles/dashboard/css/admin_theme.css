@@ -307,13 +307,32 @@ body {
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
 }
 
-.theme-toggle {
-    border-radius: 8px;
-    transition: background-color 140ms ease;
+#header .theme-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    transition: background-color 140ms ease, border-color 140ms ease;
 }
 
-.theme-toggle:hover {
-    background: rgba(255, 255, 255, 0.12);
+#header .theme-toggle:hover,
+#header .theme-toggle:focus-visible {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.24);
+}
+
+/* Django's theme SVG paints a 24x24 square with `color: var(--header-bg)`.
+   That square does not match the gradient header, so hide it and keep the
+   moon/sun glyph, which uses `fill: var(--header-link-color)`. */
+#header .theme-toggle svg {
+    width: 20px;
+    height: 20px;
+    color: transparent;
 }
 
 /* ── Breadcrumbs ──────────────────────────────────────────────────── */
@@ -811,4 +830,104 @@ textarea:focus-visible,
     #content {
         padding: 16px;
     }
+}
+
+/* ── Header icon actions ────────────────────────────────────────── */
+
+#user-tools {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.admin-welcome {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-inline-end: 6px;
+    color: #ffffff;
+    font-weight: 700;
+}
+
+.admin-welcome svg {
+    opacity: 0.8;
+}
+
+#header .admin-header-icon,
+#header .admin-header-icon:link,
+#header .admin-header-icon:visited {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    color: #ffffff;
+    background: transparent;
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+#header .admin-header-icon:hover,
+#header .admin-header-icon:focus-visible {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.24);
+}
+
+#header .admin-home-link {
+    margin-inline-start: 8px;
+}
+
+#header .admin-logout-icon {
+    background: #be123c;
+    border-color: #be123c;
+}
+
+#header .admin-logout-icon:hover,
+#header .admin-logout-icon:focus-visible {
+    background: #9f1239;
+    border-color: #9f1239;
+}
+
+#logout-form {
+    display: inline-flex;
+}
+
+#logout-form button {
+    padding: 0;
+    border-radius: 7px;
+}
+
+/* Recent actions: trim the dead space under the last entry. */
+#content-related {
+    background: transparent;
+}
+
+#content-related .module {
+    margin-bottom: 0;
+}
+
+#content-related .module h2 {
+    margin-bottom: 8px;
+    padding: 12px 16px;
+}
+
+#content-related h3 {
+    margin-bottom: 8px;
+}
+
+#recent-actions-module .actionlist {
+    margin: 0 16px 8px;
+}
+
+#recent-actions-module .actionlist li {
+    margin-bottom: 8px;
+}
+
+#recent-actions-module .actionlist li:last-child {
+    margin-bottom: 0;
 }

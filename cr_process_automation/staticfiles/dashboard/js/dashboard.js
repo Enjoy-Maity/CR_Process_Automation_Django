@@ -53,8 +53,17 @@ function updateDownloadArea(row, task) {
     }
 }
 
-function updateStatusCell(row, status) {
+function updateStatusCell(row, task) {
+    const status = (task && task.status) || 'Pending';
     const statusCell = row.querySelector('.js-task-status');
+
+    const startBtn = row.querySelector('.js-start-task');
+    if (startBtn) {
+        const active = !!(task && task.is_active);
+        startBtn.disabled = active;
+        startBtn.textContent = active ? 'Running...' : 'Start';
+    }
+
     if (!statusCell) return;
 
     const live = LIVE_TASK_STATUSES.has(status);
@@ -101,10 +110,20 @@ let activeIframeTaskId = null;
 let activeIframeType = null;   // 'otp' | 'password' | 'notice' | 'alert'
 let activeIframeRunKey = null;
 
+// Prompts the user closed on purpose. They stay closed for the same
+// (task, type, run) until the backend stops requesting them; otherwise the
+// 500 ms poll reopened the overlay immediately and the page felt frozen.
+const dismissedAuthKeys = new Set();
+
+function authPromptKey(taskId, type, runKey) {
+    return `${taskId}|${type}|${runKey || ''}`;
+}
+
 function openAuthIframe(taskId, type, runKey = '') {
     const authOverlay = document.getElementById('auth-overlay');
     const authIframe = document.getElementById('auth-iframe');
     if (!authOverlay || !authIframe) return;
+    if (dismissedAuthKeys.has(authPromptKey(taskId, type, runKey))) return;
 
     // Only (re)load the iframe when the task, run or type changes
     // (don't reload while user is typing)
@@ -141,9 +160,14 @@ function openAuthIframe(taskId, type, runKey = '') {
     authOverlay.setAttribute('aria-hidden', 'false');
 }
 
-function closeAuthIframe() {
+function closeAuthIframe(dismissed) {
     const authOverlay = document.getElementById('auth-overlay');
     const authIframe = document.getElementById('auth-iframe');
+    if (dismissed && activeIframeTaskId !== null && activeIframeType) {
+        dismissedAuthKeys.add(
+            authPromptKey(activeIframeTaskId, activeIframeType, activeIframeRunKey)
+        );
+    }
     if (authOverlay) {
         authOverlay.style.display = 'none';
         authOverlay.classList.remove('is-open');
@@ -163,7 +187,7 @@ function closeAuthIframe() {
 function bindAuthCloseBtn() {
     const closeBtn = document.getElementById('auth-modal-close');
     if (closeBtn) {
-        closeBtn.addEventListener('click', closeAuthIframe);
+        closeBtn.addEventListener('click', function () { closeAuthIframe(true); });
     }
 }
 if (document.readyState === 'loading') {
@@ -206,6 +230,56 @@ function showPendingAlert(tasks) {
     seenAlertKeys.add(alertKey);
 }
 
+let dashboardPollBusy = false;
+
+const ACTIVE_TASK_STATUSES = new Set([
+    "Running",
+    "Waiting for Password",
+    "Waiting for OTP",
+    "Waiting for Sign-in Approval",
+]);
+
+function isActiveTaskStatus(status) {
+    return ACTIVE_TASK_STATUSES.has(String(status || "").trim());
+}
+
+function renderRunningTasks(container, runningTasks) {
+    if (!container) return;
+    const items = Array.isArray(runningTasks) ? runningTasks : [];
+    const signature = items
+        .map(item => `${item.task_id}|${item.name}|${item.status}`)
+        .join("~");
+    if (container.dataset.signature === signature) return;
+    container.dataset.signature = signature;
+    container.replaceChildren();
+
+    if (!items.length) {
+        const empty = document.createElement("p");
+        empty.className = "running-task-empty";
+        empty.textContent = "No task is running currently.";
+        container.appendChild(empty);
+        return;
+    }
+
+    const list = document.createElement("ul");
+    list.className = "running-task-list";
+    items.forEach(function (item) {
+        const entry = document.createElement("li");
+        entry.className = "running-task-item";
+        entry.dataset.taskId = item.task_id;
+        const name = document.createElement("span");
+        name.className = "running-task-name";
+        name.textContent = item.name;
+        const status = document.createElement("span");
+        status.className = "running-task-status";
+        status.textContent = item.status;
+        entry.appendChild(name);
+        entry.appendChild(status);
+        list.appendChild(entry);
+    });
+    container.appendChild(list);
+}
+
 function currentCrPlanningFilters() {
     const body = document.body;
     if (!body || body.dataset.selectedOption !== 'cr_planning') return null;
@@ -223,6 +297,11 @@ function currentCrPlanningFilters() {
 }
 
 async function refreshTaskPanels() {
+    // The 500 ms interval must never pile requests up: a slow dashboard-data
+    // response used to queue dozens of overlapping fetches and starve the
+    // region/filter endpoints behind them.
+    if (dashboardPollBusy) return;
+    dashboardPollBusy = true;
     try {
         // CR Planning sends the selected night/regions so the backend can
         // decide download readiness from actual per-region files (AND).
@@ -235,7 +314,7 @@ async function refreshTaskPanels() {
         const runningBox = document.getElementById('running-task-box');
         const logBox = document.getElementById('task-log-box');
 
-        if (runningBox) runningBox.textContent = data.running_task;
+        if (runningBox) renderRunningTasks(runningBox, data.running_tasks);
         if (logBox) {
             const logs = data.logs || [];
             const signature = logs.slice(0, 3).map(item => item.message).join('|');
@@ -249,6 +328,9 @@ async function refreshTaskPanels() {
 
         // Track whether ANY task still needs input this cycle
         let anyInputRequired = false;
+        // Prompts the backend still wants this cycle; anything else a user
+        // dismissed may be forgotten so a later re-request can reopen it.
+        const requiredPromptKeys = new Set();
 
         // Read-only notices (Microsoft Authenticator sign-in code) may belong to
         // a task that has no table row on this page, so scan every task.
@@ -257,11 +339,16 @@ async function refreshTaskPanels() {
                 task.notice_required === true ||
                 task.notice_required === 'true' ||
                 task.notice_required === 1;
-            return noticeNeeded && String(task.notice_text || '').trim() !== '';
+            return noticeNeeded &&
+                isActiveTaskStatus(task.status) &&
+                String(task.notice_text || '').trim() !== '';
         });
 
         if (noticeTask) {
             anyInputRequired = true;
+            requiredPromptKeys.add(
+                authPromptKey(noticeTask.id, 'notice', noticeTask.run_key || '')
+            );
             openAuthIframe(noticeTask.id, 'notice', noticeTask.run_key || '');
         }
 
@@ -270,7 +357,7 @@ async function refreshTaskPanels() {
         const task = (data.tasks || []).find(item => Number(item.id) === taskId);
         if (!task) return;
 
-        updateStatusCell(row, task.status);
+        updateStatusCell(row, task);
         updateDownloadArea(row, task);
         updateCountCells(row, task);
 
@@ -291,14 +378,25 @@ async function refreshTaskPanels() {
                 raw_pwd: task.password_required, raw_otp: task.otp_required });
         }
 
-        if (passwordNeeded) {
+        const taskStatus = String(task.status || "").trim();
+        if (passwordNeeded && taskStatus === "Waiting for Password") {
             anyInputRequired = true;
+            requiredPromptKeys.add(
+                authPromptKey(task.id, 'password', task.run_key || '')
+            );
             openAuthIframe(task.id, 'password', task.run_key || '');
-        } else if (otpNeeded) {
+        } else if (otpNeeded && taskStatus === "Waiting for OTP") {
             anyInputRequired = true;
+            requiredPromptKeys.add(
+                authPromptKey(task.id, 'otp', task.run_key || '')
+            );
             openAuthIframe(task.id, 'otp', task.run_key || '');
         }
     });
+
+        for (const key of Array.from(dismissedAuthKeys)) {
+            if (!requiredPromptKeys.has(key)) dismissedAuthKeys.delete(key);
+        }
 
         // Blocking alert dialog (e.g. missing/wrong NIAM credentials) opens in
         // the same overlay as the password / OTP prompts. Interactive prompts
@@ -324,6 +422,8 @@ async function refreshTaskPanels() {
         }
     } catch (err) {
         console.error("Failed to fetch dashboard data:", err);
+    } finally {
+        dashboardPollBusy = false;
     }
 }
 
@@ -374,11 +474,16 @@ async function startTask(taskId, row) {
 
         // Success handling
         if (row) {
-            updateStatusCell(row, data.status || 'Running');
+            updateStatusCell(row, { status: data.status || 'Running', is_active: true });
         }
         await refreshTaskPanels();
         
     } catch (error) {
+        const btn = document.querySelector(`button[data-task-id="${taskId}"]`);
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = 'Start';
+        }
         console.error("Error:", error);
         showErrorAlert('Network Error', 'Failed to communicate with server.');
     }
@@ -407,12 +512,6 @@ document.addEventListener('click', async function (e) {
 
     const row = startBtn.closest('tr');
     await startTask(startBtn.dataset.taskId, row);
-
-    // 4. Reset after a delay
-    setTimeout(() => {
-        startBtn.disabled = false;
-        startBtn.textContent = 'Start';
-    }, 3000);
 }, true);
 
 // Listener for when the Iframe successfully posts the password or 2FA code
@@ -462,4 +561,7 @@ async function waitForReplicaSync(syncId) {
     }
 }
 
-setInterval(refreshTaskPanels, 500);
+setInterval(function () {
+    if (document.hidden) return;
+    refreshTaskPanels();
+}, 500);

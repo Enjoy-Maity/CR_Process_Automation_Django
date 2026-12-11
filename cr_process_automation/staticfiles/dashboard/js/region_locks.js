@@ -23,6 +23,9 @@
     let suppressChange = false;
     let currentLocks = {};
     let lastLockSignature = null;
+    let heartbeatBusy = false;
+    // Regions with a user-triggered acquire still in flight.
+    const pendingAcquire = new Set();
 
     function csrfToken() {
         return (typeof getCookie === "function") ? getCookie("csrftoken") : "";
@@ -57,7 +60,10 @@
             const cb = regionCheckbox(region);
             if (!cb) return;
 
-            const lockedByOther = !!info.locked && !info.mine;
+            // While our own acquire is in flight, a stale status response must
+            // not disable or uncheck the region we just selected.
+            const pending = pendingAcquire.has(region);
+            const lockedByOther = !!info.locked && !info.mine && !pending;
             suppressChange = true;
             cb.disabled = lockedByOther;
             // A temporary lock held by someone else must not silently clear the
@@ -191,11 +197,16 @@
     }
 
     function heartbeat() {
+        // Never stack heartbeats: on a slow server the 3 s interval used to
+        // queue acquire requests faster than they completed.
+        if (document.hidden || heartbeatBusy) return;
+        heartbeatBusy = true;
+        const done = function () { heartbeatBusy = false; };
         const regions = managedRegions();
         if (regions.length) {
-            acquire(regions, false);
+            acquire(regions, false).then(done, done);
         } else {
-            refreshStatus();
+            refreshStatus().then(done, done);
         }
     }
 
@@ -206,7 +217,9 @@
 
         const region = cb.value;
         if (cb.checked) {
+            pendingAcquire.add(region);
             acquire([region], true).then(function (ok) {
+                pendingAcquire.delete(region);
                 if (!ok) cb.checked = false;
             });
         } else {
