@@ -179,17 +179,52 @@ function escapeHtml(value) {
         .replace(/'/g, '&#039;');
 }
 
-const FROZEN_COLUMN_WIDTHS = {
+// Width hints keep identifying and date columns intact while long text
+// columns get room to wrap. Sticky offsets use the same values.
+const COLUMN_WIDTHS = {
     sno: 60,
     ms_project: 100,
     execution_date: 120,
-    maintenance_window: 170,
-    cr_no: 150,
+    maintenance_window: 180,
+    cr_no: 170,
+    scheduled_start_date: 180,
+    scheduled_end_date: 180,
+    node_details: 300,
+    test_cases: 280,
+    inter_domain_measuring_kpis: 300,
+    impact: 280,
+    activity_description: 320,
+    reason_for_rollback_cancel: 280,
+    additional_info: 260,
+    kpi_name: 200,
+    region: 100,
+    circle: 90,
+    priority: 90,
+    risk: 130,
+    planning_status: 130,
+    activity_status: 140,
+    niam_ticket_required: 170,
+    niam_node_type: 180,
+    bpms_cr_yes_no: 140,
+    node_count: 110,
 };
 const DEFAULT_COLUMN_WIDTH = 160;
 
+// Columns whose complete value must stay on one line.
+const NO_WRAP_COLUMNS = new Set([
+    'sno', 'ms_project', 'execution_date', 'maintenance_window', 'cr_no',
+    'scheduled_start_date', 'scheduled_end_date',
+]);
+
+const WRAP_AFTER_CHARS = 60;
+
 function getColumnWidth(col) {
-    return FROZEN_COLUMN_WIDTHS[col] || DEFAULT_COLUMN_WIDTH;
+    return COLUMN_WIDTHS[col] || DEFAULT_COLUMN_WIDTH;
+}
+
+function cellTitle(value) {
+    const text = String(value ?? '');
+    return text ? ` title="${escapeHtml(text)}"` : '';
 }
 
 function renderHistoryTable(rows) {
@@ -239,7 +274,14 @@ function renderHistoryTable(rows) {
                 if (col === 'sno') {
                     return `<td class="${cls}" ${style}>${rowIndex + 1}</td>`;
                 }
-                return `<td class="${cls}" ${style}><div class="history-cell-scroll">${escapeHtml(row[col] ?? '')}</div></td>`;
+                const text = row[col] ?? '';
+                const canWrap =
+                    !NO_WRAP_COLUMNS.has(col) &&
+                    String(text).length > WRAP_AFTER_CHARS;
+                if (canWrap) {
+                    return `<td class="${cls} wrap-cell" ${style}><div class="history-cell-scroll">${escapeHtml(text)}</div></td>`;
+                }
+                return `<td class="${cls}" ${style}${cellTitle(text)}>${escapeHtml(text)}</td>`;
             }).join('')}
         </tr>
     `).join('');
