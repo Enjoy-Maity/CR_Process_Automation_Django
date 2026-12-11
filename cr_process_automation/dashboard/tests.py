@@ -1157,6 +1157,107 @@ class ChangePasswordTests(SimpleTestCase):
         self.assertContains(response, "Change Password")
 
 
+class AlertAcknowledgementTests(SimpleTestCase):
+    """Dismissing an ITSM alert must clear it for the run, not just the page."""
+
+    USER_ID = 9951
+    TASK_ID = 2
+
+    def tearDown(self):
+        RUN_REGISTRY.clear(self.USER_ID, self.TASK_ID)
+
+    def test_acknowledging_alert_clears_the_runtime(self):
+        runtime = RUN_REGISTRY.begin(self.USER_ID, self.TASK_ID)
+        runtime.update({
+            "alert_required": True,
+            "alert_title": "ITSM sign-in failed",
+            "alert_text": "Microsoft rejected the ITSM password",
+            "alert_seq": 1,
+        })
+        request = RequestFactory().post(
+            f"/api/task/acknowledge-alert/{self.TASK_ID}/",
+            {"run_key": runtime["run_key"]},
+        )
+        request.user = SimpleNamespace(
+            id=self.USER_ID, is_authenticated=True, username="tester"
+        )
+
+        response = views.acknowledge_alert(request, self.TASK_ID)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(runtime["alert_required"])
+        self.assertEqual(runtime["alert_title"], "")
+        self.assertEqual(runtime["alert_text"], "")
+
+
+class NightExecutionPromptTests(SimpleTestCase):
+    """Night Execution jobs expose notice/alert prompts to the iframe layer."""
+
+    USER_ID = 9952
+
+    def setUp(self):
+        from dashboard.Night_Execution import views as night_views
+
+        self.night_views = night_views
+        self.job_id = night_views._new_job(user_id=self.USER_ID)
+        self.job = night_views._get_job(self.job_id)
+
+    def tearDown(self):
+        with self.night_views._JOBS_LOCK:
+            self.night_views._JOBS.pop(self.job_id, None)
+
+    def _request(self, path, method="get", data=None):
+        factory = RequestFactory()
+        request = (
+            factory.post(path, data or {})
+            if method == "post"
+            else factory.get(path)
+        )
+        request.user = SimpleNamespace(
+            id=self.USER_ID, is_authenticated=True, username="tester"
+        )
+        return request
+
+    def test_result_exposes_notice_and_alert_fields(self):
+        self.job["runtime"].update({
+            "notice_required": True,
+            "notice_text": "123456",
+            "alert_required": True,
+            "alert_title": "ITSM sign-in failed",
+            "alert_text": "Microsoft rejected the ITSM password",
+            "alert_seq": 2,
+        })
+
+        response = self.night_views.night_cr_status_result(
+            self._request(f"/night-execution/status-result/?job_id={self.job_id}")
+        )
+
+        body = json.loads(response.content)
+        self.assertTrue(body["notice_required"])
+        self.assertEqual(body["notice_text"], "123456")
+        self.assertTrue(body["alert_required"])
+        self.assertEqual(body["alert_title"], "ITSM sign-in failed")
+        self.assertEqual(body["alert_seq"], 2)
+
+    def test_acknowledging_alert_clears_the_job(self):
+        self.job["runtime"].update({
+            "alert_required": True,
+            "alert_title": "ITSM sign-in failed",
+            "alert_text": "wrong password",
+        })
+        request = self._request(
+            "/night-execution/acknowledge-alert/",
+            "post",
+            {"job_id": self.job_id},
+        )
+
+        response = self.night_views.night_acknowledge_alert(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(self.job["runtime"]["alert_required"])
+        self.assertEqual(self.job["runtime"]["alert_text"], "")
+
+
 class RunningTaskStackTests(SimpleTestCase):
     """The Running Task panel stacks live runs and the Start button follows."""
 

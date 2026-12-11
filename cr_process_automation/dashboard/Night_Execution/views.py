@@ -70,6 +70,12 @@ def _new_job(user_id=None):
         "status": "Starting",
         "password_required": False,
         "otp_required": False,
+        "notice_required": False,
+        "notice_text": "",
+        "alert_required": False,
+        "alert_title": "",
+        "alert_text": "",
+        "alert_seq": 0,
         "password": None,
         "otp": None,
         "pwd_event": threading.Event(),
@@ -452,6 +458,12 @@ def night_cr_status_result(request):
         "status": runtime.get("status"),
         "password_required": runtime.get("password_required", False),
         "otp_required": runtime.get("otp_required", False),
+        "notice_required": bool(runtime.get("notice_required", False)),
+        "notice_text": runtime.get("notice_text", "") or "",
+        "alert_required": bool(runtime.get("alert_required", False)),
+        "alert_title": runtime.get("alert_title", "") or "",
+        "alert_text": runtime.get("alert_text", "") or "",
+        "alert_seq": int(runtime.get("alert_seq", 0) or 0),
         "logs": job["logs"],
     }
     if job["done"] and job["payload"] is not None:
@@ -599,3 +611,62 @@ def night_otp_iframe(request):
         'form': form,
         'job_id': job_id
     })
+
+
+# ── Iframe views for sign-in notice / blocking alerts ─────────────────────
+@xframe_options_sameorigin
+@login_required(login_url="login")
+def night_notice_iframe(request):
+    """Show the Microsoft Authenticator approval code for a status job."""
+    job_id = request.GET.get("job_id")
+    job = _job_for_request(job_id, request) if job_id else None
+    if not job:
+        return render(request, 'dashboard/iframe_notice.html', {
+            'job_id': '',
+            'notice_text': '',
+            'status': 'Unknown or expired job_id',
+        })
+
+    runtime = job["runtime"]
+    return render(request, 'dashboard/iframe_notice.html', {
+        'job_id': job_id,
+        'notice_text': runtime.get("notice_text", "") or "",
+        'status': runtime.get("status", "") or "",
+    })
+
+
+@xframe_options_sameorigin
+@login_required(login_url="login")
+def night_alert_iframe(request):
+    """Show a blocking dialog for a status job (e.g. rejected ITSM password)."""
+    job_id = request.GET.get("job_id")
+    job = _job_for_request(job_id, request) if job_id else None
+    if not job:
+        return render(request, 'dashboard/iframe_alert.html', {
+            'job_id': '',
+            'alert_title': 'Attention',
+            'alert_text': '',
+        })
+
+    runtime = job["runtime"]
+    return render(request, 'dashboard/iframe_alert.html', {
+        'job_id': job_id,
+        'alert_title': runtime.get("alert_title", "") or "Attention",
+        'alert_text': runtime.get("alert_text", "") or "",
+    })
+
+
+@login_required(login_url="login")
+@require_POST
+def night_acknowledge_alert(request):
+    """Clear a status job's blocking alert once the user pressed OK."""
+    job = _job_for_request(request.POST.get("job_id"), request)
+    if not job:
+        return JsonResponse(
+            {"ok": False, "message": "Unknown or expired job_id"}, status=404
+        )
+    runtime = job["runtime"]
+    runtime["alert_required"] = False
+    runtime["alert_title"] = ""
+    runtime["alert_text"] = ""
+    return JsonResponse({"ok": True})

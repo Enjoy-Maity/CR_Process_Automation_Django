@@ -1176,6 +1176,62 @@ input {
     align-items: center;
 }
 
+/* Region CRs: every row keeps the same height; long display values wrap and
+   scroll inside the cell instead of widening the column or growing the row. */
+#region-cr-table tbody tr {
+    height: 56px;
+}
+
+#region-cr-table tbody td {
+    height: 56px;
+    max-height: 56px;
+    padding: 4px 8px;
+    vertical-align: middle;
+    white-space: normal;
+    overflow: hidden;
+    text-overflow: clip;
+}
+
+#region-cr-table .region-cell-scroll {
+    max-height: 46px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    line-height: 1.35;
+    text-align: left;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+}
+
+#region-cr-table .region-cell-scroll::-webkit-scrollbar {
+    width: 6px;
+}
+
+#region-cr-table .region-cell-scroll::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 3px;
+}
+
+#region-cr-table .region-cr-input,
+#region-cr-table .region-cr-textarea {
+    min-width: 0;
+    height: 40px;
+    max-height: 40px;
+}
+
+#region-cr-table .region-cr-textarea {
+    min-height: 40px;
+    resize: none;
+    overflow-y: auto;
+    white-space: pre-wrap;
+}
+
+#region-cr-table td.editable-cell {
+    vertical-align: middle;
+}
+
 .dirty-input {
     border-color: #d97706 !important;
     background: #fffdf5;

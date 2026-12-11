@@ -95,6 +95,7 @@
     </style>
 </head>
 <body>
+    <div hidden>{% csrf_token %}</div>
     <div class="alert-box">
         <h2 class="alert-title" id="alert-title">{{ alert_title|default:"Attention" }}</h2>
         <p class="alert-text" id="alert-text">{{ alert_text|default:"" }}</p>
@@ -106,11 +107,43 @@
     <script>
         (function () {
             const taskId = {{ task_id|default:"null" }};
+            const jobId = "{{ job_id|default:''|escapejs }}";
             const runKey = "{{ run_key|default:''|escapejs }}";
+            const csrfToken = (document.querySelector('[name=csrfmiddlewaretoken]') || {}).value || '';
             const titleEl = document.getElementById('alert-title');
             const textEl = document.getElementById('alert-text');
 
-            function closeIframe() {
+            async function acknowledgeAlert() {
+                const body = new URLSearchParams();
+                try {
+                    if (jobId) {
+                        body.set('job_id', jobId);
+                        await fetch('/night-execution/acknowledge-alert/', {
+                            method: 'POST',
+                            headers: {
+                                'X-CSRFToken': csrfToken,
+                                'Content-Type': 'application/x-www-form-urlencoded',
+                            },
+                            body: body,
+                        });
+                    } else if (taskId !== null) {
+                        body.set('run_key', runKey);
+                        await fetch(`/api/task/acknowledge-alert/${taskId}/`, {
+                            method: 'POST',
+                            headers: {
+                                'X-CSRFToken': csrfToken,
+                                'Content-Type': 'application/x-www-form-urlencoded',
+                            },
+                            body: body,
+                        });
+                    }
+                } catch (err) {
+                    // Closing the dialog still works even if the ack fails.
+                }
+            }
+
+            async function closeIframe() {
+                await acknowledgeAlert();
                 try {
                     window.parent.postMessage(
                         { type: 'auth-alert', action: 'close_iframe' },
@@ -129,38 +162,55 @@
                     task.alert_required === 1;
             }
 
-            // Keep the dialog in sync with the task runtime: a newer alert
-            // updates the text in place, and a cleared alert closes it.
+            // Keep the dialog in sync with the run: a newer alert updates the
+            // text in place, and a cleared alert closes it.
             async function poll() {
                 try {
-                    const response = await fetch('/api/task/dashboard-data/', {
+                    const pollUrl = jobId
+                        ? `/night-execution/status-result/?job_id=${encodeURIComponent(jobId)}`
+                        : '/api/task/dashboard-data/';
+                    const response = await fetch(pollUrl, {
                         headers: { 'Accept': 'application/json' },
                         cache: 'no-store',
                     });
                     if (response.ok) {
                         const data = await response.json();
-                        const task = (data.tasks || []).find(
-                            item => Number(item.id) === Number(taskId) &&
-                                (!runKey || String(item.run_key || '') === runKey)
-                        );
+                        if (jobId) {
+                            if (data.done || !isAlertRequired(data)) {
+                                window.parent.postMessage(
+                                    { type: 'auth-alert', action: 'close_iframe' },
+                                    '*'
+                                );
+                                return;
+                            }
+                            const title = String(data.alert_title || 'Attention');
+                            const text = String(data.alert_text || '');
+                            if (titleEl && titleEl.textContent !== title) titleEl.textContent = title;
+                            if (textEl && textEl.textContent !== text) textEl.textContent = text;
+                        } else {
+                            const task = (data.tasks || []).find(
+                                item => Number(item.id) === Number(taskId) &&
+                                    (!runKey || String(item.run_key || '') === runKey)
+                            );
 
-                        if (task) {
-                            if (!isAlertRequired(task)) {
+                            if (task) {
+                                if (!isAlertRequired(task)) {
+                                    closeIframe();
+                                    return;
+                                }
+                                const title = String(task.alert_title || 'Attention');
+                                const text = String(task.alert_text || '');
+                                if (titleEl && titleEl.textContent !== title) {
+                                    titleEl.textContent = title;
+                                }
+                                if (textEl && textEl.textContent !== text) {
+                                    textEl.textContent = text;
+                                }
+                            } else {
+                                // Task no longer tracked; stop showing the alert.
                                 closeIframe();
                                 return;
                             }
-                            const title = String(task.alert_title || 'Attention');
-                            const text = String(task.alert_text || '');
-                            if (titleEl && titleEl.textContent !== title) {
-                                titleEl.textContent = title;
-                            }
-                            if (textEl && textEl.textContent !== text) {
-                                textEl.textContent = text;
-                            }
-                        } else {
-                            // Task no longer tracked; stop showing the alert.
-                            closeIframe();
-                            return;
                         }
                     }
                 } catch (err) {

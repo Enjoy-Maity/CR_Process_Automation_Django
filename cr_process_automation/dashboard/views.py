@@ -2524,6 +2524,27 @@ def admin_dashboard_view(request):
     return render(request, "dashboard/admin_dashboard.html", ctx)
 
 
+@require_POST
+@login_required(login_url="login")
+@handle_exceptions
+def acknowledge_alert(request, task_id):
+    """Clear a blocking alert after the user pressed OK.
+
+    The alert lives on the run runtime until acknowledged, so navigating away
+    and back must not show the same dialog again.
+    """
+    run_key = (request.POST.get("run_key") or "").strip()
+    runtime = RUN_REGISTRY.get(request.user.id, task_id, run_key)
+    if runtime is None:
+        return JsonResponse(
+            {"ok": False, "message": "No active run found."}, status=404
+        )
+    runtime["alert_required"] = False
+    runtime["alert_title"] = ""
+    runtime["alert_text"] = ""
+    return JsonResponse({"ok": True})
+
+
 @require_GET
 @login_required(login_url="login")
 def admin_dashboard_data(request):

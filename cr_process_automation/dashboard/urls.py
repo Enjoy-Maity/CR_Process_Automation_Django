@@ -53,6 +53,7 @@ urlpatterns = [
 
     path("api/task/submit-otp/<int:task_id>/", views.submit_otp, name="submit_otp"),
     path("api/task/submit-password/<int:task_id>/", views.submit_password, name="submit_password"),  # NEW
+    path("api/task/acknowledge-alert/<int:task_id>/", views.acknowledge_alert, name="acknowledge_alert"),
     
     path('cr_wise_status/', CR_Wise_Status_views.cr_wise_status, name='cr_wise_status'),
     path('fetch-cr-wise-status/', CR_Wise_Status_views.fetch_cr_wise_status, name='fetch_cr_wise_status'),
@@ -78,6 +79,9 @@ urlpatterns = [
     path('night-execution/submit-otp/', NightExecution_views.submit_night_otp, name='submit_night_otp'),
     path('night-execution/password-iframe/', NightExecution_views.night_password_iframe, name='night_password_iframe'),
     path('night-execution/otp-iframe/', NightExecution_views.night_otp_iframe, name='night_otp_iframe'),
+    path('night-execution/notice-iframe/', NightExecution_views.night_notice_iframe, name='night_notice_iframe'),
+    path('night-execution/alert-iframe/', NightExecution_views.night_alert_iframe, name='night_alert_iframe'),
+    path('night-execution/acknowledge-alert/', NightExecution_views.night_acknowledge_alert, name='night_acknowledge_alert'),
 
 
     path("vendor-wise-analysis/", views.vendor_wise_analysis_view, name="vendor_wise_analysis"),

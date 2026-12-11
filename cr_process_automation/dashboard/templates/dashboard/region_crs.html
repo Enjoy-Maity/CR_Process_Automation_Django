@@ -504,7 +504,7 @@ function renderTable(rows) {
                 if (isEditableColumn(col, row)) {
                     return `<td class="${cls} editable-cell" ${style}>${renderEditableCell(row, col)}</td>`;
                 }
-                return `<td class="${cls}" ${style}>${escapeHtml(row[col] ?? '')}</td>`;
+                return `<td class="${cls}" ${style}><div class="region-cell-scroll">${escapeHtml(row[col] ?? '')}</div></td>`;
             }).join('')}
         </tr>
     `).join('');

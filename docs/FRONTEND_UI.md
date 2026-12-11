@@ -143,6 +143,9 @@ The region tabs (`North`/`West`/`East`/`South`) drive that selection from this p
 - When edits are saved, the page first awaits the pending selection write before
   posting, because the save endpoint authorises each assigned row against the
   server-side selection.
+- Rows keep a fixed height: long display values wrap inside the cell with a thin
+  vertical scrollbar, and the column widths from the colgroup stay unchanged.
+  Editable inputs and textareas scroll internally instead of growing the row.
 
 ### CR Planning region filter
 
@@ -175,6 +178,13 @@ The region tabs (`North`/`West`/`East`/`South`) drive that selection from this p
   password/OTP waits - and re-enable only when the task ends. The disabled state
   is rendered server-side (`is_active`) so it survives navigation, and the
   500 ms poll keeps it in sync.
+- A blocking alert (e.g. Microsoft rejected the ITSM password) is acknowledged
+  on the server when the user presses OK, so navigating away and back does not
+  reopen it. Region CRs rows also keep a fixed height: long values wrap inside
+  the cell with a thin vertical scrollbar, and the configured column widths do
+  not change.
+- Night Execution reuses the same overlay for password, OTP, Authenticator
+  approval code and blocking alerts while a status-fetch job is running.
 
 ### Operations dashboard (`/admin/`)
 

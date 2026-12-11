@@ -107,6 +107,7 @@
     <script>
         (function () {
             const taskId = {{ task_id|default:"null" }};
+            const jobId = "{{ job_id|default:''|escapejs }}";
             const runKey = "{{ run_key|default:''|escapejs }}";
             const codeEl = document.getElementById('notice-code');
             const statusEl = document.getElementById('notice-status');
@@ -130,31 +131,48 @@
 
             async function poll() {
                 try {
-                    const response = await fetch('/api/task/dashboard-data/', {
+                    const pollUrl = jobId
+                        ? `/night-execution/status-result/?job_id=${encodeURIComponent(jobId)}`
+                        : '/api/task/dashboard-data/';
+                    const response = await fetch(pollUrl, {
                         headers: { 'Accept': 'application/json' },
                         cache: 'no-store',
                     });
                     if (response.ok) {
                         const data = await response.json();
-                        const task = (data.tasks || []).find(
-                            item => Number(item.id) === Number(taskId) &&
-                                (!runKey || String(item.run_key || '') === runKey)
-                        );
-
-                        if (task) {
-                            const text = String(task.notice_text || '').trim();
-                            if (!isNoticeRequired(task) || !text) {
-                                // Prompt has gone away / task finished.
+                        if (jobId) {
+                            const text = String(data.notice_text || '').trim();
+                            if (data.done || !isNoticeRequired(data) || !text) {
                                 closeIframe();
                                 return;
                             }
                             if (codeEl && codeEl.textContent !== text) {
                                 codeEl.textContent = text;
                             }
+                            if (statusEl && data.status) {
+                                statusEl.textContent = data.status;
+                            }
                         } else {
-                            // Task no longer tracked; stop showing the code.
-                            closeIframe();
-                            return;
+                            const task = (data.tasks || []).find(
+                                item => Number(item.id) === Number(taskId) &&
+                                    (!runKey || String(item.run_key || '') === runKey)
+                            );
+
+                            if (task) {
+                                const text = String(task.notice_text || '').trim();
+                                if (!isNoticeRequired(task) || !text) {
+                                    // Prompt has gone away / task finished.
+                                    closeIframe();
+                                    return;
+                                }
+                                if (codeEl && codeEl.textContent !== text) {
+                                    codeEl.textContent = text;
+                                }
+                            } else {
+                                // Task no longer tracked; stop showing the code.
+                                closeIframe();
+                                return;
+                            }
                         }
                     }
                 } catch (err) {

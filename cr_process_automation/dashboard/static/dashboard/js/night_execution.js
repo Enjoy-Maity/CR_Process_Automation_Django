@@ -40,6 +40,8 @@
     // Auth iframe tracking
     let activeJobId = null;
     let activeIframeType = null;
+    let activeAlertSeq = null;
+    let dismissedAlertKey = null;
 
     const TASK_COLUMNS = [
         { key: "automation_template", label: "Automation Template" },
@@ -74,19 +76,33 @@
     }
 
     // ── Auth iframe functions ─────────────────────────────────────────────
-    function openAuthIframe(jobId, type) {
+    function openAuthIframe(jobId, type, alertSeq) {
         const authOverlay = document.getElementById('auth-overlay');
         const authIframe = document.getElementById('auth-iframe');
         if (!authOverlay || !authIframe) return;
 
-        // Only (re)load the iframe when the job OR the type changes
-        if (activeJobId !== jobId || activeIframeType !== type) {
-            const url = (type === 'password')
-                ? `/night-execution/password-iframe/?job_id=${jobId}`
-                : `/night-execution/otp-iframe/?job_id=${jobId}`;
+        // Only (re)load the iframe when the job, type or alert changes.
+        const needsReload =
+            activeJobId !== jobId ||
+            activeIframeType !== type ||
+            (type === 'alert' && activeAlertSeq !== alertSeq);
+        if (needsReload) {
+            let url;
+            if (type === 'password') {
+                url = `/night-execution/password-iframe/?job_id=${jobId}`;
+            } else if (type === 'otp') {
+                url = `/night-execution/otp-iframe/?job_id=${jobId}`;
+            } else if (type === 'notice') {
+                url = `/night-execution/notice-iframe/?job_id=${jobId}`;
+            } else {
+                url = `/night-execution/alert-iframe/?job_id=${jobId}`;
+            }
             authIframe.src = url;
+            authIframe.style.height =
+                type === 'notice' ? '340px' : type === 'alert' ? '320px' : '';
             activeJobId = jobId;
             activeIframeType = type;
+            activeAlertSeq = type === 'alert' ? alertSeq : null;
         }
         authOverlay.style.display = 'flex';
         authOverlay.setAttribute('aria-hidden', 'false');
@@ -95,6 +111,11 @@
     function closeAuthIframe() {
         const authOverlay = document.getElementById('auth-overlay');
         const authIframe = document.getElementById('auth-iframe');
+        if (activeIframeType === 'alert' && activeJobId !== null) {
+            // Do not reopen the same alert if its acknowledgement is still
+            // in flight when the next poll lands.
+            dismissedAlertKey = activeJobId + '|' + (activeAlertSeq || 0);
+        }
         if (authOverlay) {
             authOverlay.style.display = 'none';
             authOverlay.setAttribute('aria-hidden', 'true');
@@ -102,6 +123,7 @@
         if (authIframe) authIframe.src = '';
         activeJobId = null;
         activeIframeType = null;
+        activeAlertSeq = null;
     }
 
     window.closeAuthIframe = closeAuthIframe;
@@ -355,25 +377,35 @@
                         return;
                     }
 
-                    // Handle password/OTP iframe triggering
-                    if (d.password_required) {
-                        showBar("Password required for ITSM login", "info");
-                        openAuthIframe(jobId, 'password');
-                    } else if (d.otp_required) {
-                        showBar("OTP required for ITSM login", "info");
-                        openAuthIframe(jobId, 'otp');
-                    } else if (activeJobId !== null) {
-                        closeAuthIframe();
-                    }
-
-                    showBar(d.status || "Working...", "info");
-
+                    // Finish first: a completed job must not open a stale
+                    // password/approval/alert prompt.
                     if (d.done) {
                         const statuses = (d.payload && d.payload.statuses) || {};
                         applyStatuses(statuses);
                         showBar("CR statuses updated.", "success");
                         closeAuthIframe();
                         return;
+                    }
+
+                    // Handle password / OTP / approval-code / alert iframes.
+                    showBar(d.status || "Working...", "info");
+                    if (d.password_required) {
+                        showBar("Password required for ITSM login", "info");
+                        openAuthIframe(jobId, 'password');
+                    } else if (d.otp_required) {
+                        showBar("OTP required for ITSM login", "info");
+                        openAuthIframe(jobId, 'otp');
+                    } else if (d.notice_required) {
+                        showBar("Approve the sign-in on your phone", "info");
+                        openAuthIframe(jobId, 'notice');
+                    } else if (d.alert_required) {
+                        const alertKey = jobId + '|' + (d.alert_seq || 0);
+                        if (alertKey !== dismissedAlertKey) {
+                            showBar(d.alert_title || "Attention", "error");
+                            openAuthIframe(jobId, 'alert', d.alert_seq || 0);
+                        }
+                    } else if (activeJobId !== null) {
+                        closeAuthIframe();
                     }
 
                     await sleep(POLL_INTERVAL_MS);
