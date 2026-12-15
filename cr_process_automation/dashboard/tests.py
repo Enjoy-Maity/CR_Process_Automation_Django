@@ -1,4 +1,4 @@
-import json
+﻿import json
 import os
 import threading
 import tempfile
@@ -15,7 +15,7 @@ from zipfile import ZipFile, is_zipfile
 import pandas as pd
 
 from db_backend import POSTGRESQL, SQLITE, normalise_backend, resolve_backend
-from django.test import RequestFactory, SimpleTestCase, override_settings
+from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from dashboard import views
@@ -1998,6 +1998,167 @@ class FinalEmailPackageTests(SimpleTestCase):
         self.assertEqual(result["status"], "Completed")
         self.assertFalse(result["download_ready"])
         self.assertFalse(runtime["download_ready"])
+
+
+class Task2DbUpdatePoolTests(SimpleTestCase):
+    """Per-CR persistence runs on a thread pool, not thread+join per CR."""
+
+    def test_persists_every_cr_through_the_pool(self):
+        df = pd.DataFrame({
+            "CR No": ["CRQ-1", "CRQ-2", "CRQ-3"],
+            "Activity Description": ["a", "b", "c"],
+            "Circle": ["AP", "WB", "DL"],
+            "Risk": ["High", "Low", "High"],
+            "Inter-Domain Activity": ["No", "No", "No"],
+            "Inter-Domain KPI Required": ["No", "No", "No"],
+            "Inter-Domain Measuring KPIs": ["", "", ""],
+            "Node Count": [1, 2, 3],
+        })
+        work_details = {
+            cr: {
+                "Service_impact_assessment_notes": "impact",
+                "Test_plan_notes": "test",
+                "Install_plan_availability": True,
+                "Test_plan_availability": True,
+                "Backout_plan_availability": True,
+            }
+            for cr in df["CR No"]
+        }
+        details_calls, status_calls = [], []
+
+        with tempfile.TemporaryDirectory() as root:
+            real_writer = pd.ExcelWriter(
+                Path(root) / "status.xlsx", engine="openpyxl"
+            )
+            with (
+                patch.object(task2, "format_env_path", return_value=Path(root) / "status.xlsx"),
+                patch.object(task2, "file_lock", lambda path: nullcontext()),
+                patch.object(task2, "_open_summary_writer", return_value=real_writer),
+                patch.object(task2, "ExcelModifier", return_value=MagicMock()),
+                patch.object(task2, "validation_file_colorizer", return_value=[]),
+                patch.object(task2, "ed", MagicMock()),
+                patch.object(task2, "work_details_cr_hygiene_dictionary", work_details),
+                patch.object(task2, "cr_itsm_details_dictionary", {}),
+                patch.object(
+                    task2,
+                    "interdomain_kpi_activity_name_interdomain_kpi_required_check_dictionary",
+                    {},
+                ),
+                patch.object(task2, "node_counts_remarks_maker", return_value="Valid"),
+                patch.object(task2, "risk_remarks_func", return_value=""),
+                patch.object(
+                    task2,
+                    "interdomain_measuring_kpis_remarks_lambda_func",
+                    side_effect=lambda value: value,
+                ),
+                patch.object(
+                    task2,
+                    "cr_details_update_func",
+                    side_effect=lambda cr, *args: details_calls.append(cr),
+                ),
+                patch.object(
+                    task2,
+                    "cr_wise_status_modifier_update_func",
+                    side_effect=lambda cr, status="Success": status_calls.append(cr),
+                ),
+                patch.object(task2, "Thread") as thread_cls,
+            ):
+                task2._validation_summary_writer_and_planning_sheet_updater_locked(
+                    df,
+                    [],
+                    datetime(2026, 12, 9),
+                    region="north",
+                    workbook=str(Path(root) / "missing-planning.xlsx"),
+                )
+
+        self.assertEqual(sorted(details_calls), ["CRQ-1", "CRQ-2", "CRQ-3"])
+        self.assertEqual(sorted(status_calls), ["CRQ-1", "CRQ-2", "CRQ-3"])
+        thread_cls.assert_not_called()
+
+
+class DeviceSessionTests(TestCase):
+    """One active login per user; a new device closes the older session."""
+
+    PASSWORD = "Device#12345"
+    UA_A = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/120.0"
+    UA_B = "Mozilla/5.0 (X11; Linux x86_64) Chrome/120.0"
+
+    def setUp(self):
+        from dashboard.models import UserManagement, UserDeviceSession
+
+        self.UserDeviceSession = UserDeviceSession
+        self.user = UserManagement.objects.create_user(
+            username="device-user",
+            email="device-user@example.com",
+            password=self.PASSWORD,
+        )
+        self.client_a = Client()
+        self.client_b = Client()
+        self.client_a.cookies["cr_device_id"] = "a" * 32
+        self.client_b.cookies["cr_device_id"] = "b" * 32
+
+    def _login(self, client, user_agent):
+        return client.post(
+            "/login/",
+            {"username": "device-user", "password": self.PASSWORD},
+            HTTP_USER_AGENT=user_agent,
+        )
+
+    def _record(self):
+        return self.UserDeviceSession.objects.using("default").get(user=self.user)
+
+    def test_login_records_the_device_session(self):
+        response = self._login(self.client_a, self.UA_A)
+
+        self.assertEqual(response.status_code, 302)
+        record = self._record()
+        self.assertEqual(record.session_key, self.client_a.session.session_key)
+        self.assertEqual(record.device_label, "Edge on Windows")
+        self.assertEqual(len(record.fingerprint), 64)
+
+    def test_second_device_terminates_the_first_session(self):
+        from django.contrib.sessions.models import Session
+
+        self._login(self.client_a, self.UA_A)
+        first_key = self._record().session_key
+        self.assertTrue(Session.objects.filter(session_key=first_key).exists())
+
+        self._login(self.client_b, self.UA_B)
+
+        record = self._record()
+        self.assertNotEqual(record.session_key, first_key)
+        self.assertEqual(record.device_label, "Chrome on Linux")
+        self.assertFalse(Session.objects.filter(session_key=first_key).exists())
+
+        # The old device is signed out on its next request ...
+        response = self.client_a.get("/home/")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login/", response["Location"])
+        # ... while the new device keeps working.
+        self.assertEqual(self.client_b.get("/home/").status_code, 200)
+
+    def test_same_device_relogin_keeps_a_single_record(self):
+        self._login(self.client_a, self.UA_A)
+        self._login(self.client_a, self.UA_A)
+
+        self.assertEqual(
+            self.UserDeviceSession.objects.using("default").filter(user=self.user).count(), 1
+        )
+
+    def test_logout_clears_the_device_session(self):
+        self._login(self.client_a, self.UA_A)
+
+        self.client_a.get("/logout/")
+
+        self.assertFalse(
+            self.UserDeviceSession.objects.using("default").filter(user=self.user).exists()
+        )
+
+    def test_session_without_record_is_not_logged_out(self):
+        # Sessions created before this feature (or by force_login) keep working.
+        self.client_a.force_login(self.user)
+
+        self.assertEqual(self.client_a.get("/home/").status_code, 200)
 
 
 class AdminThemeTests(SimpleTestCase):

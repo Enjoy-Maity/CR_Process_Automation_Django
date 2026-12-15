@@ -956,4 +956,33 @@ class RegionLock(models.Model):
     def __str__(self):
         owner = self.locked_by.username if self.locked_by_id else "unknown"
         return f"{self.region} locked by {owner}"
+
+
+class UserDeviceSession(models.Model):
+    """The one active login session allowed per user.
+
+    A newer login replaces this record and terminates the previous session, so
+    the same account cannot stay signed in on two devices. The fingerprint is
+    derived from a long-lived device cookie plus the User-Agent; the session
+    key is the handle used to enforce the rule.
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="device_session",
+    )
+    session_key = models.CharField(max_length=64, db_index=True)
+    fingerprint = models.CharField(max_length=64, db_index=True)
+    device_label = models.CharField(max_length=120, blank=True, default="")
+    user_agent = models.TextField(blank=True, default="")
+    ip_address = models.CharField(max_length=64, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_login_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "user_device_sessions"
+
+    def __str__(self):
+        return f"{self.user_id}:{self.device_label or self.fingerprint[:12]}"
         

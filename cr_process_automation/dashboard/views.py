@@ -211,11 +211,24 @@ def health_check(request):
     )
 
 
+_LOGIN_REASON_MESSAGES = {
+    "other-device": (
+        "You were signed out because your account signed in on another device."
+    ),
+}
+
+
+def _login_reason_message(request):
+    """Human message for a redirect that carried ?reason=... back to login."""
+    reason = (request.GET.get("reason") or "").strip().lower()
+    return _LOGIN_REASON_MESSAGES.get(reason, "")
+
+
 def login_view(request):
     """Handle user login."""
     if request.user.is_authenticated:
         return redirect("cr_planning")
-    message = ""
+    message = _login_reason_message(request)
     if request.method == "POST":
         form = LoginForm(request.POST)
         if form.is_valid():
@@ -2488,7 +2501,7 @@ def admin_dashboard_view(request):
     can be opened directly; a successful login lands them back on /admin/.
     """
     if not request.user.is_authenticated:
-        message = ""
+        message = _login_reason_message(request)
         if request.method == "POST":
             form = LoginForm(request.POST)
             if form.is_valid():

@@ -2,6 +2,7 @@ import os
 import shutil
 import traceback
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 import pandas as pd
 import numpy as np
 import dateutil.parser as dp
@@ -79,6 +80,17 @@ def cr_details_update_func(
         selected_date_table.test_cases = _make_serializable(test_cases)
         selected_date_table.save()
         # transaction.on_commit(lambda: sync_replica_task(), using='default')
+
+
+def _persist_cr_hygiene_updates(cr, node_details, impact, test_cases):
+    """Persist one CR's hygiene result, keeping the per-CR write order.
+
+    Runs on the update pool. ``cr_details_update_func`` and
+    ``cr_wise_status_modifier_update_func`` each use their own short atomic
+    transaction on distinct rows, so different CRs can run concurrently.
+    """
+    cr_details_update_func(cr, node_details, impact, test_cases)
+    cr_wise_status_modifier_update_func(cr, "Success")
 
 
 # def sync_replica_task():
@@ -342,106 +354,132 @@ def _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df: pd
         
         unique_crs = filtered_df['CR No'].astype(str).unique()
         
-        i = 0
-        while i < unique_crs.size:
-            cr = filtered_df.iloc[i, cr_column]
-            temp_df = filtered_df.loc[filtered_df['CR No'].astype(str).str.strip() == cr]
+        # Per-CR persistence touches independent rows in short atomic
+        # transactions, so fan it out on a bounded pool instead of starting a
+        # thread and joining it immediately for every CR.
+        db_workers = max(1, int(os.getenv("CR_HYGIENE_DB_WORKERS", "4") or 4))
+        db_pool = ThreadPoolExecutor(
+            max_workers=min(db_workers, max(1, int(unique_crs.size))),
+            thread_name_prefix="hygiene-db",
+        )
+        db_futures = []
+        try:
+            i = 0
+            while i < unique_crs.size:
+                cr = filtered_df.iloc[i, cr_column]
+                temp_df = filtered_df.loc[filtered_df['CR No'].astype(str).str.strip() == cr]
 
-            dictionary_for_df["CR No"].append(cr)
+                dictionary_for_df["CR No"].append(cr)
 
-            dictionary_for_df["Circle"].append(
-                str(temp_df.iloc[0, circle_column]).strip()
-            )
-
-            dictionary_for_df["Risk"].append(
-                str(temp_df.iloc[0, risk_column]).strip()
-            )
-
-            dictionary_for_df["Activity Description"].append(
-                str(temp_df.iloc[0, activity_description_column]).strip())
-
-            dictionary_for_df["Impact"].append(
-                work_details_cr_hygiene_dictionary[cr]["Service_impact_assessment_notes"]
-            )
-
-            dictionary_for_df["Test Plan Notes"].append(
-                work_details_cr_hygiene_dictionary[cr]["Test_plan_notes"]
-            )
-
-            dictionary_for_df["Node Details"].append(
-                ',\n'.join(cr_itsm_details_dictionary[cr]["relationship_nodes"])
-                if cr in cr_itsm_details_dictionary
-                else ""
-            )
-
-            dictionary_for_df["Node Count"].append(
-                temp_df.iloc[0, node_count_column]
-            )
-
-            dictionary_for_df["Node Count Remarks"].append(
-                node_counts_remarks_maker(cr)
-            )
-
-            dictionary_for_df["Install Plan Attached"].append(
-                "Yes"
-                if cr in work_details_cr_hygiene_dictionary and work_details_cr_hygiene_dictionary[cr]["Install_plan_availability"]
-                else "No"
-            )
-
-            dictionary_for_df["Test Plan Attached"].append(
-                "Yes"
-                if cr in work_details_cr_hygiene_dictionary and work_details_cr_hygiene_dictionary[cr]["Test_plan_availability"]
-                else "No"
-            )
-
-            dictionary_for_df["Backout Plan Attached"].append(
-                "Yes"
-                if cr in work_details_cr_hygiene_dictionary and work_details_cr_hygiene_dictionary[cr]["Backout_plan_availability"]
-                else "No"
-            )
-
-            dictionary_for_df["Inter-Domain Activity"].append(
-                str(temp_df.iloc[0, interdomain_activity_column]).strip()
-            )
-
-            dictionary_for_df["Inter-Domain KPI Required"].append(
-                str(temp_df.iloc[0, interdomain_kpi_required_column]).strip()
-            )
-
-            dictionary_for_df["Inter-Domain Measuring KPIs"].append(
-                interdomain_measuring_kpis_remarks_lambda_func(
-                    str(temp_df.iloc[0, interdomain_measuring_kpis_column]).strip()
+                dictionary_for_df["Circle"].append(
+                    str(temp_df.iloc[0, circle_column]).strip()
                 )
-            )
 
-            dictionary_for_df["Risk Remarks"].append(
-                risk_remarks_func(temp_df.iloc[0])
-            )
+                dictionary_for_df["Risk"].append(
+                    str(temp_df.iloc[0, risk_column]).strip()
+                )
+
+                dictionary_for_df["Activity Description"].append(
+                    str(temp_df.iloc[0, activity_description_column]).strip())
+
+                dictionary_for_df["Impact"].append(
+                    work_details_cr_hygiene_dictionary[cr]["Service_impact_assessment_notes"]
+                )
+
+                dictionary_for_df["Test Plan Notes"].append(
+                    work_details_cr_hygiene_dictionary[cr]["Test_plan_notes"]
+                )
+
+                dictionary_for_df["Node Details"].append(
+                    ',\n'.join(cr_itsm_details_dictionary[cr]["relationship_nodes"])
+                    if cr in cr_itsm_details_dictionary
+                    else ""
+                )
+
+                dictionary_for_df["Node Count"].append(
+                    temp_df.iloc[0, node_count_column]
+                )
+
+                dictionary_for_df["Node Count Remarks"].append(
+                    node_counts_remarks_maker(cr)
+                )
+
+                dictionary_for_df["Install Plan Attached"].append(
+                    "Yes"
+                    if cr in work_details_cr_hygiene_dictionary and work_details_cr_hygiene_dictionary[cr]["Install_plan_availability"]
+                    else "No"
+                )
+
+                dictionary_for_df["Test Plan Attached"].append(
+                    "Yes"
+                    if cr in work_details_cr_hygiene_dictionary and work_details_cr_hygiene_dictionary[cr]["Test_plan_availability"]
+                    else "No"
+                )
+
+                dictionary_for_df["Backout Plan Attached"].append(
+                    "Yes"
+                    if cr in work_details_cr_hygiene_dictionary and work_details_cr_hygiene_dictionary[cr]["Backout_plan_availability"]
+                    else "No"
+                )
+
+                dictionary_for_df["Inter-Domain Activity"].append(
+                    str(temp_df.iloc[0, interdomain_activity_column]).strip()
+                )
+
+                dictionary_for_df["Inter-Domain KPI Required"].append(
+                    str(temp_df.iloc[0, interdomain_kpi_required_column]).strip()
+                )
+
+                dictionary_for_df["Inter-Domain Measuring KPIs"].append(
+                    interdomain_measuring_kpis_remarks_lambda_func(
+                        str(temp_df.iloc[0, interdomain_measuring_kpis_column]).strip()
+                    )
+                )
+
+                dictionary_for_df["Risk Remarks"].append(
+                    risk_remarks_func(temp_df.iloc[0])
+                )
+
+                if excel_modifier_obj is not None:
+                    row, _ = excel_modifier_obj.get_cell_based_on_value("CR No", cr)
+                    excel_modifier_obj.value_adder("Node Details", value=dictionary_for_df["Node Details"][-1], row=row)
+                    excel_modifier_obj.value_adder("Impact", value=dictionary_for_df["Impact"][-1], row=row)
+                    excel_modifier_obj.value_adder("Test Cases", value=dictionary_for_df["Test Plan Notes"][-1], row=row)
+                db_futures.append(db_pool.submit(
+                    _persist_cr_hygiene_updates,
+                    cr,
+                    dictionary_for_df["Node Details"][-1],
+                    dictionary_for_df["Impact"][-1],
+                    dictionary_for_df["Test Plan Notes"][-1],
+                ))
+                i += 1
 
             if excel_modifier_obj is not None:
-                row, _ = excel_modifier_obj.get_cell_based_on_value("CR No", cr)
-                excel_modifier_obj.value_adder("Node Details", value=dictionary_for_df["Node Details"][-1], row=row)
-                excel_modifier_obj.value_adder("Impact", value=dictionary_for_df["Impact"][-1], row=row)
-                excel_modifier_obj.value_adder("Test Cases", value=dictionary_for_df["Test Plan Notes"][-1], row=row)
-            thread = Thread(target=cr_details_update_func, args=(
-                cr,
-                dictionary_for_df["Node Details"][-1],
-                dictionary_for_df["Impact"][-1],
-                dictionary_for_df["Test Plan Notes"][-1],
-                )
-            )
-            thread.start()
-            thread.join()
+                excel_modifier_obj.save()
+                ed.workbook_styling(workbook)
 
-            # updating the CR wise data
-            neo_thread = Thread(target=cr_wise_status_modifier_update_func, args=(cr, "Success"))
-            neo_thread.start()
-            neo_thread.join()
-            i += 1
-        
-        if excel_modifier_obj is not None:
-            excel_modifier_obj.save()
-            ed.workbook_styling(workbook)
+        finally:
+            db_pool.shutdown(wait=True)
+
+        # Surface any CR write failure in the task log.
+        for future in db_futures:
+            try:
+                future.result()
+            except Exception as exc:
+                logs.append(
+                    f"{_timestamp()} -- CR update failed: "
+                    f"{type(exc).__name__}: {exc}"
+                )
+
+        db_pool.shutdown(wait=True)
+        for future in db_futures:
+            try:
+                future.result()
+            except Exception as exc:
+                logs.append(
+                    f"{_timestamp()} -- CR update failed: "
+                    f"{type(exc).__name__}: {exc}"
+                )
 
     df = pd.DataFrame(dictionary_for_df, columns=CR_HYGIENE_SUMMARY_COLUMNS)
     df = df.where(pd.notna(df), "NA")

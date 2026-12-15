@@ -126,6 +126,13 @@ Defined in `dashboard/views.py`.
 
 ## 6. Region locks and shared artefacts
 
+### One login per user
+
+- Each device gets a long-lived `cr_device_id` cookie; together with the browser User-Agent it forms a device fingerprint.
+- Only one session per user is active at a time (`UserDeviceSession`). Signing in on another device or browser closes the earlier session immediately (its stored session, region locks and in-memory runs are released), and the earlier device is returned to the login page on its next request.
+- Logging out (or the idle timeout) clears the active record. A session created before this feature is kept until it ends normally.
+- If a device blocks cookies, its fingerprint cannot be remembered, but the single-session rule still holds because it is enforced on the session key.
+
 ### Locks
 
 - Region keys: `north`, `west`, `east`, `south`.
@@ -332,6 +339,8 @@ Configuration is read from the process environment or `cr_process_automation/das
 | Auto mode unexpectedly uses SQLite | Docker CLI may be installed while the Engine is stopped. Run `docker info`; start Docker or set `DB_BACKEND=postgresql` explicitly. |
 | Replica appears behind | Check `python db_start.py --status` and `docker compose logs db-replica`. A plain `db_start.py` waits for replay; `--no-sync` deliberately skips that load-specific wait. SQLite mode has no replica to compare. |
 | Polling appears to keep sessions alive | It does not. Idle timeout is based on real activity; users will be logged out after `USER_IDLE_TIMEOUT_SECONDS`. |
+| Signed out unexpectedly on one device | Another login for the same account replaced this session (one device per user). Sign in again; the newest login always wins. |
+| Login works but the device is not remembered | The browser blocks the `cr_device_id` cookie. Single-session enforcement still works; only the device label/fingerprint cannot be persisted. |
 
 ## 11. Recent region-based changes
 

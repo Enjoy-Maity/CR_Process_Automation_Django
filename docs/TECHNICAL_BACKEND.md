@@ -15,7 +15,7 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 | Main app | `cr_process_automation/dashboard/urls.py` | All dashboard routes listed in §2. |
 |  | `cr_process_automation/dashboard/views.py` | Auth, task start/run/orchestration, downloads, region locks, NIAM APIs, analysis APIs, iframes. |
 |  | `cr_process_automation/dashboard/models.py` | `CoWModel`, CR/selected-date models, task run/log models, NIAM models, `RegionLock`. |
-|  | `cr_process_automation/dashboard/middleware.py` | `CustomExceptionMiddleware`, `SessionIdleTimeoutMiddleware`. |
+|  | `cr_process_automation/dashboard/middleware.py` | `CustomExceptionMiddleware`, `SessionIdleTimeoutMiddleware`, `SingleDeviceSessionMiddleware`. |
 |  | `cr_process_automation/dashboard/exceptions.py` | `CustomException` subclasses and JSON shape. |
 |  | `cr_process_automation/dashboard/services.py` | Atomic CR flag/update helpers imported by `views.py`. |
 |  | `cr_process_automation/dashboard/apps.py` | Registers signals; lazily seeds NIAM reference tables. |
@@ -51,7 +51,7 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 
 ### Middleware and error shape
 
-- Settings installs `whitenoise.middleware.WhiteNoiseMiddleware` when available, then session/common/CSRF/auth, `dashboard.middleware.SessionIdleTimeoutMiddleware`, messages, clickjacking, and `dashboard.middleware.CustomExceptionMiddleware`.
+- Settings installs `whitenoise.middleware.WhiteNoiseMiddleware` when available, then session/common/CSRF/auth, `dashboard.middleware.SingleDeviceSessionMiddleware`, `dashboard.middleware.SessionIdleTimeoutMiddleware`, messages, clickjacking, and `dashboard.middleware.CustomExceptionMiddleware`.
 - Most JSON endpoints use `@require_GET` / `@require_POST`, `@login_required(login_url="login")`, and `@handle_exceptions`.
 - `CustomException.to_dict()` and `handle_exceptions` return `{"ok": false, "title": ..., "message": ..., "status_code": ...}` with statuses from `ValidationException` (400), `NotFoundException` (404), `PermissionException` (403), `AuthenticationException` (401), `TaskExecutionException`/`DatabaseException` (500).
 - `/health` and `/health/` call `health_check` without auth; they check `connections["default"]` and return `{"status": "ok"|"degraded", "database": bool}` with 200/503.
@@ -237,6 +237,7 @@ Resolved files must be under `settings.HOST_DOWNLOAD_FOLDER` or the user's priva
 | `NIAMTicketGenerationTable` | One row per CR per NIAM node; 24 displayed columns plus internal `execution_date`. |
 | `NiamDomainsTable`, `NIAMCircleTable`, `NIAMProjectNameTable`, `NIAMRequestForTable`, `NIAMAccessTypeTable`, `NIAMActivityNameTable` | Admin-editable lookup data for NIAM dropdowns. |
 | `RegionLock` | Unique `region`, `locked_by`, `session_key`, `locked_at`, `expires_at`; `is_expired()`. |
+| `UserDeviceSession` | One row per user (`OneToOne`): the currently allowed `session_key`, the device `fingerprint` (SHA-256 of the `cr_device_id` cookie + User-Agent), `device_label`, `user_agent`, `ip_address`, `created_at`, `last_login_at`. |
 
 ### Copy-on-write behavior
 
@@ -403,6 +404,7 @@ Defined in `task_modules/dependencies/extra_dependencies.py`:
 | ITSM browser sessions | `get_itsm_session_file_path(runtime)` writes `itsm_session_<run_key>.json`; `session_breaker(runtime=...)` logs out/deletes only that file. `itsm_account_lock(email)` serialises the whole login → work → logout cycle for one account, and task 2 runs its batches sequentially because every context created from one storage state shares the same BMC Remedy session. |
 | ITSM MFA | All three Microsoft prompts try verification-code entry; push approval shows the sign-in code and detects rejection/timeout. Visible prompts are selected per variant so hidden Microsoft templates cannot stall one run. OTP is requested only when `#idTxtBx_SAOTCC_OTC` is visible. The notice is cleared only on a real approval signal (ServiceNow app list, "Stay signed in?", or leaving the Microsoft login domain with no MFA prompt), never on a transient hidden template. |
 | Idle sessions | `SessionIdleTimeoutMiddleware` logs out after `USER_IDLE_TIMEOUT_SECONDS` and excludes polling URLs in `NON_ACTIVITY_PATHS`. Region-lock acquire/release heartbeats are activity; on expiry it clears runtimes, deletes that user's locks, and flushes the session. |
+| One device per user | `SingleDeviceSessionMiddleware` reads the long-lived `cr_device_id` cookie (issued HttpOnly, SameSite=Lax) and, with the User-Agent, forms the device fingerprint. On login (`user_logged_in`) `utils/device_sessions.register_device_session()` stores the session key in `UserDeviceSession` and deletes every other stored session of that user (releasing its region locks and in-memory runs). Any request from a superseded session is logged out and redirected to the login page. Logout and idle expiry clear the record. |
 | Process model | One WSGI process with many threads is required; multiple worker processes split `RUN_REGISTRY`. `wsgi_app.py` now forces `WSGI_WORKERS=1` when a larger value is configured. |
 
 ## 9. Frontend integration contract
