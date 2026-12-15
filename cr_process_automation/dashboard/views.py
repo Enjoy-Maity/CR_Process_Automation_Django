@@ -27,6 +27,7 @@ from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 from django.core.serializers.json import DjangoJSONEncoder
 from .forms import LoginForm, TwoFactorAuthForm, PasswordAuthForm, NiamCredentialsForm, ChangePasswordForm
+from . import access
 # from django.contrib.auth import get_user_model
 from .models import (
     MasterCRDatabase,
@@ -227,7 +228,7 @@ def _login_reason_message(request):
 def login_view(request):
     """Handle user login."""
     if request.user.is_authenticated:
-        return redirect("cr_planning")
+        return redirect("home")
     message = _login_reason_message(request)
     if request.method == "POST":
         form = LoginForm(request.POST)
@@ -238,7 +239,7 @@ def login_view(request):
             if user is not None:
                 login(request, user)
                 logger.info(f"User {username} logged in successfully")
-                return redirect("cr_planning")
+                return redirect("home")
             message = "Invalid username or password"
             logger.warning(f"Failed login attempt for user {username}")
     else:
@@ -573,17 +574,7 @@ def _common_context(request):
         "running_tasks": running_tasks,
         "task_logs": [_split_log(x) for x in task_logs],
         "tasks": _build_tasks_for_ui(user_id),
-        "menu_items": [
-            {"key": "cr_planning", "label": "CR Planning", "url_name": "cr_planning"},
-            {"key": "night_execution", "label": "Night Execution", "url_name": "night_execution"},
-            {"key": "night_spoc", "label": "Night-SPOC", "url_name": "night_spoc"},
-            {"key": "region_crs", "label": "Region CRs", "url_name": "region_crs"},
-            {"key": "cr_wise_status", "label": "CR-Wise Status", "url_name": "cr_wise_status"},
-            {"key": "cr_history", "label": "CR History", "url_name": "cr_history"},
-            {"key": "niam_template_db", "label": "NIAM Template Database", "url_name": "niam_template_db"},
-            {"key": "niam_credentials", "label": "NIAM Credentials", "url_name": "niam_credentials"},
-            {"key": "contact_us", "label": "Contact Us", "url_name": "contact_us"},
-        ]
+        "menu_items": access.menu_items_for_user(request.user),
     }
 
 
@@ -602,6 +593,15 @@ def _running_tasks_for(user_id):
         })
     items.sort(key=lambda item: (item["started_at"], item["task_id"]))
     return items
+
+
+@login_required(login_url="login")
+def home_view(request):
+    """Intermediary home page: role-based access to the app modules."""
+    ctx = _common_context(request)
+    ctx["selected_option"] = "home"
+    ctx["modules"] = access.modules_for_user(request.user)
+    return render(request, "dashboard/home_landing.html", ctx)
 
 
 @login_required(login_url="login")
@@ -2530,7 +2530,7 @@ def admin_dashboard_view(request):
         )
 
     if not request.user.is_staff:
-        return redirect("cr_planning")
+        return redirect("home")
     ctx = _common_context(request)
     ctx["selected_option"] = "admin"
     ctx["admin_snapshot"] = _admin_dashboard_snapshot(request)

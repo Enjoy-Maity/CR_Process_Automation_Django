@@ -30,7 +30,8 @@ All routes are registered in `dashboard/urls.py`; the menu labels come from `das
 | Route | Menu label | What an operator does there |
 | --- | --- | --- |
 | `/login/`, `/` | Login | Log in to the app. |
-| `/home/` | CR Planning | Select a **night date** and one or more regions; run tasks 1–5, watch status/logs, and download shared artefacts. |
+| `/home/` | Home | Role-based launcher showing the modules available to your role. |
+| `/planning/` | CR Planning | Select a **night date** and one or more regions; run tasks 1–5, watch status/logs, and download shared artefacts. |
 | `/contact-us/` | Contact Us | Team contact cards for Enjoy Maity and Karan Loomba (email links, phone placeholders). |
 | `/night-execution/` | Night Execution | Select the **execution date**, fetch CRs assigned to the logged-in user, and start per-CR buttons: Automation Template, Activity HC, Activity CLI, CR Implementation Task, CR Closure. |
 | `/night-spoc/` | Night-SPOC | Intentionally blank for now. |
@@ -40,7 +41,7 @@ All routes are registered in `dashboard/urls.py`; the menu labels come from `das
 | `/niam-template-db/` | NIAM Template Database | Fetch CRs (task 8), view/edit NIAM rows, download the RITM Input template, and raise NIAM tickets (task 9). |
 | `/niam-credentials/` | NIAM Credentials | Update your own NIAM OLM ID and password. |
 | `/change-password/` | Change Password | Update your own application password (key icon in the header); the current password is verified and the session stays signed in. |
-| `/dashboard/` | — | Dashboard route also exists; the CR Planning page is `/home/`. |
+| `/dashboard/` | — | Dashboard route also exists; the CR Planning page is `/planning/`. |
 | `/admin/` | — | Staff-only operations dashboard: region board, task health, live runs/locks, recent runs, and a per-user task-log viewer. Non-staff are redirected to `/home/`. |
 | `/admin/models/` | — | Django's model CRUD admin (users, tasks, runs, CR data). |
 | `/health`, `/health/` | — | Unauthenticated liveness/readiness probe. |
@@ -99,7 +100,7 @@ Defined in `dashboard/views.py`.
 
 ### CR Planning (tasks 1–5)
 
-1. Open `/home/`.
+1. Open `/planning/` (from the Home launcher or the sidebar).
 2. Select the night date and at least one region. The exact checked set is saved to the Django session; it stays selected across page navigation and reloads until you uncheck it or the session ends.
 3. Selecting a region also acquires a DB-backed lock; other users see it disabled with the holder's name. A lock held by someone else never silently clears your saved selection. The `/filter-region-crs/` call refreshes all/planned CR counts for the selected regions.
 4. Start tasks in sequence. A task runs in a background thread with an isolated runtime, logs, and `TaskRun` owned by the current user/session.

@@ -21,6 +21,7 @@ from django.views.decorators.clickjacking import xframe_options_sameorigin
 
 import dashboard.views
 from dashboard.views import _timestamp, _running_tasks_for, CURRENT_RUNNING_TASK
+from dashboard.access import menu_items_for_user
 from dashboard.Night_Execution.services import (
     NIGHT_EXECUTION_TASKS,
     build_cr_status_payload_from_itsm,
@@ -143,16 +144,7 @@ def night_execution(request):
         ),
         "task_logs": [],
         "user_email": request.user.email if request.user.is_authenticated else "",
-        "menu_items": [
-            {"key": "cr_planning", "label": "CR Planning", "url_name": "cr_planning"},
-            {"key": "night_execution", "label": "Night Execution", "url_name": "night_execution"},
-            {"key": "night_spoc", "label": "Night-SPOC", "url_name": "night_spoc"},
-            {"key": "region_crs", "label": "Region CRs", "url_name": "region_crs"},
-            {"key": "cr_wise_status", "label": "CR-Wise Status", "url_name": "cr_wise_status"},
-            {"key": "cr_history", "label": "CR History", "url_name": "cr_history"},
-            {"key": "niam_template_db", "label": "NIAM Template Database", "url_name": "niam_template_db"},
-            {"key": "niam_credentials", "label": "NIAM Credentials", "url_name": "niam_credentials"},
-        ]
+        "menu_items": menu_items_for_user(request.user),
     }
     return render(request, "dashboard/night_execution.html", context)
 

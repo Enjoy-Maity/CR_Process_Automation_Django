@@ -203,6 +203,7 @@ The region tabs (`North`/`West`/`East`/`South`) drive that selection from this p
 ### Header icon navigation
 
 - The primary links (Home, Dashboard, Contact us, and the staff-only Admin dashboard) are icon links with themed tooltips; each keeps an `aria-label`. The right side mirrors this with the theme toggle, identity chip, change-password key and logout icon. Tooltips appear on hover and `:focus-visible`.
+- `/home/` is the intermediary launcher: it lists the modules allowed for the signed-in user's role (Admin / Validator / Night-SPOC / Executor), and the shared sidebar is filtered with the same table (`dashboard/access.py`). Unknown or blank roles keep every non-staff module so legacy accounts are not locked out. CR Planning itself moved to `/planning/`.
 - The Contact Us destination is a real page (`/contact-us/`) with one card per PS-CORE contact (name, mailto email, phone placeholder).
 - Staff users get the Admin dashboard anchor in the header; non-staff users never see it.
 
@@ -297,7 +298,7 @@ uv run python manage.py check
 uv run python manage.py test dashboard.tests -v 1
 ```
 
-For a visual pass, load `/login/`, `/home/`, `/dashboard/`, `/admin/`,
+For a visual pass, load `/login/`, `/home/`, `/planning/`, `/dashboard/`, `/admin/`,
 `/niam-template-db/`, and `/region-crs/` in both themes. Check that the login
 favicon appears, the toggle survives a reload, every date field reads as
 `2-Nov-2026`, the NIAM note wraps, and reduced motion removes the page-load and

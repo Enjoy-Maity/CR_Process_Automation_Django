@@ -16,6 +16,7 @@ import pandas as pd
 
 from db_backend import POSTGRESQL, SQLITE, normalise_backend, resolve_backend
 from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 
 from dashboard import views
@@ -2159,6 +2160,63 @@ class DeviceSessionTests(TestCase):
         self.client_a.force_login(self.user)
 
         self.assertEqual(self.client_a.get("/home/").status_code, 200)
+
+
+class HomeLandingTests(SimpleTestCase):
+    """The intermediary home page and sidebar are filtered by role."""
+
+    def _user(self, role, staff=False):
+        return SimpleNamespace(role=role, is_staff=staff)
+
+    def test_each_role_sees_its_modules(self):
+        from dashboard import access
+
+        admin = access.allowed_module_keys(self._user("Admin"))
+        validator = access.allowed_module_keys(self._user("Validator"))
+        night = access.allowed_module_keys(self._user("Night-SPOC"))
+        executor = access.allowed_module_keys(self._user("Executor"))
+
+        self.assertIn("cr_planning", admin)
+        self.assertIn("night_execution", admin)
+        self.assertIn("cr_planning", validator)
+        self.assertNotIn("night_execution", validator)
+        self.assertIn("night_spoc", night)
+        self.assertIn("night_execution", executor)
+        self.assertNotIn("cr_planning", executor)
+        self.assertNotIn("niam_template_db", executor)
+        for keys in (admin, validator, night, executor):
+            self.assertNotIn("admin_dashboard", keys)
+
+    def test_staff_and_unknown_roles(self):
+        from dashboard import access
+
+        self.assertIn(
+            "admin_dashboard",
+            access.allowed_module_keys(self._user("Executor", staff=True)),
+        )
+        unknown = access.allowed_module_keys(self._user(""))
+        self.assertIn("cr_planning", unknown)
+        self.assertNotIn("admin_dashboard", unknown)
+
+    def test_landing_page_renders_role_modules(self):
+        request = RequestFactory().get("/home/")
+        request.user = SimpleNamespace(
+            is_authenticated=True, username="tester", role="Executor", is_staff=False
+        )
+        request.session = {"selected_regions": []}
+        with patch(
+            "dashboard.views._common_context",
+            return_value={"user_name": "Tester", "user_role": "Executor"},
+        ):
+            response = views.home_view(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Night Execution")
+        self.assertNotContains(response, "NIAM Template Database")
+
+    def test_planning_moved_and_home_added(self):
+        self.assertEqual(reverse("home"), "/home/")
+        self.assertEqual(reverse("cr_planning"), "/planning/")
 
 
 class AdminThemeTests(SimpleTestCase):

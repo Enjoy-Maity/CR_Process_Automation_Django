@@ -64,7 +64,8 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 | `/`, `/login/` | `views.login_view` | GET/POST login via `LoginForm`; success redirects to `cr_planning`. |
 | `/logout/` | `views.logout_view` | Clears `RUN_REGISTRY`, deletes user `RegionLock` rows, logs out and flushes the session (including selected regions). |
 | `/health`, `/health/` | `views.health_check` | Liveness/DB probe. |
-| `/home/` | `views.cr_planning_view` | CR Planning page. |
+| `/home/` | `views.home_view` | Intermediary home page: role-based module launcher (and the filtered sidebar source). |
+| `/planning/` | `views.cr_planning_view` | CR Planning page. |
 | `/contact-us/` | `views.contact_us_view` | Contact Us page listing the PS-CORE automation team (name, email, phone placeholders). |
 | `/dashboard/` | `views.dashboard_view` | Analysis dashboard page. |
 | `/admin/` | `views.admin_dashboard_view` | GET/POST. Anonymous visitors get an admin sign-in page at this URL; staff see the operations dashboard; a signed-in non-staff user redirects to `cr_planning`. |

@@ -34,7 +34,8 @@ Related documents:
 | `/`, `/login/` | `views.login_view` | `dashboard/login.html` | Login landing and form handling. |
 | `/logout/` | `views.logout_view` | redirect to login | Logs out, clears that user's runtime state and releases their `RegionLock` rows. |
 | `/health`, `/health/` | `views.health_check` | JSON | Unauthenticated liveness/DB probe. |
-| `/home/` | `views.cr_planning_view` | `dashboard/home.html` | **CR Planning**: select night date and regions, run tasks 1–5, view logs/status, download shared artefacts. |
+| `/home/` | `views.home_view` | `dashboard/home_landing.html` | **Home**: role-based launcher for the modules available to the signed-in user. |
+| `/planning/` | `views.cr_planning_view` | `dashboard/home.html` | **CR Planning**: select night date and regions, run tasks 1–5, view logs/status, download shared artefacts. |
 | `/contact-us/` | `views.contact_us_view` | `dashboard/contact_us.html` | **Contact Us**: PS-CORE team contact cards. |
 | `/dashboard/` | `views.dashboard_view` | `dashboard/dashboard.html` | **Dashboard**: landing page linking to the four analysis pages. |
 | `/admin/` | `views.admin_dashboard_view` | `dashboard/admin_dashboard.html` | **Operations dashboard** (staff only): region board, task health, live runs/locks, recent runs, per-user logs. |

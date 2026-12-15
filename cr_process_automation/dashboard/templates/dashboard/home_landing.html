@@ -1,0 +1,34 @@
+{% extends 'dashboard/base_main.html' %}
+{% block main_content %}
+<div class="home-hub">
+    <header class="home-hub-head">
+        <div>
+            <h2>Welcome back, {{ user_name }}</h2>
+            <p>
+                Signed in as <span class="home-role-chip">{{ user_role }}</span>.
+                These are the modules available to your role.
+            </p>
+        </div>
+    </header>
+
+    {% if modules %}
+    <nav class="home-hub-grid" aria-label="Your modules">
+        {% for module in modules %}
+        <a class="home-hub-card" href="{% url module.url_name %}">
+            <span class="home-hub-icon" aria-hidden="true">
+                {% include 'dashboard/_module_icon.html' with icon=module.icon %}
+            </span>
+            <span class="home-hub-copy">
+                <span class="home-hub-title">{{ module.label }}</span>
+                <span class="home-hub-desc">{{ module.description }}</span>
+            </span>
+        </a>
+        {% endfor %}
+    </nav>
+    {% else %}
+    <p class="home-hub-empty">
+        No modules are assigned to your role yet. Contact an administrator.
+    </p>
+    {% endif %}
+</div>
+{% endblock %}
