@@ -463,6 +463,8 @@ Defined in `task_modules/dependencies/extra_dependencies.py`:
 | Sessions | `USER_IDLE_TIMEOUT_SECONDS` feeds `SESSION_COOKIE_AGE` and `USER_IDLE_TIMEOUT_SECONDS`. |
 | Databases | `DB_BACKEND` / `DJANGO_DB_BACKEND` (`auto`, `sqlite`, `postgresql`; default `auto`), `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`; replica equivalents `DB_NAME_REPLICA`, `DB_USER_REPLICA`, `DB_PASSWORD_REPLICA`, `DB_HOST_REPLICA`, `DB_PORT_REPLICA`. |
 | WSGI launcher | `WSGI_HOST`, `WSGI_PORT`, `WSGI_WORKERS`, `WSGI_THREADS`, `WSGI_TIMEOUT`, `WSGI_SERVER`, `WSGI_RUN_MIGRATE`, `WSGI_RUN_COLLECTSTATIC`, `WSGI_LOG_LEVEL`. |
+| Realtime (Channels) | `CHANNEL_REDIS_URL` (unset → `InMemoryChannelLayer`; set → `channels_redis`). |
+| Dead-row cleanup | `DEAD_ROW_CLEANUP_AUTOSTART` (default on), `DEAD_ROW_CLEANUP_CHECK_HOURS` (24), `DEAD_ROW_RETENTION_DAYS` (7). |
 
 Other settings: `AUTH_USER_MODEL = "dashboard.UserManagement"`, DB-backed sessions, `USE_TZ=True`, `TIME_ZONE='Asia/Kolkata'`, `X_FRAME_OPTIONS='SAMEORIGIN'`, WhiteNoise static storage when installed, and `dashboard`/`dashboard.notice` loggers.
 
@@ -482,6 +484,41 @@ Datetimes are stored in UTC because `USE_TZ=True`. Every user-facing time (task-
 - `requirements.txt`: Django, psycopg2-binary, pandas/openpyxl, Playwright, WhiteNoise, Waitress, and Gunicorn on non-Windows. Run `playwright install chromium` during provisioning.
 - `scripts/watch_niam_timing.sh` / `.ps1`: tail `notice_timing.log` and `errors.log` with optional journal/server output capture.
 
+### Channels / ASGI
+
+- `requirements`/`pyproject` include `channels>=4.1` and `daphne>=4.1`.
+- Settings: `ASGI_APPLICATION = 'cr_process_automation.asgi.application'`;
+  `CHANNEL_LAYERS` uses `InMemoryChannelLayer` by default and switches to
+  `channels_redis` when `CHANNEL_REDIS_URL` is set.
+- `cr_process_automation/asgi.py` routes both protocols: `http` → the Django
+  ASGI application, `websocket` → `AllowedHostsOriginValidator` +
+  `AuthMiddlewareStack` + `dashboard/routing.py`.
+- WSGI (Waitress/Gunicorn) still serves all HTTP routes; WebSockets need an
+  ASGI server, e.g.
+  `python -m daphne -b 0.0.0.0 -p 9000 cr_process_automation.asgi:application`.
+  Without one, the team-availability and mail pages fall back to polling.
+- The single-worker rule still applies: the default `InMemoryChannelLayer`
+  is per-process, so multi-process deployments must set `CHANNEL_REDIS_URL`.
+
+### Dead-row cleaner
+
+- `dashboard/utils/dead_row_cleanup.py` purges deactivated copy-on-write
+  rows: keyset PK batches, per-batch atomic delete on the `default` alias,
+  and an EXISTS-based keep-latest rule evaluated at delete time (works on
+  SQLite and PostgreSQL; `parent_reference` is `SET_NULL`).
+- `manage.py cleanup_dead_rows` flags: `--dry-run`,
+  `--older-than-days` (default 7), `--batch-size` (default 500),
+  `--keep-latest-inactive` / `--no-keep-latest-inactive` (default: keep the
+  newest inactive version per `cr_no` for revert).
+- Automatic 7-day cadence: daemon thread from `DashboardConfig.ready()`
+  (once-per-process guard, skipped in tests/management commands, runserver
+  reload-aware), non-blocking interprocess file lock, state file
+  `LOGS_DIR/dead_row_cleanup_state.json` (atomic writes), and a
+  `MigrationRecorder` check that waits for migration `0015_cow_timestamps`.
+- Production multi-worker recommendation: run
+  `python manage.py cleanup_dead_rows` from a scheduler with
+  `DEAD_ROW_CLEANUP_AUTOSTART=0`.
+
 **Deployment rule:** keep `WSGI_WORKERS=1`; the launcher forces it to one worker and logs a warning if a larger value is set. Scale with threads only until in-memory state is moved to a shared store.
 
 ## 11. Known limitations / TODOs
@@ -500,3 +537,4 @@ Datetimes are stored in UTC because `USE_TZ=True`. Every user-facing time (task-
 | Dockerfile | `Dockerfile` `CMD` uses Windows-style backslashes inside a Linux container; verify or replace for container deployments. |
 | Port mismatch | README/nginx examples use `8000`; `wsgi_app.py` defaults to `9000`. Pass `--port` explicitly. |
 | Disabled module | `vendor_dashboard` routes are commented out in `cr_process_automation/dashboard/urls.py`. |
+| Channel layer | The default `InMemoryChannelLayer` is single-process; WebSocket fan-out does not cross worker processes. Use `CHANNEL_REDIS_URL` (or stay single-worker) for realtime features. |

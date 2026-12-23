@@ -13,6 +13,9 @@ Related documents:
 | [`TEAM_HANDOVER.md`](TEAM_HANDOVER.md) | Day-to-day operations, region locks, NIAM MFA, troubleshooting. |
 | [`TECHNICAL_BACKEND.md`](TECHNICAL_BACKEND.md) | Backend internals: endpoints, runtime isolation, models, routing, concurrency. |
 | [`FRONTEND_UI.md`](FRONTEND_UI.md) | Presentation layer: theme tokens, dark mode, favicon, motion, and static assets. |
+| [`ROLE_ACCESS.md`](ROLE_ACCESS.md) | Role hierarchy, `NAV_SECTIONS` registry, page/API gating, navigation. |
+| [`TEAM_AVAILABILITY.md`](TEAM_AVAILABILITY.md) | Team availability pages, APIs, and realtime updates. |
+| [`MAIL_SERVICE.md`](MAIL_SERVICE.md) | Mail queue, `outlook_bridge`, Mail ID Database, security controls. |
 
 ## 1. Scope and source of truth
 
@@ -40,7 +43,7 @@ Related documents:
 | `/dashboard/` | `views.dashboard_view` | `dashboard/dashboard.html` | **Dashboard**: landing page linking to the four analysis pages. |
 | `/admin/` | `views.admin_dashboard_view` | `dashboard/admin_dashboard.html` | **Operations dashboard** (staff only): region board, task health, live runs/locks, recent runs, per-user logs. |
 | `/admin/models/` | Django admin site | Django admin templates | Model CRUD admin (users, tasks, runs, CR data). |
-| `/night-spoc/` | `views.night_spoc_view` | `dashboard/night_spoc.html` | **Night-SPOC** page. |
+| `/night-spoc/` | `views.night_spoc_view` | `dashboard/night_spoc.html` | **Night-SPOC Dashboard**: coordination view for the night shift. |
 | `/region-crs/` | `Region_views.region_crs_view` | `dashboard/region_crs.html` | **Region CRs**: view/edit CR rows by execution date and region. |
 | `/cr_history/` | `Region_views.cr_history_view` | `dashboard/cr_history.html` | **CR History**: date/range filtering and export. |
 | `/cr_wise_status/` | `CR_Wise_Status_views.cr_wise_status` | `dashboard/cr_wise_status.html` | **CR-Wise Status**: hygiene/download/MOP/approval status table. |
@@ -52,6 +55,13 @@ Related documents:
 | `/niam-template-db/` | `views.niam_template_db_view` | `dashboard/niam_template_db.html` | **NIAM Template Database**: fetch, view/edit, save, download, and raise tickets. |
 | `/niam-credentials/` | `views.niam_credentials_view` | `dashboard/niam_credentials.html` | **NIAM Credentials**: self-service OLM ID/password update. |
 | `/change-password/` | `views.change_password_view` | `dashboard/change_password.html` | **Change Password**: self-service application password update (also linked from the header key icon). |
+| `/execution/` | `views.cr_execution_view` | scaffold template | **CR Execution**: scaffold page for executor CR execution tasks. |
+| `/itsm-tasks/` | `views.itsm_tasks_view` | scaffold template | **ITSM Tasks**: scaffold page for ITSM task tracking. |
+| `/niam-ticket-status/` | `views.niam_ticket_status_view` | scaffold template | **NIAM Ticket Status**: scaffold page for raised-ticket status. |
+| `/team/availability/` | `Team_views.team_availability_view` | `dashboard/team_availability*.html` | **Team Availability**: daily per-member status entry (Validator+); also serves `?format=json&date=` as the polling list endpoint. |
+| `/team/availability/analysis/` | `Team_views.team_availability_analysis_view` | `dashboard/team_availability*.html` | **Team Availability Analysis**: Today/1M/3M/6M/1Y KPIs and per-member trends. |
+| `/mail/` | `Mail_views.mail_center_view` | Mail Center template | **Mail Center**: compose draft/send/reply mail queued through the user's Outlook client via `outlook_bridge/` (Validator+). |
+| `/mail/recipients/` | `Mail_views.mail_id_database_view` | Mail ID Database template | **Mail ID Database**: To/Cc recipient directory CRUD. |
 
 ### 2.2 APIs, downloads, auth dialogs and iframes
 
@@ -97,6 +107,15 @@ Related documents:
 | `POST /api/niam/save-changes/` | `views.save_niam_template_changes` | Saves editable NIAM fields to DB and workbook. |
 | `POST /api/user/update-niam-credentials/` | `views.update_niam_credentials` | Updates the current user's NIAM credentials. |
 | `POST /api/user/update-password/` | `views.update_password` | Verifies the current password, validates and saves a new application password, and keeps the session alive. |
+| `POST /api/team/availability/bulk-update/` | `Team_views.team_availability_bulk_update` | Validated batch upsert of per-member availability in one `default`-alias transaction; broadcasts after commit with a `client_nonce` echo. |
+| `GET /api/team/availability/analysis/` | `Team_views.team_availability_analysis_data` | `?range=day\|1m\|3m\|6m\|1y[&date=]`; aggregates exact N-day inclusive windows (1/30/90/180/365 days). |
+| `GET/POST /api/mail/jobs/` | `Mail_views.mail_jobs` | List own jobs (`?status=` filter; Admin sees all) / multipart create with data-URI inline-image extraction. |
+| `GET /api/mail/jobs/<pk>/payload/` | `Mail_views.mail_job_payload` | Full job payload for the bridge; attachments hydrated to `data_b64`. |
+| `POST /api/mail/jobs/<pk>/claim/` | `Mail_views.mail_job_claim` | Atomic `pending→processing` CAS; 10-minute stale-lease reclaim; 409 if owned. |
+| `POST /api/mail/jobs/<pk>/result/` | `Mail_views.mail_job_result` | CAS `processing→done/failed` only; late results get 409 and never overwrite. |
+| `GET /api/mail/jobs/<pk>/attachments/<att_pk>/`, `/inline-images/<img_pk>/` | `Mail_views.mail_attachment`, `mail_inline_image` | Ownership-checked downloads (nosniff + CSP sandbox on images). |
+| `GET/POST /api/mail/recipients/`, `/api/mail/recipients/<pk>/` | `Mail_views.mail_recipients`, `mail_recipient_detail` | Mail ID Database CRUD (casefolded normalized emails, unique scope). |
+| `ws/team/availability/<YYYY-MM-DD>/` | `TeamAvailabilityConsumer` | WebSocket broadcast to group `team_availability_<date>`; Admin/Validator only (close 4403 otherwise). |
 
 ### 2.3 Task catalogue
 
@@ -190,6 +209,8 @@ views layer fans the task-1/9 artefact out to every selected region.
 | `cr_process_automation/dashboard/signals.py` | Replica sync after master CR writes. | `on_master_cr_save`, `on_master_cr_delete`, `on_cr_status_save`, `on_cr_status_delete`, `async_sync_master_to_replica`. | Generic `_trigger_replica_sync` helper is not signal-registered. |
 | `cr_process_automation/dashboard/admin.py` | Admin registrations and list/search/filter configuration. | `AutomationTaskAdmin`, `TaskRunAdmin`, `TaskLogAdmin`, `MasterCRDatabaseAdmin`, `CRWiseStatusAdmin`, `SelectedDateTableAdmin`, `UserManagementAdmin`. | History models show all versions by default. |
 | `cr_process_automation/dashboard/niam_seed.py` | Idempotent seed data for NIAM lookup tables. | `NIAM_ACCESS_TYPE_SEED`, `NIAM_REQUEST_FOR_SEED`, `NIAM_PROJECT_NAME_SEED`, `NIAM_DOMAIN_SEED`, `NIAM_ACTIVITY_NAME_SEED`, `NIAM_CIRCLE_SEED`, `seed_niam_reference_tables`. | Skips populated/missing tables. |
+| `cr_process_automation/dashboard/access.py` | Role-based module access and navigation registry. | `NAV_SECTIONS`, `module_access`, `module_access_json`, `nav_sections_for_user`, `menu_items_for_user`, `role_at_least`, `allowed_module_keys`. | Linear hierarchy Executor < Night-SPOC < Validator < Admin; unknown/blank roles rank as Executor; unknown keys raise `ValueError` at import/decoration. See `docs/ROLE_ACCESS.md`. |
+| `cr_process_automation/dashboard/tests*.py` | Test suite. | `tests.py` (AdminDashboardTests, Task2BatchIsolationTests, SummaryWorkbookRecoveryTests, region/path and runtime tests) plus `tests_access_roles.py`, `tests_team.py`, `tests_mail.py`, `tests_dead_row_cleanup.py`. | Full suite (219 tests, OK) from `cr_process_automation`: PowerShell `$env:DB_BACKEND="sqlite"; & .venv\Scripts\python.exe manage.py test dashboard.tests dashboard.tests_access_roles dashboard.tests_dead_row_cleanup dashboard.tests_team dashboard.tests_mail -v 1`. Also `manage.py check` and `makemigrations --check --dry-run`. |
 | `cr_process_automation/dashboard/tests.py` | Test suite. | `AdminDashboardTests`, `Task2BatchIsolationTests`, `SummaryWorkbookRecoveryTests`, region/path and runtime tests. | Run with `DB_BACKEND=sqlite uv run python manage.py test dashboard.tests`. |
 | `cr_process_automation/cr_process_automation/settings.py` | Project configuration: env loading, apps/middleware, DBs, sessions, logging, static/media and column maps. | `DATABASES`, `AUTH_USER_MODEL`, `HOST_DOWNLOAD_FOLDER`, `CR_WISE_STATUS_FIELDS`, `PLANNING_SHEET_COLUMNS`, mapping constants. | Env-driven; no credentials hard-coded. |
 | `cr_process_automation/cr_process_automation/urls.py` | Root URLconf. | `admin/models/`, `include('dashboard.urls')`, debug media serving. | `/admin/` is the custom dashboard; Django model CRUD is at `/admin/models/`. |
@@ -211,6 +232,7 @@ views layer fans the task-1/9 artefact out to every selected region.
 | `utils/exception_handler.py` | Decorator/model lookup helpers for JSON errors. | `handle_exceptions`, `get_or_404`. `get_or_404` raises `NotFoundException` on `DoesNotExist`. |
 | `utils/cow_helpers.py` | Copy-on-write deactivation helper. | `deactivate_record(queryset, db_alias="default")`; triggers `async_sync_master_to_replica()` when rows change. |
 | `utils/replica_sync.py` | Legacy SQLite master→replica backup helper. | `sync_master_to_replica`, `async_sync_master_to_replica`, `_sync_lock`. Uses `db.master.sqlite3`/`db.replica.sqlite3`; needs review under PostgreSQL settings. |
+| `utils/dead_row_cleanup.py` | Purges deactivated copy-on-write rows past the retention window. | Keyset PK batches, per-batch atomic delete on `default`, EXISTS-based keep-latest rule, state file `LOGS_DIR/dead_row_cleanup_state.json` (atomic writes). | Invoked by the `cleanup_dead_rows` command and the automatic 7-day cadence from `DashboardConfig.ready()`. |
 
 ### 3.2 Task implementation files (`dashboard/task_modules/`)
 
@@ -340,7 +362,10 @@ markers rather than the viewing user's own run.
 ### 5.3 Persistence and routing
 
 - CR models use copy-on-write: writes create a new active version, reads normally
-  target `replica`.
+  target `replica`. Migrations: `0015_cow_timestamps` adds CoW
+  `created_at`/`updated_at`; `0016_team_and_mail_models` adds `TeamAvailability`
+  and the mail models (`MailJob`, `MailAttachment`, `MailInlineImage`,
+  `MailRecipient`).
 - `CoWRouter` sends `default` for auth/session/contenttypes/admin/users and all
   writes/migrations; other reads go to `replica`.
 - `TaskRun`/`TaskLog` persist run ownership and logs; NIAM tables persist
@@ -361,6 +386,9 @@ markers rather than the viewing user's own run.
 | `dashboard/Night_Execution/services.py` | ITSM status-fetch service: `NIGHT_EXECUTION_TASKS`, `STATUS_BATCH_SIZE = 3`, `build_cr_status_payload*`. | Used by the background status thread. |
 | `dashboard/Night_Execution/views copy.py` | Legacy duplicate of an earlier implementation. | Not imported by `urls.py`. |
 | `dashboard/vendor_dashboard/views.py` | Dormant vendor analytics helpers and views after a large commented legacy block. | Active routes are commented out; `dashboard.views` serves the current analysis pages. |
+| `dashboard/Team/views.py` | Availability entry/analysis pages and bulk-update/analysis APIs. | `team_availability_view`, `team_availability_analysis_view`, `team_availability_bulk_update`, `team_availability_analysis_data`; `ANALYSIS_RANGE_DAYS` (day=1, 1m=30, 3m=90, 6m=180, 1y=365). | Pages/APIs gated by `access.module_access(_json)`; Validator+. |
+| `dashboard/Team/consumers.py` | WebSocket availability broadcast. | `TeamAvailabilityConsumer` at `ws/team/availability/<YYYY-MM-DD>/`, group `team_availability_<date>`. | Admin/Validator only (connect closed 4403 otherwise). |
+| `dashboard/Mail/views.py` | Mail Center, Mail ID Database and the mail job queue APIs. | `mail_jobs`, `mail_job_payload`, `mail_job_claim`, `mail_job_result`, `mail_attachment`, `mail_inline_image`, `mail_recipients`, `mail_recipient_detail`. | Claim/result CAS with a 10-minute stale lease; late results 409 and never overwrite. |
 
 ### 6.2 Management commands and project scripts
 
@@ -371,6 +399,7 @@ markers rather than the viewing user's own run.
 | `dashboard/management/commands/sync_replica.py` | Prints replication status/row counts in PostgreSQL mode; reports no-op for SQLite. `--resync` wipes and re-clones the replica volume. |
 | `cr_process_automation/db_backend.py` | Shared backend resolver with Docker Engine probe (`auto`, `sqlite`, `postgresql`). |
 | `dashboard/management/commands/import_master_cr.py` | Imports the daily planning sheet into `MasterCRDatabase` using CoW versioning. |
+| `dashboard/management/commands/cleanup_dead_rows.py` | Purges deactivated CoW rows older than the retention window; flags `--dry-run`, `--older-than-days` (default 7), `--batch-size` (default 500), `--keep-latest-inactive`/`--no-keep-latest-inactive` (default: keep the newest inactive version per `cr_no`). In multi-worker production, run it from a scheduler with `DEAD_ROW_CLEANUP_AUTOSTART=0`. |
 | `cr_process_automation/extra_depency_module.py` | Empty placeholder; filename spelling is intentional as found in the repo. |
 | `cr_process_automation/db_start.py` | Follows `DB_BACKEND`; starts PostgreSQL or prepares SQLite, migrates, loads `sync_data.json` when the database is empty, waits for PostgreSQL replay unless `--no-sync`. Flags: `--db`, `--fresh`, `--status`, `--no-sync`, `--force-sync`. |
 | `cr_process_automation/db_stop.py` | Follows `DB_BACKEND`; dumps/writes fixtures, cleans temp/log artefacts, and backs up/stops only the active backend. Flags: `--db`, `--backup`, `--no-sync`, `--wipe`. |
@@ -510,7 +539,7 @@ All templates extending `dashboard/base_main.html` inherit `dashboard/css/style.
 | Duplicate code | `playwright_common_methods_-E-5CG23509H9.py`, `Night_Execution/views copy.py`, `dashboard_copy.html`, and dormant vendor routes/templates remain. |
 | Deployment | `deploy/nginx.conf` targets port `8000`; `wsgi_app.py` defaults to `9000`. Pass `--port` explicitly. |
 | Dockerfile | CMD uses Windows-style backslashes inside a Linux image. |
-| Tests | `dashboard/tests.py` is an empty placeholder. |
+| Tests | The suite covers access roles, team availability, mail and dead-row cleanup (219 tests OK) via the command in §3; `dashboard/tests.py` itself is no longer a placeholder. |
 | Idle locks | Idle timeout clears run contexts, flushes the session (including selected regions), and deletes that user's `RegionLock` rows. |
 | Frontend timing | `dashboard.js` comment says 3 seconds but task polling uses 500 ms. |
 | NIAM validation | `NIAM_EDITABLE_FIELDS` comment says all seven must be filled, but `save_niam_template_changes()` accepts blanks. |
