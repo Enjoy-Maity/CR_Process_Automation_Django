@@ -21,32 +21,48 @@
         :root {
             color-scheme: light;
             --surface: #ffffff;
-            --surface-2: #f2f7fc;
-            --text: #1f2937;
-            --muted: #6b7280;
-            --border: #d5dde8;
-            --primary: #0a5ea8;
-            --primary-dark: #08457a;
+            --surface-2: #f3f6fa;
+            --surface-3: #eef4fb;
+            --text: #152438;
+            --text-secondary: #33465e;
+            --muted: #526277;
+            --border: #d7e0eb;
+            --border-strong: #b8c7d9;
+            --primary: #0b6bb8;
+            --primary-dark: #095a9b;
             --on-primary: #ffffff;
-            --success: #147d4b;
-            --danger: #dc2626;
-            --focus-ring: rgba(10, 94, 168, 0.28);
-            --font-ui: "Aptos", "Segoe UI", system-ui, -apple-system, sans-serif;
+            --accent-text: #0b6bb8;
+            --primary-soft: #e7f2fc;
+            --success: #137a4b;
+            --success-bg: #e8f7ef;
+            --danger: #c0243b;
+            --danger-bg: #fdecef;
+            --focus-ring: #1b7cd6;
+            --focus-halo: rgba(11, 107, 184, 0.18);
+            --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
             --font-data: "Cascadia Code", "Consolas", "SFMono-Regular", monospace;
         }
         :root[data-theme="dark"] {
             color-scheme: dark;
-            --surface: #101b1e;
-            --surface-2: #152428;
-            --text: #e6f1f2;
-            --muted: #9db6b9;
-            --border: #263c42;
-            --primary: #67d4e8;
-            --primary-dark: #8ce3f0;
-            --on-primary: #071316;
-            --success: #5ee0a0;
-            --danger: #ff8296;
-            --focus-ring: rgba(103, 212, 232, 0.32);
+            --surface: #122033;
+            --surface-2: #17283d;
+            --surface-3: #1e334d;
+            --text: #e8eff8;
+            --text-secondary: #c6d4e6;
+            --muted: #9fb3cc;
+            --border: #29405c;
+            --border-strong: #3b5678;
+            --primary: #0b6bb8;
+            --primary-dark: #095a9b;
+            --on-primary: #ffffff;
+            --accent-text: #62b0f2;
+            --primary-soft: #17314f;
+            --success: #4ade80;
+            --success-bg: #17362a;
+            --danger: #f87171;
+            --danger-bg: #3b1d28;
+            --focus-ring: #62b0f2;
+            --focus-halo: rgba(98, 176, 242, 0.26);
         }
         * { box-sizing: border-box; }
         html, body {
@@ -55,77 +71,96 @@
             background: var(--surface);
             color: var(--text);
             font-family: var(--font-ui);
+            -webkit-font-smoothing: antialiased;
         }
+        button { touch-action: manipulation; }
+
         .auth-form {
-            padding: 22px 24px 20px;
+            padding: 16px 22px 16px;
         }
         .auth-form-title {
-            margin: 0 0 8px;
-            font-size: 16px;
+            margin: 0 0 6px;
+            padding-right: 28px;
+            font-size: 15.5px;
             font-weight: 700;
-            color: var(--primary);
+            line-height: 1.3;
+            color: var(--accent-text);
         }
         .auth-form-description {
-            margin: 0 0 16px;
+            margin: 0 0 12px;
             color: var(--muted);
-            font-size: 13px;
+            font-size: 12.5px;
             line-height: 1.45;
         }
-        .form-group { margin-bottom: 12px; }
+        .form-group { margin-bottom: 10px; }
         .form-label {
             display: block;
-            margin-bottom: 6px;
-            font-weight: 700;
+            margin-bottom: 5px;
+            font-weight: 600;
             color: var(--text);
-            font-size: 13px;
+            font-size: 12.5px;
         }
         .form-control {
             width: 100%;
-            padding: 8px 10px;
-            border: 1px solid var(--border);
-            border-radius: 5px;
-            font-size: 13px;
+            min-height: 38px;
+            padding: 7px 10px;
+            border: 1px solid var(--border-strong);
+            border-radius: 6px;
+            font-size: 13.5px;
             font-family: var(--font-ui);
             color: var(--text);
             background: var(--surface);
+            transition: border-color 140ms ease, box-shadow 140ms ease;
+        }
+        :root[data-theme="dark"] .form-control {
+            background: var(--surface-2);
         }
         .form-control:focus {
-            outline: none;
-            border-color: var(--primary);
-            box-shadow: 0 0 0 3px var(--focus-ring);
+            border-color: var(--accent-text);
+            box-shadow: 0 0 0 3px var(--focus-halo);
+        }
+        .form-control:focus-visible {
+            outline: 2px solid var(--focus-ring);
+            outline-offset: 1px;
         }
         .form-control.otp {
-            letter-spacing: 2px;
             font-family: var(--font-data);
+            font-size: 17px;
+            letter-spacing: 4px;
             text-align: center;
         }
         .btn {
             width: 100%;
-            margin-top: 4px;
+            min-height: 40px;
+            margin-top: 2px;
+            padding: 9px 14px;
             background: var(--primary);
             color: var(--on-primary);
-            padding: 9px 14px;
-            border: none;
+            border: 1px solid var(--primary);
             border-radius: 6px;
             cursor: pointer;
-            font-size: 13px;
+            font-size: 13.5px;
             font-weight: 700;
             font-family: var(--font-ui);
-            transition: background-color 140ms ease;
+            transition: background-color 140ms ease, border-color 140ms ease;
         }
-        .btn:hover { background: var(--primary-dark); }
+        .btn:hover { background: var(--primary-dark); border-color: var(--primary-dark); }
         .btn:focus-visible {
-            outline: 2px solid var(--primary);
+            outline: 2px solid var(--focus-ring);
             outline-offset: 2px;
         }
         .status-message {
-            margin: 28px 0 8px;
+            margin: 20px 0 8px;
             text-align: center;
             font-weight: 700;
             font-size: 14px;
+            line-height: 1.5;
         }
         .status-message.success { color: var(--success); }
-        .status-message.error { color: var(--danger); }
+        .status-message.error { color: var(--danger); margin-top: 10px; text-align: left; background: var(--danger-bg); border: 1px solid var(--danger); border-radius: 6px; padding: 10px 12px; }
+        @media (prefers-reduced-motion: reduce) {
+            .form-control, .btn { transition: none !important; }
+        }
     </style>
 </head>
 <body>

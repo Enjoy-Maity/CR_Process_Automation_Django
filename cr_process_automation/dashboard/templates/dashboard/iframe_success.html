@@ -21,28 +21,31 @@
         :root {
             color-scheme: light;
             --surface: #ffffff;
-            --text: #1f2937;
-            --success: #147d4b;
-            --font-ui: "Aptos", "Segoe UI", system-ui, -apple-system, sans-serif;
+            --text: #33465e;
+            --success: #137a4b;
+            --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
         }
         :root[data-theme="dark"] {
             color-scheme: dark;
-            --surface: #101b1e;
-            --text: #e6f1f2;
-            --success: #5ee0a0;
+            --surface: #122033;
+            --text: #c6d4e6;
+            --success: #4ade80;
         }
-        body { 
-            font-family: var(--font-ui); 
-            display: flex; 
-            align-items: center; 
-            justify-content: center; 
-            height: 100vh; 
-            margin: 0; 
-            text-align: center; 
+        body {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+            text-align: center;
+            font-family: var(--font-ui);
             background: var(--surface);
             color: var(--success);
+            box-sizing: border-box;
         }
-        p { color: var(--text); }
+        h3 { margin: 0 0 8px; color: var(--success); font-size: 17px; font-weight: 700; }
+        p { margin: 0; color: var(--text); font-size: 13px; line-height: 1.5; }
     </style>
 </head>
 <body>

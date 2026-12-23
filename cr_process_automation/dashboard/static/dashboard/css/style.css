@@ -3369,8 +3369,8 @@ td.status-cell-unsuccessful {
 }
 
 .team-heatmap-first-header {
-    background: var(--surface-3) !important;
-    color: var(--text-secondary) !important;
+    background: var(--surface-3);
+    color: var(--text-secondary);
 }
 
 /* ── Animations & state motion ───────────────────────────────────────── */

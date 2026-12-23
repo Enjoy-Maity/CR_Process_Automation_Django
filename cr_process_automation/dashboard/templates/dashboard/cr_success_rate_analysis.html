@@ -3,76 +3,99 @@
 {% block module_content %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"></script>
 
-<style>
+    <style>
     .success-analysis-page {
         width: 100%;
-        padding: 12px 16px 24px;
+        padding: 0 0 12px;
         box-sizing: border-box;
     }
 
     .success-analysis-panel {
-        background: var(--surface);
-        border: 1px solid var(--border);
-        border-radius: 8px;
-        box-shadow: 0 2px 8px rgba(24, 52, 86, 0.08);
-        padding: 16px;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+    }
+
+    .success-analysis-panel > .module-page-title {
+        margin-bottom: 14px;
     }
 
     .success-analysis-filter-row {
         display: flex;
-        gap: 8px;
-        align-items: center;
         flex-wrap: wrap;
-        margin-bottom: 16px;
+        align-items: center;
+        gap: 8px 10px;
+        margin-bottom: 14px;
+        padding: 12px 14px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--surface-2);
     }
 
     .success-analysis-label {
+        margin-right: 2px;
         color: var(--text);
+        font-size: 13px;
         font-weight: 600;
     }
 
     .success-analysis-date {
-        min-height: 36px;
-        padding: 4px 8px;
-        border: 1px solid var(--border);
-        border-radius: 5px;
-        background: var(--surface);
-        color: var(--text);
-        font-family: var(--font-ui);
+        font-variant-numeric: tabular-nums;
     }
 
     .success-analysis-filter-row .action-btn {
-        min-height: 36px;
-        padding: 8px 12px;
-        border: 1px solid var(--btn-neutral-border);
-        border-radius: 6px;
-        background: var(--btn-neutral-bg);
-        color: var(--btn-neutral-fg);
+        min-height: 34px;
+        padding: 6px 12px;
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-sm);
+        background: var(--surface);
+        color: var(--text-secondary);
         font-family: var(--font-ui);
-        font-size: 13px;
-        font-weight: 700;
+        font-size: 12.5px;
+        font-weight: 600;
+        line-height: 1.2;
+        box-shadow: none;
         cursor: pointer;
-        box-shadow: 0 2px 5px rgba(38, 55, 77, 0.14);
-        transition: background-color .2s ease, border-color .2s ease, color .2s ease, box-shadow .2s ease, transform .2s ease;
+        transition: background-color var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast);
     }
 
-    .success-analysis-filter-row .action-btn:hover {
-        transform: translateY(-1px);
-        box-shadow: 0 5px 10px rgba(38, 55, 77, 0.18);
+    .success-analysis-filter-row .action-btn:hover:not(:disabled) {
+        background: var(--primary-soft);
+        border-color: var(--primary);
+        color: var(--primary);
+        transform: none;
+        box-shadow: none;
     }
 
     .success-analysis-filter-row .action-btn:focus-visible {
-        outline: 2px solid var(--focus-ring);
+        outline: 3px solid var(--focus-ring);
         outline-offset: 2px;
     }
 
     .success-analysis-filter-row .action-btn:disabled {
         background: var(--disabled);
-        border-color: var(--disabled);
-        color: color-mix(in srgb, var(--text) 72%, transparent);
-        cursor: not-allowed;
-        opacity: 0.6;
+        border-color: var(--border);
+        color: var(--disabled-fg);
+        opacity: 1;
         transform: none;
+        box-shadow: none;
+        cursor: not-allowed;
+    }
+
+    .success-analysis-filter-row .success-period-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        white-space: nowrap;
+    }
+
+    .success-analysis-filter-row .success-period-btn.active,
+    .success-analysis-filter-row .success-period-btn.active:hover:not(:disabled) {
+        background: var(--btn-primary-bg);
+        border-color: var(--btn-primary-border);
+        color: var(--btn-primary-fg);
         box-shadow: none;
     }
 
@@ -82,112 +105,81 @@
         color: var(--btn-primary-fg);
     }
 
-    #success-analysis-date-btn:hover {
+    #success-analysis-date-btn:hover:not(:disabled) {
         background: var(--btn-primary-bg-hover);
+        border-color: var(--btn-primary-bg-hover);
+        color: var(--btn-primary-fg);
     }
 
     #success-analysis-date-btn:disabled {
         background: var(--disabled);
-        border-color: var(--disabled);
-        color: color-mix(in srgb, var(--text) 72%, transparent);
-    }
-
-    .success-analysis-filter-row .success-period-btn {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        min-height: 32px;
-        padding: 8px 12px;
-        border: 2px solid var(--btn-neutral-border);
-        border-radius: 6px;
-        background: var(--btn-neutral-bg);
-        color: var(--btn-neutral-fg);
-        font-family: var(--font-ui);
-        font-weight: 700;
-        font-size: 12px;
-        white-space: nowrap;
-        transition: background-color .2s ease, border-color .2s ease, color .2s ease, box-shadow .2s ease, transform .2s ease;
-    }
-
-    .success-analysis-filter-row .success-period-btn:hover {
-        background: var(--btn-neutral-bg-hover);
-    }
-
-    .success-analysis-filter-row .success-period-btn.active,
-    .success-analysis-filter-row .success-period-btn.active:hover {
-        background: color-mix(in srgb, var(--primary) 18%, var(--surface));
-        border-color: var(--primary);
-        color: var(--primary);
-        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 45%, transparent);
+        border-color: var(--border);
+        color: var(--disabled-fg);
     }
 
     .success-kpi-grid {
         display: grid;
-        grid-template-columns: repeat(5, minmax(145px, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
         gap: 12px;
-        margin: 16px 0;
+        margin: 14px 0 18px;
     }
 
     .success-kpi-card {
-        padding: 12px 16px;
+        padding: 14px 16px;
         border: 1px solid var(--border);
-        border-radius: 5px;
-        background: var(--surface-2);
+        border-radius: var(--radius);
+        background: var(--surface);
+        box-shadow: var(--shadow-xs);
     }
 
     .success-kpi-label {
-        margin-bottom: 4px;
+        margin-bottom: 6px;
         color: var(--muted);
         font-size: 12px;
+        font-weight: 600;
     }
 
     .success-kpi-value {
         color: var(--text);
-        font-size: 23px;
+        font-size: 24px;
         font-weight: 700;
-        line-height: 1.1;
+        line-height: 1.15;
         font-variant-numeric: tabular-nums;
     }
 
-    .success-kpi-value.completed {
-        color: var(--success);
-    }
-
-    .success-kpi-value.rollback {
-        color: var(--danger);
-    }
-
-    .success-kpi-value.cancelled {
-        color: var(--warning);
-    }
+    .success-kpi-value.completed { color: var(--success); }
+    .success-kpi-value.rollback { color: var(--danger); }
+    .success-kpi-value.cancelled { color: var(--warning); }
 
     .success-chart-grid {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 16px;
-        margin-top: 12px;
+        margin-top: 14px;
     }
 
     .success-single-chart-grid {
-        grid-template-columns: minmax(0, 520px);
+        grid-template-columns: minmax(0, 560px);
         justify-content: center;
     }
 
     .success-chart-card {
         min-width: 0;
-        min-height: 350px;
         padding: 16px;
         border: 1px solid var(--border);
-        border-radius: 6px;
+        border-radius: var(--radius);
         background: var(--surface);
+        box-shadow: var(--shadow-xs);
     }
 
     .success-chart-card h3,
     .success-summary-section h3 {
-        margin: 0 0 8px;
+        margin: 0 0 12px;
         color: var(--text);
-        font-size: 15px;
-        text-align: center;
+        font-size: 14px;
+        font-weight: 700;
+        line-height: 1.35;
+        text-align: left;
     }
 
     .success-chart-wrap {
@@ -199,75 +191,108 @@
         margin-top: 16px;
         padding: 16px;
         border: 1px solid var(--border);
-        border-radius: 6px;
+        border-radius: var(--radius);
         background: var(--surface);
+        box-shadow: var(--shadow-xs);
     }
 
     .success-table-wrap {
         width: 100%;
-        overflow-x: auto;
+        max-height: 480px;
+        overflow: auto;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
     }
 
     .success-summary-table {
         width: 100%;
-        min-width: 700px;
-        border-collapse: collapse;
+        min-width: 680px;
+        border-collapse: separate;
+        border-spacing: 0;
+        background: var(--surface);
+        color: var(--text);
     }
 
     .success-summary-table th,
     .success-summary-table td {
-        padding: 8px 8px;
-        border: 1px solid var(--border);
+        padding: 10px 12px;
+        border: 0;
+        border-bottom: 1px solid var(--border);
         text-align: center;
-        font-size: 13px;
+        font-size: 12.5px;
+        line-height: 1.4;
         font-variant-numeric: tabular-nums;
     }
 
     .success-summary-table th {
-        background: var(--primary);
-        color: var(--on-primary);
-        font-weight: 600;
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        background: var(--surface-3);
+        color: var(--text-secondary);
+        font-weight: 700;
+        white-space: nowrap;
+        box-shadow: inset 0 -2px 0 var(--border-strong);
     }
 
-    .success-summary-table tbody tr:nth-child(even) {
+    .success-summary-table tbody tr:nth-child(even) td {
         background: var(--surface-2);
     }
 
+    .success-summary-table tbody tr:hover td {
+        background: var(--surface-hover);
+    }
+
+    .success-summary-table tbody tr:last-child td {
+        border-bottom: 0;
+    }
+
     .success-empty {
-        padding: 20px !important;
+        padding: 26px 16px !important;
         color: var(--muted);
         text-align: center;
     }
 
-    @media (max-width: 1100px) {
-        .success-kpi-grid {
-            grid-template-columns: repeat(3, minmax(145px, 1fr));
-        }
-    }
-
-    @media (max-width: 900px) {
-        .success-chart-grid {
-            grid-template-columns: 1fr;
-        }
-
+    @media (max-width: 980px) {
+        .success-chart-grid,
         .success-single-chart-grid {
             grid-template-columns: 1fr;
         }
     }
 
-    @media (max-width: 600px) {
+    @media (max-width: 720px) {
+        .success-analysis-filter-row {
+            padding: 10px 12px;
+        }
+
+        .success-kpi-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px;
+        }
+
+        .success-kpi-value {
+            font-size: 21px;
+        }
+
+        .success-chart-card,
+        .success-summary-section {
+            padding: 12px;
+        }
+    }
+
+    @media (max-width: 480px) {
         .success-kpi-grid {
             grid-template-columns: 1fr;
         }
     }
-</style>
+    </style>
 
 <div class="success-analysis-page">
     <div class="success-analysis-panel">
         <h2 class="module-page-title compact-module-title">
             CR Success Rate Analysis
         </h2>
-        <br>
+
 
         <div class="success-analysis-filter-row">
             <label for="success-analysis-date" class="success-analysis-label">
