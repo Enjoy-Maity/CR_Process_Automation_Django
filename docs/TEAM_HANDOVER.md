@@ -4,7 +4,7 @@ This document explains how to operate this repository. It is based only on files
 
 The app is a small internal automation dashboard. It shows CR work, starts browser automations, collects interactive login input, and exposes generated files for download. The framework is deliberately kept in the background here: what matters operationally is the task IDs, date convention, region locks, shared files, and login flow described below.
 
-Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) for the full module/file/feature map, [`TECHNICAL_BACKEND.md`](TECHNICAL_BACKEND.md) for backend internals, and [`FRONTEND_UI.md`](FRONTEND_UI.md) for the theme, motion, and favicon contract.
+Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) for the full module/file/feature map, [`TECHNICAL_BACKEND.md`](TECHNICAL_BACKEND.md) for backend internals, [`FRONTEND_UI.md`](FRONTEND_UI.md) for the theme, motion, and favicon contract, [`ROLE_ACCESS.md`](ROLE_ACCESS.md) for role gating and navigation, and [`TEAM_AVAILABILITY.md`](TEAM_AVAILABILITY.md) / [`MAIL_SERVICE.md`](MAIL_SERVICE.md) for the team and mail features.
 
 ## 1. What is deployed
 
@@ -21,6 +21,8 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 - The UI ships an explicit **Light/Dark** toggle in the header and on the login page. The choice is stored per browser in `localStorage["cr-theme"]`; with no saved choice the app follows the OS `prefers-color-scheme`. Motion is limited to state changes and is disabled under `prefers-reduced-motion: reduce`. Both the login and signed-in tabs use `dashboard/favicon.ico`. See [`FRONTEND_UI.md`](FRONTEND_UI.md).
 - Important port mismatch: the README examples and nginx sample use port **8000**, but the current `wsgi_app.py` default is **9000**. Pass `--port` explicitly to avoid surprises.
 - Database sessions are stored in the database and idle out after `USER_IDLE_TIMEOUT_SECONDS` (default `1800` seconds). Browser polling does not extend the idle timer. The selected-region list lives in the session, so logout/idle expiry clears it.
+- Realtime features (team availability, mail queue status) use WebSockets via Channels. Run an ASGI server for instant updates: `python -m daphne -b 0.0.0.0 -p 9000 cr_process_automation.asgi:application`. Under plain WSGI every HTTP route still works and the pages fall back to polling. The channel layer is `InMemoryChannelLayer` unless `CHANNEL_REDIS_URL` is set.
+- Deactivated copy-on-write rows are purged automatically after 7 days (`DEAD_ROW_RETENTION_DAYS`, checked every `DEAD_ROW_CLEANUP_CHECK_HOURS` = 24). In multi-worker production set `DEAD_ROW_CLEANUP_AUTOSTART=0` and run `python manage.py cleanup_dead_rows` from a scheduler instead (`--dry-run` first).
 - Generated files and logs live under `DJANGO_DOWNLOAD_DIR` (`HOST_DOWNLOAD_FOLDER` is the same path). Logs are in `<download-root>/logs/errors.log` and `<download-root>/logs/notice_timing.log`; private media is under `<download-root>/media/`.
 
 ## 2. Main pages
@@ -34,13 +36,20 @@ All routes are registered in `dashboard/urls.py`; the menu labels come from `das
 | `/planning/` | CR Planning | Select a **night date** and one or more regions; run tasks 1–5, watch status/logs, and download shared artefacts. |
 | `/contact-us/` | Contact Us | Team contact cards for Enjoy Maity and Karan Loomba (email links, phone placeholders). |
 | `/night-execution/` | Night Execution | Select the **execution date**, fetch CRs assigned to the logged-in user, and start per-CR buttons: Automation Template, Activity HC, Activity CLI, CR Implementation Task, CR Closure. |
-| `/night-spoc/` | Night-SPOC | Intentionally blank for now. |
+| `/night-spoc/` | Night-SPOC Dashboard | Coordination view for the night shift. |
 | `/region-crs/` | Region CRs | Fetch/save CR rows by **execution date** and region. Save permission is limited to Admin, Validator, and Night-SPOC roles, except rows missing region/circle, which any logged-in user can edit until both values are saved. Clicking a region tab selects that region and makes its rows editable. |
 | `/cr_wise_status/` | CR-Wise Status | Fetch a status table by **execution date** (PAN-INDIA). |
 | `/cr_history/` | CR History | Fetch by execution date or 1/3/6-month ranges (PAN-INDIA); supports download (without CoW `version`/`parent_reference_id` columns, with the same red-empty highlighting as the Final Email Package). Files are named `CR_History_<period>_<from>_to_<to>.xlsx` or `CR_History_<date>.xlsx` (`dd-Mon-yy`). Long values wrap in fixed-height rows with an in-cell scrollbar. |
 | `/niam-template-db/` | NIAM Template Database | Fetch CRs (task 8), view/edit NIAM rows, download the RITM Input template, and raise NIAM tickets (task 9). |
 | `/niam-credentials/` | NIAM Credentials | Update your own NIAM OLM ID and password. |
 | `/change-password/` | Change Password | Update your own application password (key icon in the header); the current password is verified and the session stays signed in. |
+| `/execution/` | CR Execution | Scaffold page for executor CR execution tasks. |
+| `/itsm-tasks/` | ITSM Tasks | Scaffold page for ITSM task tracking. |
+| `/niam-ticket-status/` | NIAM Ticket Status | Scaffold page for raised NIAM ticket status. |
+| `/team/availability/` | Team Availability | Mark each member Available/Absent/Buffer/Training for a day (Validator+); updates broadcast live to other open tabs. |
+| `/team/availability/analysis/` | Team Availability Analysis | Availability KPIs and per-member trends for Today/1M/3M/6M/1Y. |
+| `/mail/` | Mail Center | Compose draft/send/reply mail queued through the user's own Outlook client via the bridge (Validator+). |
+| `/mail/recipients/` | Mail ID Database | Maintain To/Cc recipient mail ids per domain, circle and NOC. |
 | `/dashboard/` | — | Dashboard route also exists; the CR Planning page is `/planning/`. |
 | `/admin/` | — | Staff-only operations dashboard: region board, task health, live runs/locks, recent runs, and a per-user task-log viewer. Non-staff are redirected to `/home/`. |
 | `/admin/models/` | — | Django's model CRUD admin (users, tasks, runs, CR data). |
@@ -54,6 +63,10 @@ Useful API routes:
 - `/filter-region-crs/` — refreshes per-region CR counts from `MasterCRDatabase`, narrowed to the persisted selection.
 - `/api/niam/fetch-crs/`, `/api/niam/generate-ticket/`, `/api/niam/save-changes/`
 - `/api/user/update-niam-credentials/`
+- `/api/team/availability/bulk-update/` (save a whole day), `/api/team/availability/analysis/?range=day|1m|3m|6m|1y`
+- `/api/mail/jobs/` (list/create), `/api/mail/jobs/<pk>/claim/`, `/api/mail/jobs/<pk>/result/`, `/api/mail/jobs/<pk>/payload/`
+- `/api/mail/recipients/` (Mail ID Database CRUD)
+- WebSocket: `ws/team/availability/<YYYY-MM-DD>/` (Admin/Validator only)
 - Login-support iframes: `/playwright-auth-iframe/`, `/playwright-password-iframe/`, `/playwright-notice-iframe/`, `/playwright-alert-iframe/`
 
 ## 3. Dates, nights, and access windows
@@ -115,6 +128,22 @@ Defined in `dashboard/views.py`.
 4. Click **Download Template** for `RITM Input_PS_Core_<night>.xlsx`.
 5. Click **NIAM Ticket Generator** (task 9). When it finishes, the page offers the `RITM Output` workbook download.
 6. If Microsoft sign-in needs attention, use the iframe prompt described in section 7. Do not restart the task while the prompt is open.
+
+### Team availability
+
+1. Open `/team/availability/` and pick the day (at most 1 day ahead).
+2. Set each member's status (Available/Absent/Buffer/Training) and an optional note; **All Available** resets everyone to Available.
+3. **Submit** saves the whole day in one transaction. Other open tabs update instantly when WebSockets are available (daphne running), otherwise within ~5 s by polling.
+4. An input you edited but have not submitted is never overwritten by someone else's save.
+5. `/team/availability/analysis/` shows KPI cards and per-member trends for Today/1M/3M/6M/1Y (exact windows of 1/30/90/180/365 days).
+
+### Mail
+
+1. Open `/mail/`, compose (To/Cc/Bcc with a datalist fed from the Mail ID Database), choose a plain or HTML body (sandboxed preview), attach files, or fill the reply options.
+2. Submitting queues the job (`pending`). The page dispatches **one job at a time** to the Outlook bridge on the composer's machine — mail is sent by the user's own Outlook client, not the server.
+3. Watch the queue panel: `processing` while the bridge sends, then `done`/`failed`. A timed-out send is never retried (no double send); a job whose worker died is reclaimable after the 10-minute lease, and a late result is refused with 409.
+4. If the bridge is not installed/running the job stays `pending` — check the bridge status panel and install per [`outlook_bridge/README.md`](../outlook_bridge/README.md), or run the local helper fallback on `127.0.0.1:8765`.
+5. `/mail/recipients/` maintains the recipient directory (domain/circle/noc scope, To/Cc lists, active flag).
 
 ### Night Execution, Region CRs, CR History, CR-Wise Status
 
@@ -314,6 +343,8 @@ Configuration is read from the process environment or `cr_process_automation/das
 - `deploy.py` is a thin wrapper that puts `cr_process_automation/` on `sys.path` and forwards arguments to Django management commands.
 - `README.Docker.md` mentions `docker compose up --build` with the app at `http://localhost:9000`; the primary operational path in `README.md` is the WSGI launcher.
 - Use `python wsgi_app.py --help` to see launcher options (`WSGI_HOST`, `WSGI_PORT`, `WSGI_WORKERS`, `WSGI_THREADS`, `WSGI_SERVER`, timeout).
+- For instant team-availability/mail updates, run an ASGI server (instead of or alongside WSGI): `python -m daphne -b 0.0.0.0 -p 9000 cr_process_automation.asgi:application`. WSGI alone serves every HTTP route; realtime pages then poll instead of pushing.
+- Dead-row cleanup runs itself from the app process every `DEAD_ROW_CLEANUP_CHECK_HOURS` (default 24). In multi-worker production set `DEAD_ROW_CLEANUP_AUTOSTART=0` and schedule `python manage.py cleanup_dead_rows` — try `--dry-run` first; tune `--older-than-days`/`--batch-size`, and keep the default keep-latest rule so the newest inactive row per CR stays revertable.
 
 ## 10. Troubleshooting
 
@@ -342,6 +373,11 @@ Configuration is read from the process environment or `cr_process_automation/das
 | Polling appears to keep sessions alive | It does not. Idle timeout is based on real activity; users will be logged out after `USER_IDLE_TIMEOUT_SECONDS`. |
 | Signed out unexpectedly on one device | Another login for the same account replaced this session (one device per user). Sign in again; the newest login always wins. |
 | Login works but the device is not remembered | The browser blocks the `cr_device_id` cookie. Single-session enforcement still works; only the device label/fingerprint cannot be persisted. |
+| Team availability not updating live | WebSockets need an ASGI server (daphne). Under WSGI alone the page polls every ~5 s — updates are delayed, not lost. |
+| Availability submit rejected | Status must be one of Available/Absent/Buffer/Training, the date `YYYY-MM-DD`, and at most 1 day ahead. |
+| Mail job stuck in `pending` | The Outlook bridge is not installed/running on the composer's machine. Check the bridge status panel on `/mail/` and `outlook_bridge/README.md`. |
+| Mail job stuck in `processing` | The bridge died after claiming; the 10-minute stale lease lets the next dispatch reclaim it. A late result is refused (409) — the mail is never double-sent. |
+| Attachment rejected at compose | Caps are 25 MB per file, 50 MB per job, max 20 attachments + inline images; inline images must be png/jpeg/gif/webp (magic-byte checked). |
 
 ## 11. Recent region-based changes
 

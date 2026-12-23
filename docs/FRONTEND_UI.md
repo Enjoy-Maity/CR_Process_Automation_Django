@@ -32,6 +32,10 @@ behaviour remain in [`TECHNICAL_BACKEND.md`](TECHNICAL_BACKEND.md) and
 | `dashboard/templates/dashboard/region_crs.html`                                                            | Modified | Tokenised Region CR table plus tab-driven region editability (§5.1).                                                                                                                                                                             |
 | `dashboard/templates/dashboard/*_analysis.html`, `dashboard.html`, `vendor_dashboard.html`             | Modified | Analytics pages use the shared tokens and theme-aware Chart.js chrome.                                                                                                                                                                            |
 | `dashboard/templates/dashboard/iframe_*.html`                                                              | Modified | Overlay/notice pages use tokens and the pre-paint theme script.                                                                                                                                                                                   |
+| `dashboard/templates/dashboard/team_availability*.html` | New | Daily availability entry (segmented status + note per member, All Available, live indicator/toast) and analysis pages (range buttons, KPI cards, CSS bars). |
+| Mail Center / Mail ID Database templates | New | Compose form with recipient datalist, plain/HTML toggle with sandboxed preview, live queue + bridge status; recipient directory CRUD. |
+| `dashboard/templates/dashboard/403.html` | New | Friendly access-denied page rendered by `dashboard/access.module_access`, keeping the user's own navigation. |
+| `dashboard/static/dashboard/css/*.css` | Modified | Design-token refresh (Ericsson blue primary, blue-slate dark parity, spacing/type/radius/shadow/motion scales, focus rings) and modernized components; visual-only, JS hooks preserved. |
 | `README.md`, `docs/*.md`                                                                                 | Modified | Discoverability and maintenance notes.                                                                                                                                                                                                            |
 
 ## 3. Change flow
@@ -257,6 +261,56 @@ Rows keep a fixed height. Long cell values wrap and scroll vertically inside the
 cell (thin themed scrollbar) instead of stretching the row or being truncated,
 so the table stays scannable while every value remains reachable.
 
+### Role-based navigation (hub, sidebar, 403)
+
+- `/home/` renders `nav_sections_for_user()` from `dashboard/access.py` as
+  stacked, scrollable sections of cards — no dropdowns. Each card shows the
+  entry label, icon and description for a module the signed-in role may open.
+- The module sidebar is grouped by the same sections in registry order. It is
+  collapsible; the collapsed state persists in
+  `localStorage["cr-sidebar-collapsed"]`, and on narrow viewports it becomes a
+  responsive drawer.
+- Unknown or blank roles are treated as Executor (fail closed), and the
+  header keeps the staff-only Admin anchor. A denied page renders
+  `dashboard/403.html` with the required role and the user's own navigation
+  intact, so a blocked user can still reach everything they are allowed to
+  open.
+
+### Team availability UI
+
+- Entry page (`/team/availability/`): a date picker, one row per active
+  member with a segmented Available/Absent/Buffer/Training control and a note
+  field, an **All Available** bulk action, and **Submit**. A live indicator
+  shows the WebSocket/polling state, a toast confirms remote updates, and
+  inputs edited locally but not submitted are never overwritten by a remote
+  broadcast.
+- Analysis page (`/team/availability/analysis/`): Today/1M/3M/6M/1Y range
+  buttons reuse the `region-tab-btn` style, above KPI cards and a per-member
+  table whose share bars are pure CSS (no chart library).
+
+### Mail UI
+
+- Compose (`/mail/`): a recipient datalist fed from the Mail ID Database, a
+  plain/HTML body toggle with a **sandboxed CSP preview** iframe, the
+  attachment list, reply options, and a live queue + bridge status panel
+  (`pending`/`processing`/`done`/`failed` per job).
+- Mail ID Database (`/mail/recipients/`): a CRUD table for
+  domain/circle/noc scopes with To/Cc lists and an active flag; addresses are
+  shown normalized (casefolded).
+
+### UI refresh
+
+- The design tokens were refreshed around the **Ericsson blue primary**, with
+  full dark parity in a blue-slate palette. Spacing, type, radius, shadow and
+  motion scales are tokenised, shared focus rings are global, and
+  `prefers-reduced-motion` support applies app-wide.
+- Components were modernized: buttons, cards, sticky zebra tables, forms,
+  badges, segmented tabs, sidebar/top bar/footer, modals and empty states,
+  with responsive breakpoints at ~1200/980/720 and **no external font
+  dependencies**.
+- The refresh is visual-only: all JS hooks (ids, data-attributes, class
+  names, form fields, script blocks) are preserved.
+
 ## 6. Motion contract
 
 | Moment                 | Motion                                                       | Why                                               |
@@ -292,10 +346,12 @@ uses the same icon so the tab is identifiable before sign-in:
 
 ## 9. Verification
 
-```bash
+```powershell
 cd cr_process_automation
-uv run python manage.py check
-uv run python manage.py test dashboard.tests -v 1
+$env:DB_BACKEND="sqlite"
+& .venv\Scripts\python.exe manage.py check
+& .venv\Scripts\python.exe manage.py makemigrations --check --dry-run
+& .venv\Scripts\python.exe manage.py test dashboard.tests dashboard.tests_access_roles dashboard.tests_dead_row_cleanup dashboard.tests_team dashboard.tests_mail -v 1   # 219 tests, OK
 ```
 
 For a visual pass, load `/login/`, `/home/`, `/planning/`, `/dashboard/`, `/admin/`,
