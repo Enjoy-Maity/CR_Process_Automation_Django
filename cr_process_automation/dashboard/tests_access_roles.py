@@ -1,12 +1,15 @@
-"""Tests for the linear role hierarchy, navigation registry and page gates."""
+"""Tests for the linear role hierarchy, navigation registry and access gates."""
 
+import copy
+import json
+from contextlib import ExitStack, suppress
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from django.contrib.auth.models import AnonymousUser
 from django.http import HttpResponse, HttpResponseForbidden
-from django.test import RequestFactory, SimpleTestCase
-from django.urls import resolve, reverse
+from django.test import RequestFactory, SimpleTestCase, TestCase
+from django.urls import Resolver404, resolve, reverse
 
 from dashboard import access
 from dashboard.templatetags.nav_filters import sidebar_sections
@@ -19,6 +22,29 @@ ALL_SECTION_LABELS = [
     "Analytics",
     "Miscellaneous",
 ]
+
+# Independent expectation table for all 19 NAV_SECTIONS entries.
+EXPECTED_MIN_ROLE_BY_KEY = {
+    "admin_dashboard": "Admin",
+    "cr_planning": "Validator",
+    "night_spoc": "Night-SPOC",
+    "cr_wise_status": "Night-SPOC",
+    "cr_history": "Night-SPOC",
+    "region_crs": "Night-SPOC",
+    "niam_template_db": "Night-SPOC",
+    "niam_credentials": "Night-SPOC",
+    "night_execution": "Executor",
+    "cr_execution": "Executor",
+    "itsm_tasks": "Executor",
+    "niam_ticket_status": "Executor",
+    "dashboard": "Night-SPOC",
+    "vendor_wise_analysis": "Night-SPOC",
+    "cr_success_rate_analysis": "Night-SPOC",
+    "team_performance_analysis": "Night-SPOC",
+    "automation_cr_analysis": "Night-SPOC",
+    "change_password": "Executor",
+    "contact_us": "Executor",
+}
 
 # Module key -> canonical page path (all routes without path parameters).
 GATED_PAGE_PATHS = {
@@ -42,6 +68,39 @@ GATED_PAGE_PATHS = {
     "contact_us": "/contact-us/",
 }
 
+# (label, http_method, path, min_role, staff_required)
+# Minimum roles verified against template/JS callers:
+# - filter-region-crs: only home.html (CR Planning, Validator).
+# - fetch_user_options: only region_crs.html (Region CRs, Night-SPOC).
+# - region_selection: home.html (CR Planning) and region_crs.html (Region CRs) -> Night-SPOC.
+# - region-locks/*: region_locks.js shared lock UI for CR Planning / Region CRs / NIAM
+#   region management (Night-SPOC+ pages).
+GATED_API_CASES = [
+    ("fetch_cr_wise_status", "get", "/fetch-cr-wise-status/", "Night-SPOC", False),
+    ("fetch_region_cr_details_rc", "get", "/region-crs/fetch-region-cr-details/", "Night-SPOC", False),
+    ("fetch_region_cr_details_hist", "get", "/cr_history/fetch-region-cr-details/", "Night-SPOC", False),
+    ("save_region_cr_details", "post", "/region-crs/save-region-cr-details", "Night-SPOC", False),
+    ("fetch_cr_history", "get", "/fetch-cr-history/", "Night-SPOC", False),
+    ("download_cr_history", "get", "/download-cr-history/", "Night-SPOC", False),
+    ("filter_region_crs", "get", "/filter-region-crs/", "Validator", False),
+    ("fetch_niam_template_data", "get", "/fetch-niam-template-data/", "Night-SPOC", False),
+    ("download_niam_template", "get", "/download-niam-template/", "Night-SPOC", False),
+    ("start_niam_fetch_crs", "post", "/api/niam/fetch-crs/", "Night-SPOC", False),
+    ("start_niam_ticket_generation", "post", "/api/niam/generate-ticket/", "Night-SPOC", False),
+    ("save_niam_template_changes", "post", "/api/niam/save-changes/", "Night-SPOC", False),
+    ("fetch_vendor_wise_analysis", "get", "/fetch-vendor-wise-analysis/", "Night-SPOC", False),
+    ("fetch_cr_success_rate_analysis", "get", "/fetch-cr-success-rate-analysis/", "Night-SPOC", False),
+    ("fetch_team_performance_analysis", "get", "/fetch-team-performance-analysis/", "Night-SPOC", False),
+    ("fetch_automation_cr_analysis", "get", "/fetch-automation-cr-analysis/", "Night-SPOC", False),
+    ("acquire_region_locks", "post", "/api/region-locks/acquire/", "Night-SPOC", False),
+    ("release_region_locks", "post", "/api/region-locks/release/", "Night-SPOC", False),
+    ("region_lock_status", "get", "/api/region-locks/status/", "Night-SPOC", False),
+    ("region_selection", "get", "/api/region-selection/", "Night-SPOC", False),
+    ("fetch_user_options", "get", "/fetch-user-options/", "Night-SPOC", False),
+    ("admin_dashboard_data", "get", "/api/admin/dashboard-data/", "Admin", True),
+    ("admin_user_logs", "get", "/api/admin/user-logs/", "Admin", True),
+]
+
 
 def make_user(role=None, staff=False, superuser=False):
     return SimpleNamespace(
@@ -57,9 +116,6 @@ def make_user(role=None, staff=False, superuser=False):
 
 
 def safe_common_context(request):
-    from contextlib import suppress
-    from django.urls import Resolver404
-
     user = request.user
     role = access.user_role(user)
     selected_option = ""
@@ -77,6 +133,33 @@ def safe_common_context(request):
         "menu_items": access.menu_items_for_user(user),
         "menu_sections": access.nav_sections_for_user(user),
     }
+
+
+def common_context_patchers():
+    snapshot = {
+        "night": "", "total_crs": 0, "regions": [], "users_by_role": [],
+        "users": [], "recent_runs": [],
+    }
+    return [
+        patch("dashboard.views._common_context", side_effect=safe_common_context),
+        patch("dashboard.Region_CRs.views._common_context", side_effect=safe_common_context),
+        patch("dashboard.CR_Wise_Status.views._common_context", side_effect=safe_common_context),
+        patch("dashboard.CR_Wise_Status.views._cr_wise_status_columns", return_value=[]),
+        patch("dashboard.views._niam_template_columns", return_value=[]),
+        patch("dashboard.views._niam_dropdown_config", return_value={}),
+        patch("dashboard.views._admin_dashboard_snapshot", return_value=snapshot),
+    ]
+
+
+def has_json_gate(view_func):
+    current = view_func
+    seen = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if hasattr(current, "module_access_json_key"):
+            return True
+        current = getattr(current, "__wrapped__", None)
+    return False
 
 
 class RoleHierarchyTests(SimpleTestCase):
@@ -128,6 +211,42 @@ class RoleHierarchyTests(SimpleTestCase):
                             make_user(low, staff=staff)
                         )
                         self.assertTrue(low_keys.issubset(high_keys))
+
+
+class RegistryValidationTests(SimpleTestCase):
+    def test_hardcoded_min_roles_match_registry_for_all_19_entries(self):
+        self.assertEqual(len(EXPECTED_MIN_ROLE_BY_KEY), 19)
+        self.assertEqual(
+            set(EXPECTED_MIN_ROLE_BY_KEY), set(access.ENTRY_BY_KEY)
+        )
+        for key, min_role in EXPECTED_MIN_ROLE_BY_KEY.items():
+            with self.subTest(key=key):
+                self.assertEqual(access.required_role_for(key), min_role)
+                self.assertEqual(access.ENTRY_BY_KEY[key]["min_role"], min_role)
+                self.assertEqual(access.section_for_key(key)["min_role"], min_role)
+
+    def test_current_registry_passes_import_validation(self):
+        access._validate_registry_roles()
+
+    def test_invalid_section_min_role_raises_value_error(self):
+        bad_sections = copy.deepcopy(list(access.NAV_SECTIONS))
+        bad_sections[1]["min_role"] = "SuperValidator"
+        with patch.object(access, "NAV_SECTIONS", tuple(bad_sections)):
+            with self.assertRaises(ValueError):
+                access._validate_registry_roles()
+
+    def test_role_constant_missing_from_role_order_raises_value_error(self):
+        bad_order = ("Executor", "Night-SPOC", "Validator")
+        with patch.object(access, "ROLE_ORDER", bad_order):
+            with self.assertRaises(ValueError):
+                access._validate_registry_roles()
+        with patch.object(access, "ROLE_ADMIN", "Root"):
+            with self.assertRaises(ValueError):
+                access._validate_registry_roles()
+
+    def test_role_rank_keeps_executor_fallback_for_user_roles_only(self):
+        self.assertEqual(access.role_rank("Root"), access.role_rank("Executor"))
+        self.assertEqual(access.role_rank(""), access.role_rank("Executor"))
 
 
 class NavSectionsTests(SimpleTestCase):
@@ -259,44 +378,43 @@ class ModuleAccessDecoratorTests(SimpleTestCase):
         self._admin_stub = access.module_access("admin_dashboard")(
             lambda request: HttpResponse("admin ok")
         )
+        self._admin_json_stub = access.module_access_json("admin_dashboard")(
+            lambda request: HttpResponse('{"ok": true}', content_type="application/json")
+        )
+
+    def _call(self, func, role=None, staff=False, authenticated=True):
+        request = self.factory.get("/test-path/")
+        if authenticated:
+            request.user = make_user(role, staff=staff)
+        else:
+            request.user = AnonymousUser()
+        request.session = {"selected_regions": []}
+        return func(request)
 
     def test_unauthenticated_redirects_to_login(self):
-        request = self.factory.get("/planning/")
-        request.user = AnonymousUser()
-        response = self._planning_stub(request)
+        response = self._call(self._planning_stub, authenticated=False)
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response["Location"].startswith("/login/"))
         self.assertIn("next=", response["Location"])
 
     def test_disallowed_role_returns_friendly_403(self):
-        request = self.factory.get("/planning/")
-        request.user = make_user("Executor")
-        request.session = {"selected_regions": []}
-        response = self._planning_stub(request)
+        response = self._call(self._planning_stub, role="Executor")
         self.assertIsInstance(response, HttpResponseForbidden)
         self.assertEqual(response.status_code, 403)
         self.assertContains(response, "Access denied", status_code=403)
         self.assertContains(response, 'href="/home/"', status_code=403)
 
     def test_allowed_role_passes_through(self):
-        request = self.factory.get("/planning/")
-        request.user = make_user("Validator")
-        response = self._planning_stub(request)
+        response = self._call(self._planning_stub, role="Validator")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.content, b"ok")
 
     def test_staff_only_also_requires_is_staff(self):
         for staff, expected in ((False, 403), (True, 200)):
-            request = self.factory.get("/admin/")
-            request.user = make_user("Admin", staff=staff)
-            request.session = {"selected_regions": []}
-            response = self._admin_stub(request)
+            response = self._call(self._admin_stub, role="Admin", staff=staff)
             self.assertEqual(response.status_code, expected)
-
-        request = self.factory.get("/admin/")
-        request.user = make_user("Executor", staff=True)
-        request.session = {"selected_regions": []}
-        self.assertEqual(self._admin_stub(request).status_code, 403)
+        response = self._call(self._admin_stub, role="Executor", staff=True)
+        self.assertEqual(response.status_code, 403)
 
     def test_is_superuser_does_not_bypass_hierarchy(self):
         request = self.factory.get("/planning/")
@@ -304,46 +422,46 @@ class ModuleAccessDecoratorTests(SimpleTestCase):
         request.session = {"selected_regions": []}
         self.assertEqual(self._planning_stub(request).status_code, 403)
 
+    def test_module_access_json_shapes(self):
+        denied = self._call(
+            self._admin_json_stub, role="Admin", staff=False
+        )
+        self.assertEqual(denied.status_code, 403)
+        self.assertTrue(denied["Content-Type"].startswith("application/json"))
+        self.assertEqual(
+            json.loads(denied.content),
+            {"error": "forbidden", "required_role": "Admin"},
+        )
+
+        non_admin_staff = self._call(
+            self._admin_json_stub, role="Night-SPOC", staff=True
+        )
+        self.assertEqual(non_admin_staff.status_code, 403)
+
+        allowed = self._call(
+            self._admin_json_stub, role="Admin", staff=True
+        )
+        self.assertEqual(allowed.status_code, 200)
+
+        anon = self._call(self._admin_json_stub, authenticated=False)
+        self.assertEqual(anon.status_code, 302)
+
     def test_unknown_module_key_rejected_at_decoration(self):
-        with self.assertRaises(ValueError):
-            access.module_access("does_not_exist")(lambda request: None)
+        for factory in (access.module_access, access.module_access_json):
+            with self.assertRaises(ValueError):
+                factory("does_not_exist")(lambda request: None)
 
 
 class PageUrlAccessTests(SimpleTestCase):
     def setUp(self):
         self.factory = RequestFactory()
 
-    def _request(self, path, user):
+    def _call(self, path, user):
         request = self.factory.get(path)
         request.user = user
         request.session = {"selected_regions": []}
-        return request
-
-    def _patched_pages(self):
-        return (
-            patch("dashboard.views._common_context", side_effect=safe_common_context),
-            patch(
-                "dashboard.Region_CRs.views._common_context",
-                side_effect=safe_common_context,
-            ),
-            patch(
-                "dashboard.CR_Wise_Status.views._common_context",
-                side_effect=safe_common_context,
-            ),
-            patch(
-                "dashboard.CR_Wise_Status.views._cr_wise_status_columns",
-                return_value=[],
-            ),
-            patch("dashboard.views._niam_template_columns", return_value=[]),
-            patch("dashboard.views._niam_dropdown_config", return_value={}),
-        )
-
-    def _call(self, path, user):
-        from contextlib import ExitStack
-
-        request = self._request(path, user)
         with ExitStack() as stack:
-            for patcher in self._patched_pages():
+            for patcher in common_context_patchers():
                 stack.enter_context(patcher)
             return resolve(path).func(request)
 
@@ -354,22 +472,34 @@ class PageUrlAccessTests(SimpleTestCase):
                 url_name = access.ENTRY_BY_KEY[key]["url_name"]
                 self.assertEqual(reverse(url_name), path)
 
-    def test_each_role_direct_url_access_matches_hierarchy(self):
-        roles = [
-            ("Executor", True),
-            ("Night-SPOC", True),
-            ("Validator", True),
-            ("Admin", True),
-        ]
-        for key, path in GATED_PAGE_PATHS.items():
-            for role, staff in roles:
+    def test_full_page_matrix_across_roles_and_staff_flags(self):
+        roles = ("Executor", "Night-SPOC", "Validator", "Admin")
+        for role in roles:
+            for staff in (False, True):
                 user = make_user(role, staff=staff)
-                expected = (
-                    200 if key in access.allowed_module_keys(user) else 403
-                )
-                with self.subTest(url=path, role=role, staff=staff):
-                    response = self._call(path, user)
-                    self.assertEqual(response.status_code, expected)
+                for key, path in GATED_PAGE_PATHS.items():
+                    expected = (
+                        200
+                        if access.role_at_least(
+                            role, EXPECTED_MIN_ROLE_BY_KEY[key]
+                        )
+                        else 403
+                    )
+                    with self.subTest(url=path, role=role, staff=staff):
+                        self.assertEqual(
+                            self._call(path, user).status_code, expected
+                        )
+
+                # /admin/ requires role Admin AND is_staff; otherwise 302 home.
+                with self.subTest(url="/admin/", role=role, staff=staff):
+                    admin_resp = self._call("/admin/", user)
+                    if role == "Admin" and staff:
+                        self.assertEqual(admin_resp.status_code, 200)
+                    else:
+                        self.assertEqual(admin_resp.status_code, 302)
+                        self.assertEqual(
+                            admin_resp["Location"], reverse("home")
+                        )
 
     def test_planning_spot_checks(self):
         executor_resp = self._call("/planning/", make_user("Executor"))
@@ -379,13 +509,6 @@ class PageUrlAccessTests(SimpleTestCase):
 
         validator_resp = self._call("/planning/", make_user("Validator"))
         self.assertEqual(validator_resp.status_code, 200)
-
-    def test_non_staff_admin_forbidden_on_staff_only_page_by_decorator(self):
-        request = self._request("/admin/", make_user("Admin", staff=False))
-        response = resolve("/admin/").func(request)
-        # admin_dashboard_view keeps its existing redirect-to-home behaviour.
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], reverse("home"))
 
     def test_anonymous_users_redirect_to_login_on_gated_pages(self):
         for key, path in GATED_PAGE_PATHS.items():
@@ -413,31 +536,184 @@ class PageUrlAccessTests(SimpleTestCase):
                 user = make_user(role, staff=(role == "Admin"))
                 self.assertEqual(self._call("/home/", user).status_code, 200)
 
-    def test_api_endpoints_are_not_gated_by_module_access(self):
-        from dashboard.CR_Wise_Status import views as crw_views
+    def test_shared_lifecycle_and_self_service_endpoints_not_module_gated(self):
         from dashboard.Night_Execution import views as night_views
-        from dashboard.Region_CRs import views as region_views
         from dashboard import views
 
-        api_views = (
-            views.fetch_vendor_wise_analysis,
-            views.fetch_cr_success_rate_analysis,
-            views.fetch_team_performance_analysis,
-            views.fetch_automation_cr_analysis,
-            views.fetch_niam_template_data,
+        shared_views = (
+            views.start_task,
+            views.task_dashboard_data,
+            views.submit_otp,
+            views.submit_password,
+            views.acknowledge_alert,
+            views.download_task_output,
+            views.check_replica_sync_status,
             views.update_niam_credentials,
             views.update_password,
-            views.task_dashboard_data,
-            crw_views.fetch_cr_wise_status,
+            views.health_check,
+            views.login_view,
+            views.logout_view,
             night_views.fetch_night_execution_crs,
             night_views.start_night_execution_task,
-            region_views.fetch_region_cr_details,
-            region_views.fetch_cr_history,
-            region_views.save_region_cr_details,
         )
-        for view in api_views:
+        for view in shared_views:
             with self.subTest(view=view.__name__):
                 self.assertIsNone(getattr(view, "module_access_key", None))
+                self.assertIsNone(getattr(view, "module_access_json_key", None))
+
+
+class ApiGateTests(SimpleTestCase):
+    def setUp(self):
+        self.factory = RequestFactory()
+
+    def _request(self, method, path, role, staff, query=""):
+        user = make_user(role, staff=staff)
+        full_path = path + query
+        if method == "get":
+            request = self.factory.get(full_path)
+        else:
+            request = self.factory.post(
+                full_path, data="{}", content_type="application/json"
+            )
+        request.user = user
+        request.session = {"selected_regions": ["north"]}
+        return request
+
+    def _empty_qs(self):
+        m = MagicMock()
+        for chain_method in (
+            "using", "select_related", "filter", "exclude", "order_by",
+            "annotate", "prefetch_related",
+        ):
+            getattr(m, chain_method).return_value = m
+        m.values.return_value = m
+        m.values_list.return_value = m
+        m.count.return_value = 0
+        m.first.return_value = None
+        m.exists.return_value = False
+        m.aggregate.return_value = {}
+        m.delete.return_value = (0, {})
+        m.update.return_value = 0
+        m.__iter__.return_value = iter([])
+        m.__getitem__.side_effect = (
+            lambda key: [] if isinstance(key, slice) else None
+        )
+        return m
+
+    def _downstream_patches(self, path):
+        """Mocks that let minimum-role requests reach the view body DB-free."""
+        from datetime import date
+
+        from dashboard import models, views
+        from dashboard.Region_CRs import views as region_views
+
+        patches = [
+            patch("dashboard.views._admin_dashboard_snapshot", return_value={}),
+            patch("dashboard.views._read_user_log", return_value=([], "test")),
+            patch("dashboard.views._niam_period_query", return_value=[]),
+            patch("dashboard.views._niam_dropdown_config", return_value={"options": {}}),
+            patch("dashboard.views._niam_template_columns", return_value=[]),
+            patch.object(region_views, "_get_cr_history_queryset", return_value=(
+                self._empty_qs(), date(2026, 12, 1), date(2026, 12, 1), None
+            )),
+            patch.object(region_views, "_user_can_edit_region_crs", return_value=True),
+            patch("dashboard.views._locked_by_others", return_value=[]),
+        ]
+        for model in (
+            models.MasterCRDatabase,
+            models.CRWiseStatus,
+            models.SelectedDateTable,
+            models.UserManagement,
+            models.RegionLock,
+            models.TaskRun,
+        ):
+            patches.append(patch.object(model, "objects", self._empty_qs()))
+        return patches
+
+    def test_all_expected_endpoints_carry_json_gate(self):
+        for label, method, path, min_role, staff_only in GATED_API_CASES:
+            with self.subTest(endpoint=label, path=path):
+                resolved = resolve(path)
+                self.assertTrue(has_json_gate(resolved.func))
+
+    def test_below_minimum_roles_get_403_json(self):
+        roles = ("Executor", "Night-SPOC", "Validator", "Admin")
+        for label, method, path, min_role, staff_only in GATED_API_CASES:
+            for role in roles:
+                for staff in (False, True):
+                    below_rank = access.role_rank(role) < access.role_rank(min_role)
+                    missing_staff = staff_only and not staff
+                    if not (below_rank or missing_staff):
+                        continue
+                    with self.subTest(endpoint=label, role=role, staff=staff):
+                        query = "?date=2026-12-01&regions=north" if method == "get" else ""
+                        request = self._request(
+                            method, path, role, staff, query=query
+                        )
+                        response = resolve(path).func(request)
+                        self.assertEqual(response.status_code, 403)
+                        self.assertTrue(
+                            response["Content-Type"].startswith("application/json")
+                        )
+                        self.assertEqual(
+                            json.loads(response.content),
+                            {"error": "forbidden", "required_role": min_role},
+                        )
+
+    def test_minimum_role_is_not_forbidden(self):
+        for label, method, path, min_role, staff_only in GATED_API_CASES:
+            staff = staff_only
+            if path == "/api/admin/user-logs/":
+                query = "?username=karan"
+            elif method == "get":
+                query = "?date=2026-12-01&regions=north"
+            else:
+                query = ""
+            with self.subTest(endpoint=label, min_role=min_role, staff=staff):
+                request = self._request(method, path, min_role, staff, query=query)
+                with ExitStack() as stack:
+                    for patcher in self._downstream_patches(path):
+                        stack.enter_context(patcher)
+                    response = resolve(path).func(request)
+                    status_code = response.status_code
+                    if hasattr(response, "streaming_content"):
+                        response.close()
+                    else:
+                        body_snippet = response.content[:120]
+                        response.close()
+                        self.assertNotEqual(
+                            status_code, 403,
+                            f"{label}: minimum role {min_role} (staff={staff}) got 403: {body_snippet!r}",
+                        )
+                        continue
+                    self.assertNotEqual(
+                        status_code, 403,
+                        f"{label}: minimum role {min_role} (staff={staff}) got {status_code}",
+                    )
+
+
+class RealClientContextTests(TestCase):
+    """Exercise one real _common_context and middleware stack via test Client."""
+
+    def test_executor_contact_us_and_planning_via_client(self):
+        from dashboard.models import UserManagement
+
+        user = UserManagement.objects.create_user(
+            username="exec-client",
+            email="exec-client@example.com",
+            password="Client#12345",
+            role="Executor",
+        )
+        self.client.force_login(user)
+
+        contact = self.client.get("/contact-us/")
+        self.assertEqual(contact.status_code, 200)
+        self.assertContains(contact, "Enjoy Maity")
+        self.assertIn("menu_sections", contact.context)
+
+        planning = self.client.get("/planning/")
+        self.assertEqual(planning.status_code, 403)
+        self.assertContains(planning, "Access denied", status_code=403)
 
 
 class NavigationRenderingTests(SimpleTestCase):
@@ -448,15 +724,9 @@ class NavigationRenderingTests(SimpleTestCase):
         request = self.factory.get(path)
         request.user = user
         request.session = {"selected_regions": []}
-        patches = (
-            patch("dashboard.views._common_context", side_effect=safe_common_context),
-            patch("dashboard.Region_CRs.views._common_context", side_effect=safe_common_context),
-            patch("dashboard.CR_Wise_Status.views._common_context", side_effect=safe_common_context),
-            patch("dashboard.CR_Wise_Status.views._cr_wise_status_columns", return_value=[]),
-            patch("dashboard.views._niam_template_columns", return_value=[]),
-            patch("dashboard.views._niam_dropdown_config", return_value={}),
-        )
-        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+        with ExitStack() as stack:
+            for patcher in common_context_patchers():
+                stack.enter_context(patcher)
             return resolve(path).func(request)
 
     def test_home_renders_section_headings_per_role(self):
@@ -514,7 +784,6 @@ class NavigationRenderingTests(SimpleTestCase):
             response,
             '<a href="/planning/" class="option-btn active" aria-current="page">',
         )
-        # change_password is in_menu=False and lives in the top bar, not the menu.
         self.assertNotContains(response, 'href="/change-password/" class="option-btn')
 
     def test_scaffold_pages_render_expected_content(self):

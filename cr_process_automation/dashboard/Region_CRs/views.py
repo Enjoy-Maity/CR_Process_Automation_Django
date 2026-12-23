@@ -20,7 +20,7 @@ from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.http import require_GET, require_POST
 from dashboard.models import MasterCRDatabase, SelectedDateTable, CRWiseStatus,UserManagement  # CHANGED: added CRWiseStatus
 from dashboard.views import _common_context
-from dashboard.access import module_access
+from dashboard.access import module_access, module_access_json
 from dashboard.utils.selected_regions import (
     get_selected_regions,
     region_is_selected,
@@ -398,6 +398,7 @@ def cr_history_view(request):
 # ────────────────────────────────────────────────────────────────
 @require_GET
 @login_required(login_url="login")
+@module_access_json("region_crs")
 def fetch_region_cr_details(request):
     date_str = request.GET.get("date", "").strip()
     if not date_str:
@@ -714,6 +715,7 @@ def _remove_niam_rows_for_crs(cr_numbers):
 
 @require_POST
 @login_required(login_url="login")
+@module_access_json("region_crs")
 def save_region_cr_details(request):
     user_can_edit_all = _user_can_edit_region_crs(request.user)
     user_can_edit_unassigned = bool(
@@ -1078,6 +1080,7 @@ def _get_cr_history_queryset(date_str=None, range_key=None, selected_regions=Non
 # ────────────────────────────────────────────────────────────────
 @require_GET
 @login_required(login_url="login")
+@module_access_json("cr_history")
 def fetch_cr_history(request):
     date_str  = request.GET.get("date", "").strip()
     range_key = request.GET.get("range", "").strip()
@@ -1141,6 +1144,7 @@ def fetch_cr_history(request):
 # ────────────────────────────────────────────────────────────────
 @require_GET
 @login_required(login_url="login")
+@module_access_json("cr_history")
 def download_cr_history(request):
     date_str  = request.GET.get("date", "").strip()
     range_key = request.GET.get("range", "").strip()
@@ -1314,8 +1318,11 @@ def download_cr_history(request):
     )
 
 
+# Note: legacy unrouted duplicate of CR_Wise_Status.views views (fetch_cr_wise_status
+# and cr_wise_status below); left in place for now, routed URLs use CR_Wise_Status/views.py.
 @require_GET
 @login_required(login_url="login")
+@module_access_json("cr_wise_status")
 def fetch_cr_wise_status(request):
     date_str = request.GET.get("date", "").strip()
 

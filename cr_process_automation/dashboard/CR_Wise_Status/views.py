@@ -16,7 +16,7 @@ from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.http import require_GET, require_POST
 from dashboard.models import MasterCRDatabase
 from dashboard.views import _common_context
-from dashboard.access import module_access
+from dashboard.access import module_access, module_access_json
 from dashboard.utils.selected_regions import effective_regions
 from django.db import transaction
 from django.db.models import Q
@@ -46,6 +46,7 @@ def _cr_wise_status_columns():
 
 @require_GET
 @login_required(login_url="login")
+@module_access_json("cr_wise_status")
 def fetch_cr_wise_status(request):
     date_str = request.GET.get("date", "").strip()
 

@@ -16,7 +16,7 @@ from __future__ import annotations
 from functools import wraps
 
 from django.contrib.auth.views import redirect_to_login
-from django.http import HttpResponseForbidden
+from django.http import HttpResponseForbidden, JsonResponse
 from django.template.loader import render_to_string
 
 ROLE_ADMIN = "Admin"
@@ -216,6 +216,30 @@ NAV_SECTIONS = (
     },
 )
 
+def _validate_registry_roles():
+    """Fail fast at import time on role constant or section ``min_role`` typos."""
+    for name, value in (
+        ("ROLE_ADMIN", ROLE_ADMIN),
+        ("ROLE_VALIDATOR", ROLE_VALIDATOR),
+        ("ROLE_NIGHT_SPOC", ROLE_NIGHT_SPOC),
+        ("ROLE_EXECUTOR", ROLE_EXECUTOR),
+    ):
+        if value not in ROLE_ORDER:
+            raise ValueError(f"{name}={value!r} is not in ROLE_ORDER")
+    for role in KNOWN_ROLES:
+        if role not in ROLE_ORDER:
+            raise ValueError(f"KNOWN_ROLES entry {role!r} is not in ROLE_ORDER")
+    for section in NAV_SECTIONS:
+        min_role = section.get("min_role")
+        if min_role not in ROLE_ORDER:
+            raise ValueError(
+                f"Section {section.get('key')!r} has invalid min_role {min_role!r}; "
+                f"expected one of {ROLE_ORDER}"
+            )
+
+
+_validate_registry_roles()
+
 # Fill defaults and build lookup maps once at import time.
 ENTRY_BY_KEY: dict = {}
 _SECTION_BY_ENTRY_KEY: dict = {}
@@ -369,6 +393,42 @@ def module_access(key):
             return view_func(request, *args, **kwargs)
 
         wrapper.module_access_key = key
+        return wrapper
+
+    return decorator
+
+
+def module_access_json(key):
+    """JSON counterpart of ``module_access`` for module-owned API endpoints.
+
+    Pair with ``@login_required`` outside this decorator on API views so
+    anonymous callers keep the standard login redirect. Disallowed users get
+    a 403 ``JsonResponse`` with ``{"error": "forbidden", "required_role": ...}``.
+    ``staff_only`` entries additionally require ``user.is_staff``.
+    """
+    entry = ENTRY_BY_KEY.get(key)
+    if entry is None:
+        raise ValueError(f"Unknown module key: {key!r}")
+
+    def decorator(view_func):
+        @wraps(view_func)
+        def wrapper(request, *args, **kwargs):
+            user = getattr(request, "user", None)
+            if user is None or not getattr(user, "is_authenticated", False):
+                return redirect_to_login(
+                    request.get_full_path(), login_url="login"
+                )
+            if not _entry_allowed(user, entry):
+                return JsonResponse(
+                    {
+                        "error": "forbidden",
+                        "required_role": entry["min_role"],
+                    },
+                    status=403,
+                )
+            return view_func(request, *args, **kwargs)
+
+        wrapper.module_access_json_key = key
         return wrapper
 
     return decorator
