@@ -3,6 +3,7 @@ import logging
 import os
 import sys
 import threading
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone as dt_timezone
 from pathlib import Path
 
@@ -14,7 +15,7 @@ logger = logging.getLogger(__name__)
 _CLEANUP_THREAD_LOCK = threading.Lock()
 _CLEANUP_THREAD_STARTED = False
 _CLEANUP_STOP_EVENT = threading.Event()
-_MANAGE_PROG_NAMES = {"manage.py", "__main__.py", "django-admin", "django-admin.py"}
+_MANAGE_PROG_NAMES = {"manage.py", "django-admin", "django-admin.py", "django-admin.exe"}
 
 # Serialises the one-off startup work across waitress/gunicorn threads. An
 # RLock is required because the seed's first query recursively emits
@@ -119,18 +120,27 @@ def _should_autostart_cleanup_thread(argv=None, environ=None) -> bool:
     if not args:
         return False
     prog = os.path.basename(args[0]).lower()
+    parent_dir = os.path.basename(os.path.dirname(args[0])).lower()
 
-    # Never start in test runs (manage.py test, python -m django test, pytest).
-    if "pytest" in prog:
+    # Never start in test runs (manage.py test, python -m django test,
+    # pytest / py.test / python -m pytest).
+    if (
+        prog.startswith("pytest")
+        or prog.startswith("py.test")
+        or (prog == "__main__.py" and parent_dir == "pytest")
+    ):
         return False
     if len(args) > 1 and args[1].lower() in {"test", "testserver"}:
         return False
 
     subcommand = args[1].lower() if len(args) > 1 else ""
+    # Match manage.py / django-admin / `python -m django` explicitly so
+    # `python -m waitress` / `python -m gunicorn` (__main__.py) are allowed.
     is_manage_entry = (
         prog in _MANAGE_PROG_NAMES
         or prog.endswith("manage.py")
         or prog.startswith("django-admin")
+        or (prog == "__main__.py" and parent_dir == "django")
     )
     if is_manage_entry:
         # One-off management commands (migrate, makemigrations, shell,
@@ -146,16 +156,53 @@ def _should_autostart_cleanup_thread(argv=None, environ=None) -> bool:
     return True
 
 
+def _cow_timestamps_migration_applied() -> bool:
+    """True once dashboard.0015_cow_timestamps (created_at/updated_at) is applied."""
+    from django.db import connections
+    from django.db.migrations.recorder import MigrationRecorder
+
+    try:
+        recorder = MigrationRecorder(connections["default"])
+        if not recorder.has_table():
+            return False
+        return recorder.migration_qs.filter(
+            app="dashboard", name="0015_cow_timestamps"
+        ).exists()
+    except Exception:
+        logger.exception(
+            "Could not check MigrationRecorder for dashboard.0015_cow_timestamps."
+        )
+        return False
+
+
 def _run_scheduled_cleanup_once() -> bool:
-    """Run cleanup if due; record success only after cleanup completes."""
+    """Run scheduled cleanup once if due and lock is free; return True if it ran.
+
+    Guards:
+      - Requires dashboard.0015_cow_timestamps recorded in MigrationRecorder.
+      - Uses a non-blocking cross-process file lock around check + cleanup +
+        state update, so concurrent workers never run the cleaner twice; if
+        the lock is busy this returns False immediately (skip).
+      - Re-checks should_run_cleanup inside the lock (double-checked) so a
+        worker that queued behind a finished run does not immediately repeat it.
+      - State file is updated only after cleanup completes, and atomically.
+    """
     from django.db import close_old_connections
     from django.utils import timezone
 
     from dashboard.utils.dead_row_cleanup import (
         cleanup_dead_rows,
+        cleanup_lock_path,
         default_state_path,
         write_last_success,
     )
+    from dashboard.utils.file_locks import file_lock
+
+    if not _cow_timestamps_migration_applied():
+        logger.info(
+            "Skipping dead-row cleanup: dashboard.0015_cow_timestamps is not applied."
+        )
+        return False
 
     state_path = default_state_path()
     retention_days = _env_float("DEAD_ROW_RETENTION_DAYS", 7)
@@ -166,9 +213,25 @@ def _run_scheduled_cleanup_once() -> bool:
     try:
         if not should_run_cleanup(state_path, timezone.now(), retention_days):
             return False
-        cleanup_dead_rows(older_than_days=retention_days)
-        write_last_success(state_path, timezone.now())
-        return True
+
+        with ExitStack() as stack:
+            try:
+                stack.enter_context(
+                    file_lock(cleanup_lock_path(), timeout=0, poll=0.05)
+                )
+            except TimeoutError:
+                logger.info("Scheduled dead-row cleanup skipped: lock busy.")
+                return False
+
+            if not should_run_cleanup(state_path, timezone.now(), retention_days):
+                return False
+            summary = cleanup_dead_rows(
+                older_than_days=retention_days, _lock_held=True
+            )
+            if summary.get("skipped"):
+                return False
+            write_last_success(state_path, timezone.now())
+            return True
     finally:
         close_old_connections()
 
@@ -190,7 +253,15 @@ def _dead_row_cleanup_loop():
 
 
 def start_dead_row_cleanup_thread():
-    """Start the daemon cleanup thread at most once per process (if allowed)."""
+    """Start the daemon cleanup thread at most once per process (if allowed).
+
+    Intended for development and single-process deployments. For multi-worker
+    production (gunicorn/waitress with several workers), prefer an external
+    scheduler (cron / systemd timer / Windows Task Scheduler) running
+    ``python manage.py cleanup_dead_rows`` every 7 days with
+    ``DEAD_ROW_CLEANUP_AUTOSTART=0``. Even if left enabled on several workers,
+    the interprocess file lock and JSON state file keep concurrent runs safe.
+    """
     global _CLEANUP_THREAD_STARTED
     if not _should_autostart_cleanup_thread():
         return None

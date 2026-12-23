@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.utils import timezone
 from .models import MasterCRDatabase, SelectedDateTable, FlagTable
 from django.db.models import F
 from .exceptions import (
@@ -174,7 +175,9 @@ def sync_selected_date_to_master(selected_date_obj, user=None):
                     is_active=True
                 )
                 # Mark old as inactive
-                MasterCRDatabase.objects.filter(pk=master_obj.pk).update(is_active=False)
+                MasterCRDatabase.objects.using("default").filter(pk=master_obj.pk).update(
+                    is_active=False, updated_at=timezone.now()
+                )
                 
                 # Create new version
                 new_master = MasterCRDatabase(
@@ -474,7 +477,9 @@ def revert_cr_to_version(cr_no, version_number):
                 )
             
             # Mark current as inactive
-            MasterCRDatabase.objects.filter(pk=current.pk).update(is_active=False)
+            MasterCRDatabase.objects.using("default").filter(pk=current.pk).update(
+                is_active=False, updated_at=timezone.now()
+            )
             
             # Create new version with old_version data
             exclude_fields = {'id', 'pk', 'is_active', 'version', 'parent_reference'}

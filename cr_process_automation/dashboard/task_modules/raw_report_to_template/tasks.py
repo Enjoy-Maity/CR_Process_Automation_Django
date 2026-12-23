@@ -372,7 +372,9 @@ def sync_cr_databases(planning_workbook_df: DataFrame, logs: List[AnyStr], runti
 
                     if active_master:
                         # 1. Deactivate old records on master database
-                        MasterCRDatabase.objects.using('default').filter(pk=active_master.pk).update(is_active=False)
+                        MasterCRDatabase.objects.using('default').filter(pk=active_master.pk).update(
+                            is_active=False, updated_at=timezone.now()
+                        )
                         if active_status:
                             CRWiseStatus.objects.using('default').filter(pk=active_status.pk).update(is_active=False)
 

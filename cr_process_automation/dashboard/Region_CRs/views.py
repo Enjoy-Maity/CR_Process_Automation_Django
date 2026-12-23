@@ -907,7 +907,7 @@ def save_region_cr_details(request):
                 deactivated = (
                     MasterCRDatabase.objects.using(DB_MASTER)
                     .filter(pk=active_obj.pk, is_active=True)
-                    .update(is_active=False)
+                    .update(is_active=False, updated_at=timezone.now())
                 )
                 if deactivated != 1:
                     errors.append({

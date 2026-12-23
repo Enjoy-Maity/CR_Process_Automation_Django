@@ -13,19 +13,25 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from cr_process_automation.routers import CoWRouter
+from dashboard import services
 from dashboard.apps import (
+    _cow_timestamps_migration_applied,
     _run_scheduled_cleanup_once,
     _should_autostart_cleanup_thread,
     should_run_cleanup,
     start_dead_row_cleanup_thread,
 )
 from dashboard.models import MasterCRDatabase, SelectedDateTable
+from dashboard.utils.cow_helpers import deactivate_record
 from dashboard.utils.dead_row_cleanup import (
     cleanup_dead_rows,
+    cleanup_lock_path,
     default_state_path,
     read_last_success,
     write_last_success,
 )
+from dashboard.utils.file_locks import file_lock
 
 
 class DeadRowCleanupTests(TestCase):
@@ -35,18 +41,17 @@ class DeadRowCleanupTests(TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.logs_dir = Path(self.tmp.name)
         self.state_path = self.logs_dir / "dead_row_cleanup_state.json"
-        self._override = override_settings(LOGS_DIR=self.logs_dir)
-        self._override.enable()
-        self.addCleanup(self._override.disable)
+        self.enterContext(override_settings(LOGS_DIR=self.logs_dir))
+        # Never run real sqlite backup threads against repo DB files in tests.
+        self.replica_sync_mock = self.enterContext(
+            mock.patch("dashboard.signals.async_sync_master_to_replica")
+        )
+        self.enterContext(
+            mock.patch("dashboard.utils.cow_helpers.async_sync_master_to_replica")
+        )
 
     def _seed(self, model, specs):
-        """Insert rows without CoW save hooks, then set exact flags/timestamps.
-
-        Each spec supports: cr_no, version (default 1), is_active (default True),
-        age_days (default 0, for both created_at and updated_at), and optional
-        created_at / updated_at / parent_reference_id overrides.
-        Returns PKs in the same order as ``specs``.
-        """
+        """Bulk insert rows, then set exact flags/timestamps via .update()."""
         now = timezone.now()
         instances = []
         meta = []
@@ -66,8 +71,7 @@ class DeadRowCleanupTests(TestCase):
                 model(
                     sno=sno,
                     cr_no=spec["cr_no"],
-                    # Insert inactive first to avoid partial unique conflicts.
-                    is_active=False,
+                    is_active=False,  # insert inactive first (partial unique ok)
                     version=spec.get("version", 1),
                     parent_reference_id=spec.get("parent_reference_id"),
                 )
@@ -88,13 +92,34 @@ class DeadRowCleanupTests(TestCase):
         return [pk_by_sno[sno] for sno in spec_snos]
 
     def test_old_inactive_rows_deleted_and_active_kept(self):
-        m1, m2, m3, m_active, m_solo, m_solo_active = self._seed(
+        # Mix real CoW .save() rows with backdated rows.
+        cow_obj = MasterCRDatabase(cr_no="M-OLD", priority="low")
+        cow_obj.save()
+        for prio in ("medium", "high"):
+            cow_obj.priority = prio
+            cow_obj.save()
+        cow_versions = list(
+            MasterCRDatabase.objects.using("default")
+            .filter(cr_no="M-OLD")
+            .order_by("version")
+        )
+        self.assertEqual(len(cow_versions), 3)
+        self.assertEqual(
+            [v.is_active for v in cow_versions], [False, False, True]
+        )
+        # Backdate the inactive versions so both are old dead candidates.
+        MasterCRDatabase.objects.using("default").filter(
+            pk=cow_versions[0].pk
+        ).update(created_at=timezone.now() - timedelta(days=30),
+                 updated_at=timezone.now() - timedelta(days=30))
+        MasterCRDatabase.objects.using("default").filter(
+            pk=cow_versions[1].pk
+        ).update(created_at=timezone.now() - timedelta(days=20),
+                 updated_at=timezone.now() - timedelta(days=20))
+
+        m_solo, m_solo_active = self._seed(
             MasterCRDatabase,
             [
-                {"cr_no": "M-OLD", "version": 1, "is_active": False, "age_days": 30},
-                {"cr_no": "M-OLD", "version": 2, "is_active": False, "age_days": 20},
-                {"cr_no": "M-OLD", "version": 3, "is_active": False, "age_days": 15},
-                {"cr_no": "M-OLD", "version": 4, "is_active": True, "age_days": 15},
                 {"cr_no": "M-ONLY", "version": 1, "is_active": False, "age_days": 40},
                 {"cr_no": "M-ONLY", "version": 2, "is_active": True, "age_days": 40},
             ],
@@ -115,9 +140,12 @@ class DeadRowCleanupTests(TestCase):
             .filter(cr_no__in=["M-OLD", "M-ONLY"])
             .values_list("pk", flat=True)
         )
-        self.assertNotIn(m1, remaining_m)
-        self.assertNotIn(m2, remaining_m)
-        self.assertTrue({m3, m_active, m_solo, m_solo_active}.issubset(remaining_m))
+        # v2 (latest inactive for M-OLD) survives; active v3 and M-ONLY survive.
+        self.assertEqual(
+            remaining_m,
+            {cow_versions[1].pk, cow_versions[2].pk, m_solo, m_solo_active},
+        )
+        self.assertNotIn(cow_versions[0].pk, remaining_m)
 
         remaining_s = set(
             SelectedDateTable.objects.using("default")
@@ -128,8 +156,8 @@ class DeadRowCleanupTests(TestCase):
         self.assertNotIn(s1, remaining_s)
 
         m_stats = summary["models"]["MasterCRDatabase"]
-        self.assertEqual(m_stats["scanned"], 4)
-        self.assertEqual(m_stats["deleted"], 2)
+        self.assertEqual(m_stats["scanned"], 3)
+        self.assertEqual(m_stats["deleted"], 1)
         self.assertEqual(m_stats["kept"], 2)
         s_stats = summary["models"]["SelectedDateTable"]
         self.assertEqual(s_stats["scanned"], 2)
@@ -219,39 +247,95 @@ class DeadRowCleanupTests(TestCase):
             self.assertIn(token, text)
         self.assertFalse(default_state_path().exists())
 
-    def test_batch_size_respected(self):
-        pks = self._seed(
-            MasterCRDatabase,
-            [
-                {
-                    "cr_no": "M-BATCH",
-                    "version": i + 1,
-                    "is_active": False,
-                    "age_days": 30,
-                }
-                for i in range(8)
-            ],
-        )
-        # 8 candidates, latest inactive (v8) protected -> 7 eligible, batch_size=2
-        # -> DELETE batches of [2, 2, 2, 1] = exactly 4 DELETE statements.
-        with CaptureQueriesContext(connections["default"]) as ctx:
-            summary = cleanup_dead_rows(
-                older_than_days=7, batch_size=2, keep_latest_inactive=True
-            )
+        direct = cleanup_dead_rows(dry_run=True)
+        self.assertEqual(direct["deleted"], 0)
+        self.assertEqual(direct["would_delete"], 2)
+        self.assertEqual(direct["models"]["MasterCRDatabase"]["deleted"], 0)
 
-        deletes = [
-            q["sql"]
-            for q in ctx.captured_queries
-            if q["sql"].lstrip().upper().startswith("DELETE")
-        ]
-        self.assertEqual(len(deletes), 4)
-        self.assertEqual(summary["models"]["MasterCRDatabase"]["deleted"], 7)
+    def test_interleaved_groups_and_batch_boundaries_terminate(self):
+        # Interleave cr_no groups across PKs so groups straddle batch boundaries.
+        # Version 4 rows will be the latest inactive for each group (protected).
+        specs = []
+        latest_inactive_pks_per_group = {}
+        for version in (1, 2, 3, 4):
+            for group in range(6):
+                cr_no = f"M-B{group}"
+                specs.append(
+                    {
+                        "cr_no": cr_no,
+                        "version": version,
+                        "is_active": False,
+                        "age_days": 30,
+                    }
+                )
+        inserted_pks = self._seed(MasterCRDatabase, specs)
+        # Map back by index: row index = (version-1)*6 + group
+        for group in range(6):
+            latest_inactive_pks_per_group[f"M-B{group}"] = inserted_pks[
+                3 * 6 + group
+            ]
+        active_pks = set(
+            self._seed(
+                MasterCRDatabase,
+                [
+                    {
+                        "cr_no": f"M-B{group}",
+                        "version": 5,
+                        "is_active": True,
+                        "age_days": 1,
+                    }
+                    for group in range(6)
+                ],
+            )
+        )
+        all_inserted = set(inserted_pks) | active_pks
+
+        # batch_size=5 cuts across 4-row groups.
+        summary = cleanup_dead_rows(
+            older_than_days=7, batch_size=5, keep_latest_inactive=True
+        )
         remaining = set(
             MasterCRDatabase.objects.using("default")
-            .filter(pk__in=pks)
+            .filter(pk__in=all_inserted)
             .values_list("pk", flat=True)
         )
-        self.assertEqual(remaining, {pks[-1]})
+        expected_survivors = (
+            set(latest_inactive_pks_per_group.values()) | active_pks
+        )
+        self.assertEqual(remaining, expected_survivors)
+        self.assertEqual(summary["deleted"], 18)
+        self.assertEqual(summary["scanned"], 24)
+        self.assertEqual(summary["kept"], 6)
+
+        # With keep_latest_inactive=False, only active rows survive.
+        summary2 = cleanup_dead_rows(
+            older_than_days=7, batch_size=4, keep_latest_inactive=False
+        )
+        remaining2 = set(
+            MasterCRDatabase.objects.using("default")
+            .filter(pk__in=all_inserted)
+            .values_list("pk", flat=True)
+        )
+        self.assertEqual(remaining2, active_pks)
+        self.assertEqual(summary2["deleted"], 6)
+
+    def test_version_tie_breaks_by_higher_pk(self):
+        v1, tie_low, tie_high = self._seed(
+            MasterCRDatabase,
+            [
+                {"cr_no": "M-TIE", "version": 1, "is_active": False, "age_days": 40},
+                {"cr_no": "M-TIE", "version": 2, "is_active": False, "age_days": 30},
+                {"cr_no": "M-TIE", "version": 2, "is_active": False, "age_days": 20},
+            ],
+        )
+        self.assertLess(tie_low, tie_high)
+        cleanup_dead_rows(older_than_days=7, keep_latest_inactive=True)
+        remaining = set(
+            MasterCRDatabase.objects.using("default")
+            .filter(pk__in=[v1, tie_low, tie_high])
+            .values_list("pk", flat=True)
+        )
+        self.assertEqual(remaining, {tie_high})
 
     def test_rows_younger_than_threshold_kept(self):
         now = timezone.now()
@@ -285,9 +369,106 @@ class DeadRowCleanupTests(TestCase):
             .filter(pk__in=[young, old, active_young])
             .values_list("pk", flat=True)
         )
-        # updated_at (age since last update / deactivation), not created_at, governs age.
         self.assertEqual(remaining, {young, active_young})
         self.assertEqual(summary["models"]["MasterCRDatabase"]["deleted"], 1)
+
+    def test_manual_deactivation_starts_seven_day_grace_period(self):
+        now = timezone.now()
+        old_dead_pks = self._seed(
+            MasterCRDatabase,
+            [
+                {"cr_no": "M-DEADOLD", "version": 1, "is_active": False, "age_days": 30},
+                {"cr_no": "M-DEADOLD", "version": 2, "is_active": False, "age_days": 20},
+            ],
+        )
+        # Part A: manual deactivation via deactivate_record on MasterCRDatabase.
+        active_obj = MasterCRDatabase(cr_no="M-MANUAL", priority="low")
+        active_obj.save()  # real CoW save path (active)
+        MasterCRDatabase.objects.using("default").filter(pk=active_obj.pk).update(
+            created_at=now - timedelta(days=60),
+            updated_at=now - timedelta(days=60),
+        )
+        before = timezone.now()
+        updated = deactivate_record(
+            MasterCRDatabase.objects.using("default").filter(pk=active_obj.pk)
+        )
+        self.assertEqual(updated, 1)
+        manual_row = MasterCRDatabase.objects.using("default").get(pk=active_obj.pk)
+        self.assertFalse(manual_row.is_active)
+        self.assertGreaterEqual(manual_row.updated_at, before - timedelta(seconds=1))
+
+        # Part B: manual deactivation via deactivate_record on SelectedDateTable.
+        s_old = self._seed(
+            SelectedDateTable,
+            [
+                {"cr_no": "S-MANUAL", "version": 1, "is_active": True, "age_days": 60}
+            ],
+        )[0]
+        deactivate_record(
+            SelectedDateTable.objects.using("default").filter(pk=s_old)
+        )
+
+        # Cleanup with keep_latest_inactive=False isolates the age rule: only
+        # genuinely old dead rows (old_dead_pks) should be purged; both freshly
+        # deactivated rows must survive their 7-day grace period.
+        summary = cleanup_dead_rows(older_than_days=7, keep_latest_inactive=False)
+        self.assertTrue(
+            MasterCRDatabase.objects.using("default")
+            .filter(pk=active_obj.pk, is_active=False)
+            .exists()
+        )
+        self.assertTrue(
+            SelectedDateTable.objects.using("default")
+            .filter(pk=s_old, is_active=False)
+            .exists()
+        )
+        # v1 of M-DEADOLD had no newer inactive at that age; now latest inactive
+        # M-DEADOLD v2 is kept only when keep_latest_inactive=True, so with False
+        # both old_dead_pks rows were eligible & deleted.
+        self.assertFalse(
+            MasterCRDatabase.objects.using("default")
+            .filter(pk__in=old_dead_pks)
+            .exists()
+        )
+        self.assertEqual(summary["models"]["MasterCRDatabase"]["deleted"], 2)
+        self.assertEqual(summary["models"]["SelectedDateTable"]["deleted"], 0)
+
+    def test_revert_deactivation_also_stamps_updated_at(self):
+        now = timezone.now()
+        obj = MasterCRDatabase(cr_no="M-REV", priority="p1")
+        obj.save()
+        v1_pk = obj.pk
+        obj.priority = "p2"
+        obj.save()
+        active_row = MasterCRDatabase.objects.using("default").filter(
+            cr_no="M-REV", is_active=True
+        ).first()
+        v2_pk = active_row.pk
+        # Both rows look old (60 days) before revert deactivates current active.
+        MasterCRDatabase.objects.using("default").filter(pk=v1_pk).update(
+            created_at=now - timedelta(days=60),
+            updated_at=now - timedelta(days=60),
+        )
+        MasterCRDatabase.objects.using("default").filter(pk=v2_pk).update(
+            created_at=now - timedelta(days=60),
+            updated_at=now - timedelta(days=60),
+        )
+
+        # Router reads normally point to 'replica' (an unmigrated :memory: DB in
+        # tests); pin router reads to default for this service call.
+        with mock.patch.object(CoWRouter, "db_for_read", return_value="default"):
+            result = services.revert_cr_to_version("M-REV", 1)
+        self.assertTrue(result["success"])
+
+        cleanup_dead_rows(older_than_days=7, keep_latest_inactive=False)
+        # v2 was active for 60 days but only deactivated during revert -> kept.
+        self.assertTrue(
+            MasterCRDatabase.objects.using("default").filter(pk=v2_pk).exists()
+        )
+        # v1 (60-day-old inactive) was deleted.
+        self.assertFalse(
+            MasterCRDatabase.objects.using("default").filter(pk=v1_pk).exists()
+        )
 
     def test_no_op_when_nothing_qualifies(self):
         pks = self._seed(
@@ -366,12 +547,10 @@ class DeadRowCleanupTests(TestCase):
         self.assertTrue(new_row.is_active)
         self.assertFalse(old_row.is_active)
         self.assertEqual(new_row.parent_reference_id, old_pk)
-        # New version gets fresh timestamps; old row's updated_at marks deactivation.
         self.assertGreater(new_row.created_at, now - timedelta(minutes=1))
         self.assertGreater(old_row.updated_at, now - timedelta(minutes=1))
         self.assertLess(old_row.created_at, now - timedelta(days=29))
 
-        # Just-deactivated row is younger than 7 days by updated_at -> not deleted.
         cleanup_dead_rows(older_than_days=7)
         self.assertTrue(
             MasterCRDatabase.objects.using("default").filter(pk=old_pk).exists()
@@ -380,29 +559,80 @@ class DeadRowCleanupTests(TestCase):
             MasterCRDatabase.objects.using("default").filter(pk=new_row.pk).exists()
         )
 
+    def test_skip_cow_master_save_uses_default_alias(self):
+        obj = MasterCRDatabase(cr_no="M-SKIP", priority="x")
+        obj.save(skip_cow=True)
+        self.assertEqual(obj._state.db, "default")
+        self.assertTrue(
+            MasterCRDatabase.objects.using("default").filter(pk=obj.pk).exists()
+        )
+
+    def test_zero_queries_hit_replica_alias(self):
+        self._seed(
+            MasterCRDatabase,
+            [
+                {"cr_no": "M-DB", "version": 1, "is_active": False, "age_days": 30},
+                {"cr_no": "M-DB", "version": 2, "is_active": False, "age_days": 20},
+            ],
+        )
+        # The replica alias must never be opened or queried by the cleaner.
+        replica = connections["replica"]
+        with (
+            mock.patch.object(
+                replica, "ensure_connection",
+                side_effect=AssertionError("replica must not be used"),
+            ),
+            mock.patch.object(
+                replica, "cursor",
+                side_effect=AssertionError("replica cursor must not be called"),
+            ),
+        ):
+            summary = cleanup_dead_rows(older_than_days=7)
+            call_command("cleanup_dead_rows", stdout=io.StringIO())
+        self.assertEqual(summary["models"]["MasterCRDatabase"]["deleted"], 1)
+
     def test_should_run_cleanup_scheduling_logic(self):
         now = timezone.now()
-        # Never run before (missing file) -> due.
         self.assertTrue(should_run_cleanup(self.state_path, now, 7))
 
-        # Exactly 7 days ago and after 7 days -> due (>= retention_days).
-        write_last_success(self.state_path, now - timedelta(days=7))
+        self.assertTrue(write_last_success(self.state_path, now - timedelta(days=7)))
         self.assertTrue(should_run_cleanup(self.state_path, now, 7))
         write_last_success(self.state_path, now - timedelta(days=8))
         self.assertTrue(should_run_cleanup(self.state_path, now, 7))
 
-        # Before 7 days -> not due.
         write_last_success(self.state_path, now - timedelta(days=6, hours=23))
         self.assertFalse(should_run_cleanup(self.state_path, now, 7))
         write_last_success(self.state_path, now - timedelta(days=1))
         self.assertFalse(should_run_cleanup(self.state_path, now, 7))
         self.assertTrue(should_run_cleanup(self.state_path, now, 1))
 
-        # Naive datetime input never raises when stored value is aware.
-        self.assertIsInstance(should_run_cleanup(self.state_path, now.replace(tzinfo=None), 7), bool)
+        self.assertIsInstance(
+            should_run_cleanup(self.state_path, now.replace(tzinfo=None), 7), bool
+        )
 
-        # Corrupt JSON treated as never run (due), never raises.
         self.state_path.write_text("{not valid json", encoding="utf-8")
+        self.assertTrue(should_run_cleanup(self.state_path, now, 7))
+
+    def test_state_write_failure_keeps_old_state_and_is_atomic(self):
+        now = timezone.now()
+        self.assertTrue(write_last_success(self.state_path, now - timedelta(days=30)))
+        original = self.state_path.read_text(encoding="utf-8")
+
+        with (
+            mock.patch(
+                "dashboard.utils.dead_row_cleanup.os.replace",
+                side_effect=PermissionError("locked by another process"),
+            ) as replace_mock,
+            mock.patch("dashboard.utils.dead_row_cleanup.time.sleep"),
+        ):
+            ok = write_last_success(self.state_path, now)
+
+        self.assertFalse(ok)
+        self.assertTrue(replace_mock.called)
+        # Old state untouched, and no temp files left behind.
+        self.assertEqual(self.state_path.read_text(encoding="utf-8"), original)
+        self.assertEqual(list(self.logs_dir.glob("*.tmp")), [])
+        # The failed write kept the 30-day-old timestamp, so a run is still due.
         self.assertTrue(should_run_cleanup(self.state_path, now, 7))
 
     def test_command_output_summary_and_state_file(self):
@@ -432,14 +662,15 @@ class DeadRowCleanupTests(TestCase):
 
         self.assertTrue(self.state_path.exists())
         self.assertEqual(
-            json.loads(self.state_path.read_text(encoding="utf-8")).keys(),
+            set(json.loads(self.state_path.read_text(encoding="utf-8")).keys()),
             {"last_success_at"},
         )
         self.assertIsNotNone(read_last_success(self.state_path))
-        # Recent successful run means scheduled cleanup is no longer due.
         self.assertFalse(should_run_cleanup(self.state_path, timezone.now(), 7))
 
-    def test_scheduled_run_once_respects_state_and_creates_dirs(self):
+    def test_scheduled_run_once_respects_migration_state_and_dirs(self):
+        self.assertTrue(_cow_timestamps_migration_applied())
+
         nested_logs = self.logs_dir / "nested" / "logs"
         with override_settings(LOGS_DIR=nested_logs), mock.patch.dict(
             "os.environ", {"DEAD_ROW_RETENTION_DAYS": "7"}
@@ -451,6 +682,21 @@ class DeadRowCleanupTests(TestCase):
                     {"cr_no": "M-SCHED", "version": 2, "is_active": False, "age_days": 20},
                 ],
             )
+
+            # Migration not recorded yet -> skip without touching rows or state.
+            with mock.patch(
+                "dashboard.apps._cow_timestamps_migration_applied",
+                return_value=False,
+            ):
+                self.assertFalse(_run_scheduled_cleanup_once())
+            self.assertTrue(
+                MasterCRDatabase.objects.using("default").filter(pk=pks[0]).exists()
+            )
+            self.assertFalse(
+                (nested_logs / "dead_row_cleanup_state.json").exists()
+            )
+
+            # Due + migration applied -> runs and records state.
             self.assertTrue(_run_scheduled_cleanup_once())
             self.assertTrue((nested_logs / "dead_row_cleanup_state.json").exists())
             self.assertFalse(
@@ -459,8 +705,37 @@ class DeadRowCleanupTests(TestCase):
             self.assertTrue(
                 MasterCRDatabase.objects.using("default").filter(pk=pks[1]).exists()
             )
-            # Second immediate check is not due because last success < 7 days ago.
+            # Second immediate check is not due (and would skip even inside lock).
             self.assertFalse(_run_scheduled_cleanup_once())
+
+    def test_busy_interprocess_lock_skips_cleanup_and_scheduled_run(self):
+        pks = self._seed(
+            MasterCRDatabase,
+            [
+                {"cr_no": "M-LOCK", "version": 1, "is_active": False, "age_days": 30},
+                {"cr_no": "M-LOCK", "version": 2, "is_active": False, "age_days": 20},
+            ],
+        )
+        with file_lock(cleanup_lock_path(), timeout=1):
+            summary = cleanup_dead_rows(older_than_days=7)
+            self.assertTrue(summary["skipped"])
+            self.assertEqual(summary["deleted"], 0)
+
+            out = io.StringIO()
+            call_command("cleanup_dead_rows", stdout=out)
+            self.assertIn("Skipped", out.getvalue())
+
+            self.assertFalse(_run_scheduled_cleanup_once())
+            self.assertFalse(default_state_path().exists())
+
+        self.assertEqual(
+            MasterCRDatabase.objects.using("default").filter(pk__in=pks).count(), 2
+        )
+
+        # Lock released -> cleanup proceeds normally.
+        after = cleanup_dead_rows(older_than_days=7)
+        self.assertFalse(after["skipped"])
+        self.assertEqual(after["models"]["MasterCRDatabase"]["deleted"], 1)
 
     def test_start_thread_once_per_process_guard(self):
         fake_thread = mock.MagicMock()
@@ -496,12 +771,47 @@ class AutostartGuardTests(SimpleTestCase):
                 ["manage.py", "test", "dashboard.tests"], {}
             )
         )
+        for launcher in (
+            "pytest",
+            "py.test",
+            "/usr/local/bin/py.test",
+            "/usr/local/bin/pytest.exe",
+            "/usr/local/bin/py.test.exe",
+        ):
+            self.assertFalse(
+                _should_autostart_cleanup_thread([launcher, "dashboard"], {})
+            )
         self.assertFalse(
-            _should_autostart_cleanup_thread(["pytest", "dashboard"], {})
+            _should_autostart_cleanup_thread(
+                ["/venv/lib/python3.14/site-packages/pytest/__main__.py", "dashboard"],
+                {},
+            )
+        )
+
+    def test_python_dash_m_server_modules_and_django_module(self):
+        self.assertTrue(
+            _should_autostart_cleanup_thread(
+                ["/venv/lib/python3.14/site-packages/waitress/__main__.py", "--listen=127.0.0.1:8080", "wsgi:app"],
+                {},
+            )
+        )
+        self.assertTrue(
+            _should_autostart_cleanup_thread(
+                ["/venv/lib/python3.14/site-packages/gunicorn/__main__.py", "wsgi:app"],
+                {},
+            )
+        )
+        # `python -m django ...` still follows management-command rules.
+        django_main = "/venv/lib/python3.14/site-packages/django/__main__.py"
+        self.assertFalse(_should_autostart_cleanup_thread([django_main, "migrate"], {}))
+        self.assertFalse(_should_autostart_cleanup_thread([django_main, "test"], {}))
+        self.assertTrue(
+            _should_autostart_cleanup_thread(
+                [django_main, "runserver"], {"RUN_MAIN": "true"}
+            )
         )
 
     def test_runserver_autoreload_and_one_off_commands(self):
-        # Child (RUN_MAIN=true) starts; reloader parent does not.
         self.assertTrue(
             _should_autostart_cleanup_thread(
                 ["manage.py", "runserver"], {"RUN_MAIN": "true"}
@@ -515,18 +825,18 @@ class AutostartGuardTests(SimpleTestCase):
         self.assertFalse(
             _should_autostart_cleanup_thread(["manage.py", "runserver"], {})
         )
-        # Explicit --noreload runs a single server process.
         self.assertTrue(
             _should_autostart_cleanup_thread(
                 ["manage.py", "runserver", "--noreload"], {}
             )
         )
-        # Schema / shell / ad-hoc commands never spawn the daemon.
         for sub in ("migrate", "makemigrations", "shell", "cleanup_dead_rows", "check"):
             self.assertFalse(
                 _should_autostart_cleanup_thread(["manage.py", sub], {})
             )
-        # Production WSGI / waitress entrypoint defaults to enabled.
+        self.assertFalse(
+            _should_autostart_cleanup_thread(["django-admin", "migrate"], {})
+        )
         self.assertTrue(_should_autostart_cleanup_thread(["wsgi.py"], {}))
         self.assertTrue(
             _should_autostart_cleanup_thread(

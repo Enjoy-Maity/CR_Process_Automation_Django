@@ -6,6 +6,11 @@ Usage:
     python manage.py cleanup_dead_rows --dry-run                # preview only
     python manage.py cleanup_dead_rows --older-than-days 14 --batch-size 200
     python manage.py cleanup_dead_rows --no-keep-latest-inactive
+
+Production note: in multi-worker deployments prefer an external scheduler
+(cron, systemd timer, Windows Task Scheduler) invoking this command every 7
+days (and set DEAD_ROW_CLEANUP_AUTOSTART=0). Non-blocking interprocess locking
+and the JSON state file keep concurrent runs safe either way.
 """
 
 import argparse
@@ -86,6 +91,14 @@ class Command(BaseCommand):
             )
         except ValueError as exc:
             raise CommandError(str(exc)) from exc
+
+        if summary.get("skipped"):
+            self.stdout.write(
+                self.style.WARNING(
+                    "Skipped: another cleanup process holds the dead-row lock."
+                )
+            )
+            return
 
         for model_stats in summary["models"].values():
             self.stdout.write(format_model_summary(model_stats))

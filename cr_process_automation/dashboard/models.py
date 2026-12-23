@@ -282,6 +282,7 @@ class MasterCRDatabase(CoWModel):
 
     def save(self, *args, skip_cow=False, **kwargs):
         if skip_cow:
+            kwargs.setdefault("using", "default")
             super().save(*args, **kwargs)
             return
 
