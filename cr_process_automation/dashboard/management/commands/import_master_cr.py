@@ -3,6 +3,7 @@ import os
 import pandas as pd
 from django.core.management.base import BaseCommand
 from django.conf import settings
+from django.utils import timezone
 from dashboard.models import MasterCRDatabase
 
 
@@ -177,7 +178,9 @@ class Command(BaseCommand):
                     # Only execute the CoW insertion if data has actually been modified
                     if changed:
                         # 1. Deactivate the old record (bypassing save() to prevent recursion)
-                        MasterCRDatabase.objects.filter(pk=active_record.pk).update(is_active=False)
+                        MasterCRDatabase.objects.filter(pk=active_record.pk).update(
+                            is_active=False, updated_at=timezone.now()
+                        )
                         
                         # 2. Insert the new CoW version
                         MasterCRDatabase.objects.create(
