@@ -82,6 +82,7 @@
     }
     .ta-page .live-indicator.is-live::before { background: var(--success); }
     .ta-page .live-indicator.is-polling::before { background: var(--warning); }
+    .ta-page .ta-remote-hint { color: var(--warning); font-weight: 600; }
 
     .ta-page .table-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); }
     .ta-page .data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -190,6 +191,7 @@
     <div class="ta-status-bar">
         <span id="availability-live-indicator" class="live-indicator" data-mode="live" role="status">Live updates</span>
         <span id="availability-save-status" aria-live="polite"></span>
+        <span id="availability-remote-hint" class="ta-remote-hint" role="status" hidden></span>
     </div>
 
     <div class="table-scroll">

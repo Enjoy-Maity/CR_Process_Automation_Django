@@ -7,6 +7,7 @@ to Admin/Validator through the shared navigation registry
 
 import json
 import logging
+import re
 from datetime import date, timedelta
 
 from asgiref.sync import async_to_sync
@@ -23,14 +24,19 @@ from dashboard.models import TeamAvailability, UserManagement
 
 logger = logging.getLogger(__name__)
 
-# Analysis range key -> number of days before today for the window start.
+# Analysis range key -> exact number of inclusive calendar days in the window.
 ANALYSIS_RANGE_DAYS = {
-    "day": 0,
+    "day": 1,
     "1m": 30,
     "3m": 90,
     "6m": 180,
     "1y": 365,
 }
+
+DAY_FORMAT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+MAX_BIGINT = 9223372036854775807  # 2**63 - 1 (PostgreSQL bigint / Django BigAutoField)
+MAX_FUTURE_DAYS = 1
+MAX_PAST_DAYS = 5 * 365
 
 
 def _page_context(request, selected_option):
@@ -46,7 +52,7 @@ def _page_context(request, selected_option):
 
 def _parse_requested_date(request, default_day):
     raw = (request.GET.get("date") or "").strip()
-    if raw:
+    if raw and DAY_FORMAT_RE.fullmatch(raw):
         try:
             return date.fromisoformat(raw)
         except ValueError:
@@ -54,21 +60,24 @@ def _parse_requested_date(request, default_day):
     return default_day
 
 
-def _broadcast_availability(day_iso, entries, username):
+def _broadcast_availability(day_iso, entries, username, client_nonce=None):
     """Broadcast an availability update to the date's channel group.
 
     Always invoked after the database transaction has exited/committed so a
     rolled-back write can never be announced and slow channel I/O never holds
     a transaction open. Broadcast failures are logged, never raised.
     """
+    broadcast_payload = {
+        "date": day_iso,
+        "entries": entries,
+        "updated_by": username,
+        "at": timezone.now().isoformat(),
+    }
+    if client_nonce:
+        broadcast_payload["client_nonce"] = client_nonce
     message = {
         "type": "availability.update",
-        "payload": {
-            "date": day_iso,
-            "entries": entries,
-            "updated_by": username,
-            "at": timezone.now().isoformat(),
-        },
+        "payload": broadcast_payload,
     }
     try:
         layer = get_channel_layer()
@@ -175,12 +184,36 @@ def team_availability_bulk_update(request):
         return JsonResponse({"error": "JSON body must be an object"}, status=400)
 
     raw_date = payload.get("date")
-    if not isinstance(raw_date, str) or not raw_date.strip():
-        return JsonResponse({"error": "A valid date (YYYY-MM-DD) is required"}, status=400)
+    clean_raw_date = raw_date.strip() if isinstance(raw_date, str) else ""
+    if not clean_raw_date or not DAY_FORMAT_RE.fullmatch(clean_raw_date):
+        return JsonResponse({"error": "date must be YYYY-MM-DD"}, status=400)
     try:
-        day = date.fromisoformat(raw_date.strip())
+        day = date.fromisoformat(clean_raw_date)
     except ValueError:
         return JsonResponse({"error": f"Invalid date: {raw_date!r}"}, status=400)
+
+    today = timezone.localdate()
+    if day > today + timedelta(days=MAX_FUTURE_DAYS) or day < today - timedelta(
+        days=MAX_PAST_DAYS
+    ):
+        return JsonResponse(
+            {
+                "error": (
+                    "date is outside the allowed window (at most 1 day in the "
+                    "future or 5 years in the past)"
+                )
+            },
+            status=400,
+        )
+
+    client_nonce = payload.get("client_nonce")
+    if client_nonce is not None and (
+        not isinstance(client_nonce, str) or len(client_nonce) > 128
+    ):
+        return JsonResponse(
+            {"error": "client_nonce must be a string of at most 128 characters"},
+            status=400,
+        )
 
     entries = payload.get("entries")
     if not isinstance(entries, list) or not entries:
@@ -202,9 +235,15 @@ def team_availability_bulk_update(request):
             return JsonResponse({"error": f"Invalid user_id: {raw_uid!r}"}, status=400)
         if isinstance(raw_uid, int):
             uid = raw_uid
-        elif isinstance(raw_uid, str) and raw_uid.strip().isdigit():
-            uid = int(raw_uid.strip())
+        elif isinstance(raw_uid, str):
+            stripped_uid = raw_uid.strip()
+            if not stripped_uid.isdigit() or len(stripped_uid) > 19:
+                return JsonResponse({"error": f"Invalid user_id: {raw_uid!r}"}, status=400)
+            uid = int(stripped_uid)
         else:
+            return JsonResponse({"error": f"Invalid user_id: {raw_uid!r}"}, status=400)
+
+        if uid <= 0 or uid > MAX_BIGINT:
             return JsonResponse({"error": f"Invalid user_id: {raw_uid!r}"}, status=400)
 
         status = item.get("status")
@@ -220,10 +259,10 @@ def team_availability_bulk_update(request):
             )
 
         note = item.get("note", "")
-        if note is None:
-            note = ""
-        elif not isinstance(note, str):
-            note = str(note)
+        if not isinstance(note, str):
+            return JsonResponse(
+                {"error": f"Note for user {uid} must be a string"}, status=400
+            )
         note = note.strip()
         if len(note) > 255:
             return JsonResponse(
@@ -245,6 +284,9 @@ def team_availability_bulk_update(request):
         )
 
     now = timezone.now()
+    # Deterministic ordering by primary key avoids ON CONFLICT deadlocks when
+    # two concurrent submissions update overlapping sets of users.
+    ordered_items = sorted(by_user.items(), key=lambda pair: pair[0])
     objs = [
         TeamAvailability(
             user_id=uid,
@@ -254,7 +296,7 @@ def team_availability_bulk_update(request):
             updated_by=request.user,
             updated_at=now,
         )
-        for uid, entry in by_user.items()
+        for uid, entry in ordered_items
     ]
 
     with transaction.atomic(using="default"):
@@ -266,15 +308,17 @@ def team_availability_bulk_update(request):
         )
 
     # Outside (after) the atomic block: committed data only, transaction closed.
-    clean_entries = list(by_user.values())
-    _broadcast_availability(day.isoformat(), clean_entries, request.user.username)
+    clean_entries = [entry for _, entry in ordered_items]
+    _broadcast_availability(
+        day.isoformat(), clean_entries, request.user.username, client_nonce
+    )
 
     return JsonResponse(
         {
             "date": day.isoformat(),
             "updated": len(objs),
             "statuses": {
-                str(uid): entry["status"] for uid, entry in by_user.items()
+                str(uid): entry["status"] for uid, entry in ordered_items
             },
         }
     )
@@ -301,7 +345,7 @@ def team_availability_analysis_data(request):
 
     today = timezone.localdate()
     end = today
-    start = today - timedelta(days=ANALYSIS_RANGE_DAYS[range_key])
+    start = today - timedelta(days=ANALYSIS_RANGE_DAYS[range_key] - 1)
     status_keys = [value for value, _ in TeamAvailability.STATUS_CHOICES]
 
     counts_by_user = {}

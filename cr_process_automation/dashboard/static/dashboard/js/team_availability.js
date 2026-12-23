@@ -2,11 +2,18 @@
  * Team Availability page behaviour:
  * - "All Available" sets every member's segmented control to Available locally.
  * - "Submit" posts all rows as JSON to the bulk-update endpoint (CSRF header),
- *   disabling the button while a request is in flight.
- * - Live updates: connects to ws(s)://<host>/ws/team/availability/<date>/ and
- *   applies updates from other users. Reconnects with exponential backoff; when
- *   WebSockets are unavailable (or fail, e.g. WSGI serving) falls back to polling
- *   the list endpoint every 5 seconds and shows a "Polling" indicator.
+ *   disabling the button while a request is in flight. Success is only reported
+ *   on an HTTP 200 JSON response with the expected contract (never on a login
+ *   redirect / HTML page after session expiry).
+ * - Dirty tracking: locally edited radios/notes are marked dirty per row+field
+ *   and are NEVER overwritten by WebSocket or polling updates until the user
+ *   saves successfully or reloads. Remote changes skipped because of dirty
+ *   inputs surface a "remote changes pending" hint.
+ * - Live updates: connects to ws(s)://<host>/ws/team/availability/<date>/.
+ *   Reconnects with exponential backoff (stops on close code 4403 forbidden);
+ *   falls back to polling every 5s while WS is down and shows "Polling".
+ *   Echo suppression uses a per-tab nonce so a second tab of the same user
+ *   still receives live updates.
  */
 (function () {
     "use strict";
@@ -15,6 +22,14 @@
     var INITIAL_RECONNECT_MS = 1000;
     var MAX_RECONNECT_MS = 30000;
     var MAX_TOASTS = 5;
+
+    function makeTabNonce() {
+        if (window.crypto && typeof window.crypto.randomUUID === "function") {
+            return window.crypto.randomUUID();
+        }
+        var rand = Math.random().toString(36).slice(2, 12);
+        return "tab-" + Date.now().toString(36) + "-" + rand;
+    }
 
     function csrfToken() {
         if (document.cookie) {
@@ -32,6 +47,13 @@
         return "";
     }
 
+    function isJsonResponse(resp) {
+        var contentType = resp.headers && typeof resp.headers.get === "function"
+            ? (resp.headers.get("Content-Type") || "")
+            : "";
+        return contentType.toLowerCase().indexOf("application/json") !== -1;
+    }
+
     function boot() {
         var root = document.getElementById("team-availability-root");
         if (!root) return;
@@ -41,12 +63,13 @@
         var submitBtn = document.getElementById("availability-submit-btn");
         var indicator = document.getElementById("availability-live-indicator");
         var saveStatus = document.getElementById("availability-save-status");
+        var remoteHint = document.getElementById("availability-remote-hint");
         var toastArea = document.getElementById("availability-toasts");
 
         var selectedDate = root.getAttribute("data-date") || "";
-        var currentUsername = root.getAttribute("data-current-username") || "";
         var bulkUrl = root.getAttribute("data-bulk-url") || "";
         var listUrl = root.getAttribute("data-list-url") || window.location.pathname;
+        var tabNonce = makeTabNonce();
 
         var ws = null;
         var wsConnected = false;
@@ -54,6 +77,9 @@
         var reconnectTimer = null;
         var pollTimer = null;
         var pollInFlight = false;
+        // Dirty state keyed by "<userId>:status" / "<userId>:note".
+        var dirtyFields = Object.create(null);
+        var remotePending = false;
 
         function rows() {
             if (!table) return [];
@@ -70,6 +96,51 @@
                 }
             }
             return null;
+        }
+
+        function dirtyKey(userId, field) {
+            return String(userId) + ":" + field;
+        }
+
+        function isDirty(userId, field) {
+            return !!dirtyFields[dirtyKey(userId, field)];
+        }
+
+        function markDirty(userId, field) {
+            dirtyFields[dirtyKey(userId, field)] = true;
+            updateRemoteHint();
+        }
+
+        function clearDirty() {
+            dirtyFields = Object.create(null);
+            remotePending = false;
+            updateRemoteHint();
+        }
+
+        function updateRemoteHint() {
+            if (!remoteHint) return;
+            if (remotePending) {
+                remoteHint.textContent = "Remote changes pending on rows you are editing - submit your changes or reload to see them.";
+                remoteHint.hidden = false;
+            } else {
+                remoteHint.textContent = "";
+                remoteHint.hidden = true;
+            }
+        }
+
+        function noteFieldState(target) {
+            if (!target || !target.classList) return null;
+            if (target.classList.contains("availability-status")) return "status";
+            if (target.classList.contains("availability-note")) return "note";
+            return null;
+        }
+
+        function onFieldEdited(event) {
+            var field = noteFieldState(event.target);
+            if (!field) return;
+            var row = event.target.closest ? event.target.closest("tr[data-user-id]") : null;
+            if (!row) return;
+            markDirty(row.getAttribute("data-user-id"), field);
         }
 
         function setRowStatus(row, status) {
@@ -89,14 +160,15 @@
             return select ? select.value : "Available";
         }
 
+        function getRowNote(row) {
+            var noteInput = row ? row.querySelector(".availability-note") : null;
+            return noteInput ? noteInput.value : "";
+        }
+
         function setRowNote(row, note) {
             if (!row || note === undefined || note === null) return;
             var noteInput = row.querySelector(".availability-note");
-            if (noteInput) noteInput.value = note;
-        }
-
-        function memberName(row) {
-            return row.getAttribute("data-user-name") || ("user #" + row.getAttribute("data-user-id"));
+            if (noteInput && noteInput.value !== note) noteInput.value = note;
         }
 
         function showToast(message, kind) {
@@ -122,27 +194,43 @@
             indicator.classList.toggle("is-polling", !live);
         }
 
-        function applyEntries(entries, skipFocusedNotes) {
+        // Applies incoming entries without ever touching dirty (unsaved) inputs.
+        function applyEntries(entries) {
             if (!Array.isArray(entries)) return;
+            var skippedDirty = false;
             entries.forEach(function (entry) {
                 if (!entry || entry.user_id === undefined) return;
                 var row = findRow(entry.user_id);
                 if (!row) return;
-                setRowStatus(row, entry.status);
-                if (skipFocusedNotes) {
-                    var noteInput = row.querySelector(".availability-note");
-                    if (noteInput && document.activeElement !== noteInput) {
-                        setRowNote(row, entry.note);
+                var uid = row.getAttribute("data-user-id");
+
+                if (isDirty(uid, "status")) {
+                    if (entry.status && getRowStatus(row) !== entry.status) {
+                        skippedDirty = true;
+                    }
+                } else {
+                    setRowStatus(row, entry.status);
+                }
+
+                if (isDirty(uid, "note")) {
+                    if (entry.note !== undefined && entry.note !== null &&
+                            getRowNote(row) !== entry.note) {
+                        skippedDirty = true;
                     }
                 } else {
                     setRowNote(row, entry.note);
                 }
             });
+            if (skippedDirty) {
+                remotePending = true;
+                updateRemoteHint();
+            }
         }
 
         function setAllAvailable() {
             rows().forEach(function (row) {
                 setRowStatus(row, "Available");
+                markDirty(row.getAttribute("data-user-id"), "status");
             });
             if (saveStatus) saveStatus.textContent = "All set to Available locally - click Submit to save.";
             showToast("All members marked Available (click Submit to save).", "info");
@@ -152,11 +240,10 @@
             if (!submitBtn || submitBtn.disabled) return;
             var selectedRows = rows();
             var entries = selectedRows.map(function (row) {
-                var noteInput = row.querySelector(".availability-note");
                 return {
                     user_id: parseInt(row.getAttribute("data-user-id"), 10),
                     status: getRowStatus(row),
-                    note: noteInput ? noteInput.value : ""
+                    note: getRowNote(row)
                 };
             });
 
@@ -172,24 +259,58 @@
 
             fetch(bulkUrl, {
                 method: "POST",
+                redirect: "error",
                 headers: {
                     "Content-Type": "application/json",
-                    "X-CSRFToken": csrfToken()
+                    "X-CSRFToken": csrfToken(),
+                    "X-Requested-With": "XMLHttpRequest"
                 },
-                body: JSON.stringify({ date: selectedDate, entries: entries })
+                body: JSON.stringify({
+                    date: selectedDate,
+                    entries: entries,
+                    client_nonce: tabNonce
+                })
             }).then(function (resp) {
-                return resp.json().catch(function () { return {}; }).then(function (data) {
-                    if (!resp.ok) {
-                        throw new Error(data.error || ("Save failed (HTTP " + resp.status + ")"));
-                    }
-                    return data;
+                if (resp.redirected) {
+                    throw new Error("SESSION_EXPIRED");
+                }
+                if (!isJsonResponse(resp)) {
+                    if (resp.ok) throw new Error("SESSION_EXPIRED");
+                    throw new Error("Availability was not saved (HTTP " + resp.status + "). Please try again.");
+                }
+                return resp.json().then(function (data) {
+                    return { ok: resp.ok, status: resp.status, data: data || {} };
                 });
-            }).then(function (data) {
-                var count = data.updated !== undefined ? data.updated : entries.length;
-                if (saveStatus) saveStatus.textContent = "Saved " + count + " member(s).";
-                showToast("Availability saved for " + count + " member(s).", "success");
+            }).then(function (result) {
+                var data = result.data;
+                var validShape = data && typeof data.updated === "number" &&
+                    typeof data.date === "string" &&
+                    data.statuses && typeof data.statuses === "object" &&
+                    !Array.isArray(data.statuses);
+                if (result.ok) {
+                    if (!validShape) {
+                        throw new Error("Availability was not saved (unexpected server response).");
+                    }
+                    clearDirty();
+                    if (saveStatus) saveStatus.textContent = "Saved " + data.updated + " member(s).";
+                    showToast("Availability saved for " + data.updated + " member(s).", "success");
+                    return;
+                }
+                if (data && typeof data.error === "string" && data.error) {
+                    throw new Error(data.error);
+                }
+                throw new Error("Availability was not saved (HTTP " + result.status + "). Please try again.");
             }).catch(function (err) {
-                var msg = err && err.message ? err.message : "Network error while saving.";
+                var msg;
+                if (err && err.message === "SESSION_EXPIRED") {
+                    msg = "Session expired - availability was NOT saved. Reload the page and log in again.";
+                } else if (err && err.name === "Error" && err.message) {
+                    // Our own thrown Error messages (server validation / contract errors).
+                    msg = err.message;
+                } else {
+                    // fetch() network failures / redirect:"error" TypeErrors / bad JSON.
+                    msg = "Availability was not saved (session expired or connection lost). Please reload and try again.";
+                }
                 if (saveStatus) saveStatus.textContent = msg;
                 showToast(msg, "error");
             }).then(function () {
@@ -204,16 +325,17 @@
             var url = listUrl + (listUrl.indexOf("?") === -1 ? "?" : "&") +
                 "format=json&date=" + encodeURIComponent(selectedDate);
             fetch(url, {
+                redirect: "error",
                 headers: { "X-Requested-With": "XMLHttpRequest" }
             }).then(function (resp) {
-                if (!resp.ok) return null;
+                if (!resp.ok || resp.redirected || !isJsonResponse(resp)) return null;
                 return resp.json();
             }).then(function (data) {
-                if (data && Array.isArray(data.entries)) {
-                    applyEntries(data.entries, true);
+                if (data && data.date === selectedDate && Array.isArray(data.entries)) {
+                    applyEntries(data.entries);
                 }
             }).catch(function () {
-                /* Transient polling failures are non-fatal. */
+                /* Transient/session-expiry polling failures are non-fatal. */
             }).then(function () {
                 pollInFlight = false;
             });
@@ -264,6 +386,9 @@
             ws.onopen = function () {
                 wsConnected = true;
                 reconnectDelay = INITIAL_RECONNECT_MS;
+                // Refresh any gap that happened while disconnected BEFORE
+                // stopping the polling safety net (dirty inputs are skipped).
+                pollNow();
                 stopPolling();
                 setIndicator(true);
             };
@@ -280,26 +405,33 @@
                 }
                 var payload = message.payload;
                 if (payload.date && payload.date !== selectedDate) return;
-                if (payload.updated_by && payload.updated_by === currentUsername) return;
+                // Per-tab echo suppression (other tabs of the same user still apply).
+                if (payload.client_nonce && payload.client_nonce === tabNonce) return;
 
-                applyEntries(payload.entries, false);
+                applyEntries(payload.entries);
                 var entries = Array.isArray(payload.entries) ? payload.entries : [];
                 var by = payload.updated_by || "Another user";
                 var text;
                 if (entries.length === 1) {
-                    var targetRow = findRow(entries[0].user_id);
-                    var who = targetRow ? memberName(targetRow) : ("member #" + entries[0].user_id);
-                    text = by + " set " + who + " to " + entries[0].status + ".";
+                    text = by + " set a member's status to " + entries[0].status + ".";
                 } else {
                     text = by + " updated availability for " + entries.length + " member(s).";
                 }
                 showToast(text, "info");
             };
 
-            ws.onclose = function () {
+            ws.onclose = function (event) {
                 wsConnected = false;
                 ws = null;
                 startPolling();
+                // 4403 = forbidden role: reconnecting will never succeed.
+                if (event && event.code === 4403) {
+                    if (reconnectTimer) {
+                        window.clearTimeout(reconnectTimer);
+                        reconnectTimer = null;
+                    }
+                    return;
+                }
                 scheduleReconnect();
             };
 
@@ -314,8 +446,15 @@
 
         if (allAvailableBtn) allAvailableBtn.addEventListener("click", setAllAvailable);
         if (submitBtn) submitBtn.addEventListener("click", submit);
+        if (table) {
+            table.addEventListener("input", onFieldEdited);
+            table.addEventListener("change", onFieldEdited);
+        }
+        document.addEventListener("visibilitychange", function () {
+            if (!document.hidden) pollNow();
+        });
 
-        // Immediate sync then open WebSocket (or fall back to polling under WSGI).
+        // Open WebSocket (or fall back to polling under WSGI).
         setIndicator(true);
         connectWs();
 

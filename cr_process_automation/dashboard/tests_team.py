@@ -252,7 +252,7 @@ class TeamAvailabilityBulkUpdateTests(TeamAvailabilityBase):
     def test_bulk_update_broadcasts_after_commit(self):
         mock_layer = MagicMock()
         mock_layer.group_send = AsyncMock(return_value=None)
-        day = "2027-01-15"
+        day = (timezone.localdate() + timedelta(days=1)).isoformat()
         entries = [
             {"user_id": self.member_a.id, "status": "Training", "note": "Course"},
             {"user_id": self.member_b.id, "status": "Absent", "note": ""},
@@ -275,6 +275,7 @@ class TeamAvailabilityBulkUpdateTests(TeamAvailabilityBase):
         self.assertEqual(payload["updated_by"], self.validator.username)
         self.assertIn("at", payload)
         self.assertEqual(payload["entries"], entries)
+        self.assertNotIn("client_nonce", payload)
         # Rows are committed and readable once the request completes.
         self.assertEqual(
             TeamAvailability.objects.using("default").filter(date=day).count(), 2
@@ -295,6 +296,137 @@ class TeamAvailabilityBulkUpdateTests(TeamAvailabilityBase):
         self.assertEqual(resp.status_code, 400)
         mock_layer.group_send.assert_not_called()
 
+    def test_user_id_bounds_rejected(self):
+        too_big = 9223372036854775807
+        for bad_uid in (
+            0,
+            -1,
+            too_big + 1,
+            str(too_big + 1),
+            "9" * 19 + "9",
+            "0",
+            "-5",
+        ):
+            with self.subTest(user_id=bad_uid):
+                resp = self._post(
+                    {
+                        "date": self.day,
+                        "entries": [{"user_id": bad_uid, "status": "Available"}],
+                    }
+                )
+                self.assertEqual(resp.status_code, 400)
+                self.assertIn("error", resp.json())
+        self.assertEqual(TeamAvailability.objects.using("default").count(), 0)
+
+    def test_date_format_and_reasonable_range_enforced_on_api(self):
+        today = timezone.localdate()
+        for bad_date in (
+            today.strftime("%Y%m%d"),  # compact YYYYMMDD accepted by fromisoformat
+            f"{today.isocalendar()[0]}-W{today.isocalendar()[1]:02d}-1",
+            "2026-1-5",
+            "23/12/2026",
+            (today + timedelta(days=2)).isoformat(),
+            (today - timedelta(days=5 * 365 + 1)).isoformat(),
+        ):
+            with self.subTest(date=bad_date):
+                resp = self._post(
+                    {
+                        "date": bad_date,
+                        "entries": [{"user_id": self.member_a.id, "status": "Available"}],
+                    }
+                )
+                self.assertEqual(resp.status_code, 400)
+                self.assertIn("error", resp.json())
+
+        allowed_future = (today + timedelta(days=1)).isoformat()
+        ok_resp = self._post(
+            {
+                "date": allowed_future,
+                "entries": [{"user_id": self.member_a.id, "status": "Available"}],
+            }
+        )
+        self.assertEqual(ok_resp.status_code, 200)
+        self.assertEqual(ok_resp.json()["date"], allowed_future)
+        self.assertEqual(TeamAvailability.objects.using("default").count(), 1)
+
+    def test_note_must_be_string_if_present(self):
+        for bad_note in (None, 123, [], {}):
+            with self.subTest(note=bad_note):
+                resp = self._post(
+                    {
+                        "date": self.day,
+                        "entries": [
+                            {
+                                "user_id": self.member_a.id,
+                                "status": "Available",
+                                "note": bad_note,
+                            }
+                        ],
+                    }
+                )
+                self.assertEqual(resp.status_code, 400)
+        self.assertEqual(TeamAvailability.objects.using("default").count(), 0)
+
+    def test_upsert_order_and_client_nonce_in_broadcast(self):
+        mock_layer = MagicMock()
+        mock_layer.group_send = AsyncMock(return_value=None)
+        high_first = max(self.member_a.id, self.member_b.id)
+        low_second = min(self.member_a.id, self.member_b.id)
+        entries = [
+            {"user_id": high_first, "status": "Buffer", "note": "B"},
+            {"user_id": low_second, "status": "Available", "note": "A"},
+        ]
+        with patch(
+            "dashboard.Team.views.get_channel_layer", return_value=mock_layer
+        ):
+            resp = self._post(
+                {"date": self.day, "entries": entries, "client_nonce": "tab-nonce-1"}
+            )
+        self.assertEqual(resp.status_code, 200)
+        args, _ = mock_layer.group_send.call_args
+        payload = args[1]["payload"]
+        self.assertEqual(payload["client_nonce"], "tab-nonce-1")
+        self.assertEqual(
+            [e["user_id"] for e in payload["entries"]],
+            [low_second, high_first],
+        )
+
+    def test_group_send_exception_does_not_fail_committed_request(self):
+        mock_layer = MagicMock()
+        mock_layer.group_send = AsyncMock(
+            side_effect=RuntimeError("channel layer unavailable")
+        )
+        with patch(
+            "dashboard.Team.views.get_channel_layer", return_value=mock_layer
+        ):
+            resp = self._post(
+                {
+                    "date": self.day,
+                    "entries": [
+                        {"user_id": self.member_a.id, "status": "Absent", "note": "Sick"}
+                    ],
+                }
+            )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["updated"], 1)
+        self.assertEqual(self._row(self.member_a).status, "Absent")
+
+        # Even if the channel layer lookup itself blows up, rows stay saved.
+        with patch(
+            "dashboard.Team.views.get_channel_layer",
+            side_effect=RuntimeError("no channel layer"),
+        ):
+            resp2 = self._post(
+                {
+                    "date": self.day,
+                    "entries": [
+                        {"user_id": self.member_b.id, "status": "Buffer", "note": ""}
+                    ],
+                }
+            )
+        self.assertEqual(resp2.status_code, 200)
+        self.assertEqual(self._row(self.member_b).status, "Buffer")
+
 
 class TeamAvailabilityAnalysisTests(TeamAvailabilityBase):
     def setUp(self):
@@ -303,7 +435,8 @@ class TeamAvailabilityAnalysisTests(TeamAvailabilityBase):
 
     def test_range_math_for_each_range(self):
         today = timezone.localdate()
-        expectations = [("day", 0), ("1m", 30), ("3m", 90), ("6m", 180), ("1y", 365)]
+        # Exact N-day inclusive windows: end == today, start == today - (N - 1).
+        expectations = [("day", 1), ("1m", 30), ("3m", 90), ("6m", 180), ("1y", 365)]
         for range_key, days in expectations:
             with self.subTest(range=range_key):
                 resp = self.client.get(self.url, {"range": range_key})
@@ -311,13 +444,42 @@ class TeamAvailabilityAnalysisTests(TeamAvailabilityBase):
                 data = resp.json()
                 self.assertEqual(data["range"], range_key)
                 self.assertEqual(
-                    data["start"], (today - timedelta(days=days)).isoformat()
+                    data["start"], (today - timedelta(days=days - 1)).isoformat()
                 )
                 self.assertEqual(data["end"], today.isoformat())
+                start = timezone.datetime.fromisoformat(data["start"]).date()
+                end = timezone.datetime.fromisoformat(data["end"]).date()
+                self.assertEqual((end - start).days + 1, days)
 
         default_resp = self.client.get(self.url)
         self.assertEqual(default_resp.status_code, 200)
         self.assertEqual(default_resp.json()["range"], "day")
+
+    def test_range_window_boundaries_exact(self):
+        today = timezone.localdate()
+        expectations = [("day", 1), ("1m", 30), ("3m", 90), ("6m", 180), ("1y", 365)]
+        for range_key, days in expectations:
+            with self.subTest(range=range_key):
+                TeamAvailability.objects.using("default").all().delete()
+                start_day = today - timedelta(days=days - 1)
+                before_start = start_day - timedelta(days=1)
+                TeamAvailability.objects.using("default").create(
+                    user=self.member_a, date=start_day, status="Available"
+                )
+                TeamAvailability.objects.using("default").create(
+                    user=self.member_b, date=before_start, status="Available"
+                )
+                data = self.client.get(self.url, {"range": range_key}).json()
+                self.assertEqual(data["start"], start_day.isoformat())
+                self.assertEqual(data["end"], today.isoformat())
+                # Row exactly on start included; row on start - 1 day excluded.
+                self.assertEqual(data["totals"]["Available"], 1)
+                by_user = {m["user_id"]: m for m in data["members"]}
+                self.assertEqual(by_user[self.member_a.id]["Available"], 1)
+                self.assertEqual(by_user[self.member_a.id]["total"], 1)
+                self.assertEqual(by_user[self.member_b.id]["Available"], 0)
+                self.assertEqual(by_user[self.member_b.id]["total"], 0)
+                self.assertEqual(by_user[self.member_b.id]["availability_pct"], 0.0)
 
     def test_analysis_aggregates_counts_and_availability_pct(self):
         today = timezone.localdate()
@@ -435,14 +597,15 @@ class TeamAvailabilityPageTests(TeamAvailabilityBase):
                     default_resp.context["selected_date"],
                     timezone.localdate().isoformat(),
                 )
-                bad_date_resp = client.get(
-                    reverse("team_availability"), {"date": "garbage"}
-                )
-                self.assertEqual(bad_date_resp.status_code, 200)
-                self.assertEqual(
-                    bad_date_resp.context["selected_date"],
-                    timezone.localdate().isoformat(),
-                )
+                for bad_value in ("garbage", "20261223", "2026-W52-1"):
+                    bad_date_resp = client.get(
+                        reverse("team_availability"), {"date": bad_value}
+                    )
+                    self.assertEqual(bad_date_resp.status_code, 200)
+                    self.assertEqual(
+                        bad_date_resp.context["selected_date"],
+                        timezone.localdate().isoformat(),
+                    )
 
     def test_analysis_page_renders_range_buttons_and_containers(self):
         client = self.make_client_for(self.validator)
@@ -580,5 +743,22 @@ class TeamAvailabilityConsumerTests(TeamAvailabilityBase):
             self.assertEqual(received["payload"], payload)
 
             await allowed_comm.disconnect()
+
+        async_to_sync(scenario)()
+
+    def test_websocket_invalid_day_closes_4400(self):
+        from dashboard.routing import websocket_urlpatterns
+
+        app = URLRouter(websocket_urlpatterns)
+
+        async def scenario():
+            for bad_day in ("not-a-date", "20261225", "2026-1-5"):
+                comm = WebsocketCommunicator(
+                    app, f"/ws/team/availability/{bad_day}/"
+                )
+                comm.scope["user"] = self.validator
+                connected, code = await comm.connect()
+                self.assertFalse(connected, f"{bad_day} should be rejected")
+                self.assertEqual(code, 4400)
 
         async_to_sync(scenario)()

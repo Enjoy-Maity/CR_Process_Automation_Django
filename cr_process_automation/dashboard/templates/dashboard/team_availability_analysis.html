@@ -269,7 +269,8 @@
                 tr.appendChild(el("td", "ta-num", m[s.key] || 0));
             });
             tr.appendChild(el("td", "ta-num", m.total || 0));
-            tr.appendChild(el("td", "ta-num", (m.availability_pct || 0) + "%"));
+            var totalCount = m.total || 0;
+            tr.appendChild(el("td", "ta-num", totalCount === 0 ? "\u2014" : ((m.availability_pct || 0) + "%")));
 
             var barTd = el("td", "ta-bar-cell");
             barTd.appendChild(buildStackBar(m, m.total || 0, "Availability for " + m.name));
