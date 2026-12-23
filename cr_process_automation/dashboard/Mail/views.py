@@ -9,7 +9,7 @@ import base64
 import binascii
 import json
 import logging
-import mimetypes
+import math
 import os
 import re
 import uuid
@@ -26,6 +26,7 @@ from django.db.models import Q
 from django.http import FileResponse, JsonResponse, QueryDict
 from django.shortcuts import render
 from django.utils import timezone
+from django.utils.text import get_valid_filename
 
 from dashboard import access
 from dashboard.models import MailAttachment, MailInlineImage, MailJob, MailRecipient
@@ -34,21 +35,22 @@ logger = logging.getLogger(__name__)
 
 MAX_INLINE_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_INLINE_IMAGES = 20
+MAX_UPLOAD_FILE_BYTES = 25 * 1024 * 1024
+MAX_REQUEST_UPLOAD_BYTES = 50 * 1024 * 1024
+MAX_ATTACHMENTS = 20
+MAX_UPLOADED_INLINE_IMAGES = 20
+MAX_BODY_BYTES = 2 * 1024 * 1024
+MAX_SUBJECT_LENGTH = 500
 CLAIM_LEASE = timedelta(minutes=10)
 _DATA_URI_RE = re.compile(
     r'src=(["\'])(?P<uri>data:image/(?P<subtype>[a-zA-Z0-9.+-]+);base64,(?P<data>[^"\']+))\1',
     re.IGNORECASE,
 )
-_EXT_BY_SUBTYPE = {
-    "jpeg": ".jpg",
-    "jpg": ".jpg",
-    "png": ".png",
-    "gif": ".gif",
-    "webp": ".webp",
-    "svg+xml": ".svg",
-    "bmp": ".bmp",
-}
+_ALLOWED_DATA_URI_SUBTYPES = {"png", "jpeg", "jpg", "gif", "webp"}
+_ALLOWED_SERVED_IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 _EMAIL_SPLIT_RE = re.compile(r"[,;\r\n]+")
+_MAILBOX_TOKEN_RE = re.compile(r"[,;\r\n]+")
+_MAILBOX_ANGLE_RE = re.compile(r'^\s*(?:"([^"<>]*)"|([^<>;]*?))?\s*<([^<>]+)>\s*$')
 _WS_RE = re.compile(r"\s+")
 
 
@@ -112,33 +114,125 @@ def _new_content_id() -> str:
     return f"img-{uuid.uuid4().hex}@cr-process-automation.local"
 
 
+def _detect_image_format(header: bytes):
+    """Identify raster image type from magic bytes -> (ext, content_type) or None."""
+    if not header:
+        return None
+    if header.startswith(b"\x89PNG\r\n\x1a\n"):
+        return (".png", "image/png")
+    if header.startswith(b"\xff\xd8\xff"):
+        return (".jpg", "image/jpeg")
+    if header.startswith(b"GIF87a") or header.startswith(b"GIF89a"):
+        return (".gif", "image/gif")
+    if len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP":
+        return (".webp", "image/webp")
+    return None
+
+
+def _safe_filename(raw_name, default_name="attachment") -> str:
+    normalized = str(raw_name or "").replace("\\", "/")
+    base = os.path.basename(normalized)
+    base = get_valid_filename(base)
+    if not base or base in (".", ".."):
+        base = default_name
+    return base[:255]
+
+
+def _safe_image_filename(raw_name, ext, fallback_stem) -> str:
+    base = _safe_filename(raw_name, fallback_stem)
+    stem, _old_ext = os.path.splitext(base)
+    stem = get_valid_filename(stem) or fallback_stem
+    max_stem = max(1, 255 - len(ext))
+    return f"{stem[:max_stem]}{ext}"
+
+
+def _split_mailbox_tokens(value):
+    parts = _MAILBOX_TOKEN_RE.split(str(value or ""))
+    tokens = []
+    buf = ""
+    depth = 0
+    for part in parts:
+        piece = part.strip()
+        if not piece and not buf:
+            continue
+        buf = f"{buf},{piece}" if buf else piece
+        depth += piece.count("<") - piece.count(">")
+        if depth <= 0:
+            tokens.append(buf.strip())
+            buf = ""
+            depth = 0
+    if buf.strip():
+        tokens.append(buf.strip())
+    return tokens
+
+
+def _parse_mail_addresses(value, field_name):
+    """Validate To/Cc/Bcc tokens (bare email or `Name <email>`), normalize lowercase."""
+    tokens = _split_mailbox_tokens(value)
+    normalized = []
+    seen = set()
+    for token in tokens:
+        if not token:
+            continue
+        match = _MAILBOX_ANGLE_RE.match(token)
+        if match:
+            display = ((match.group(1) or match.group(2)) or "").strip()
+            raw_email = match.group(3).strip()
+        else:
+            display = ""
+            raw_email = token
+        email = raw_email.strip().lower()
+        try:
+            validate_email(email)
+        except ValidationError:
+            raise ValueError(f"Invalid {field_name} recipient address: {token}") from None
+        if email in seen:
+            continue
+        seen.add(email)
+        if display:
+            safe_display = " ".join(display.split())[:100]
+            normalized.append(f"{safe_display} <{email}>" if safe_display else email)
+        else:
+            normalized.append(email)
+    return "; ".join(normalized)
+
+
 def _extract_data_uri_images(body: str):
-    """Turn base64 data-URI images embedded in HTML into ``cid:`` references."""
+    """Turn safe base64 data-URI images into ``cid:`` references.
+
+    Whitelists PNG/JPEG/GIF/WebP, verifies base64 strictly and magic bytes, and
+    raises ``ValueError`` on invalid/oversized/disallowed data URIs rather than
+    leaving raw data URIs inline.
+    """
     images = []
+    max_b64_chars = math.ceil(MAX_INLINE_IMAGE_BYTES * 4 / 3) + 4
 
     def replace(match):
         if len(images) >= MAX_INLINE_IMAGES:
-            return match.group(0)
+            raise ValueError(f"Too many inline data-URI images (maximum {MAX_INLINE_IMAGES}).")
+        declared_subtype = match.group("subtype").lower()
+        if declared_subtype not in _ALLOWED_DATA_URI_SUBTYPES:
+            raise ValueError(
+                f"Unsupported data-URI image type 'image/{declared_subtype}'; only PNG, JPEG, GIF and WebP are allowed."
+            )
         raw = _WS_RE.sub("", match.group("data"))
-        if len(raw) > MAX_INLINE_IMAGE_BYTES * 2:
-            return match.group(0)
+        if len(raw) > max_b64_chars:
+            raise ValueError("Data-URI inline image exceeds the maximum allowed size.")
         try:
-            data = base64.b64decode(raw, validate=False)
-        except (binascii.Error, ValueError):
-            return match.group(0)
+            data = base64.b64decode(raw, validate=True)
+        except (binascii.Error, ValueError, TypeError):
+            raise ValueError("Invalid base64 encoding in data-URI inline image.") from None
         if not data or len(data) > MAX_INLINE_IMAGE_BYTES:
-            return match.group(0)
-        subtype = match.group("subtype").lower()
-        ext = (
-            _EXT_BY_SUBTYPE.get(subtype)
-            or mimetypes.guess_extension(f"image/{subtype}")
-            or ".img"
-        )
+            raise ValueError("Data-URI inline image is empty or exceeds the maximum allowed size.")
+        detected = _detect_image_format(data[:32])
+        if not detected:
+            raise ValueError("Data-URI image content does not match a valid PNG, JPEG, GIF or WebP signature.")
+        ext, content_type = detected
         content_id = _new_content_id()
         images.append(
             {
                 "filename": f"inline-{len(images) + 1}{ext}",
-                "content_type": f"image/{subtype}",
+                "content_type": content_type,
                 "content_id": content_id,
                 "data": data,
             }
@@ -317,39 +411,97 @@ def mail_jobs(request):
     if action not in dict(MailJob.ACTION_CHOICES):
         return JsonResponse({"error": f"Unknown action: {action}"}, status=400)
 
-    subject = (request.POST.get("subject") or "").strip()
-    if len(subject) > 500:
-        return JsonResponse({"error": "Subject must be 500 characters or fewer."}, status=400)
+    subject = " ".join((request.POST.get("subject") or "").replace("\r", " ").replace("\n", " ").split()).strip()
+    if len(subject) > MAX_SUBJECT_LENGTH:
+        return JsonResponse({"error": f"Subject must be {MAX_SUBJECT_LENGTH} characters or fewer."}, status=400)
+
+    try:
+        to_value = _parse_mail_addresses(request.POST.get("to", ""), "to")
+        cc_value = _parse_mail_addresses(request.POST.get("cc", ""), "cc")
+        bcc_value = _parse_mail_addresses(request.POST.get("bcc", ""), "bcc")
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+
+    if action == MailJob.ACTION_SEND and not to_value:
+        return JsonResponse({"error": "At least one valid To address is required for action 'send'."}, status=400)
 
     raw_days = request.POST.get("reply_within_days")
     if raw_days is None or str(raw_days).strip() == "":
         reply_within_days = 7
     else:
         try:
-            reply_within_days = max(1, int(raw_days))
+            reply_within_days = min(max(int(str(raw_days).strip()), 1), 3650)
         except (TypeError, ValueError):
-            return JsonResponse({"error": "reply_within_days must be a positive integer."}, status=400)
+            return JsonResponse({"error": "reply_within_days must be an integer between 1 and 3650."}, status=400)
 
     body = request.POST.get("body", "") or ""
+    if len(body.encode("utf-8")) > MAX_BODY_BYTES:
+        return JsonResponse({"error": "Body exceeds the 2 MB size limit."}, status=400)
+
     body_is_html = _truthy(request.POST.get("body_is_html")) or _truthy(request.POST.get("html"))
     extracted_inline = []
     if body_is_html:
-        body, extracted_inline = _extract_data_uri_images(body)
+        try:
+            body, extracted_inline = _extract_data_uri_images(body)
+        except ValueError as exc:
+            return JsonResponse({"error": str(exc)}, status=400)
+        if len(body.encode("utf-8")) > MAX_BODY_BYTES:
+            return JsonResponse({"error": "Body exceeds the 2 MB size limit after inline image processing."}, status=400)
 
-    uploaded_inline = request.FILES.getlist("inline_images")
-    if uploaded_inline or extracted_inline:
-        body_is_html = True
-
+    uploaded_inline = list(request.FILES.getlist("inline_images"))
     attachments = list(request.FILES.getlist("attachments"))
     if not attachments and request.FILES.get("attachment") is not None:
         attachments.append(request.FILES["attachment"])
 
+    if len(attachments) > MAX_ATTACHMENTS:
+        return JsonResponse({"error": f"Too many attachments (maximum {MAX_ATTACHMENTS})."}, status=400)
+    if len(uploaded_inline) > MAX_UPLOADED_INLINE_IMAGES:
+        return JsonResponse({"error": f"Too many inline images (maximum {MAX_UPLOADED_INLINE_IMAGES})."}, status=400)
+
+    total_upload_size = sum(int(getattr(f, "size", 0) or 0) for f in attachments + uploaded_inline)
+    if total_upload_size > MAX_REQUEST_UPLOAD_BYTES:
+        return JsonResponse({"error": "Total upload size exceeds the 50 MB limit."}, status=400)
+
+    for f in attachments:
+        if int(getattr(f, "size", 0) or 0) > MAX_UPLOAD_FILE_BYTES:
+            return JsonResponse({"error": f"Attachment '{getattr(f, 'name', '')}' exceeds the 25 MB per-file limit."}, status=400)
+
+    if uploaded_inline or extracted_inline:
+        body_is_html = True
+
+    # Validate uploaded inline images by magic bytes before opening a transaction.
+    validated_inline = []
+    inline_cids = request.POST.getlist("inline_image_cids")
+    for index, uploaded in enumerate(uploaded_inline):
+        if int(getattr(uploaded, "size", 0) or 0) > MAX_UPLOAD_FILE_BYTES:
+            return JsonResponse({"error": f"Inline image '{uploaded.name}' exceeds the 25 MB per-file limit."}, status=400)
+        try:
+            header = uploaded.read(32)
+            uploaded.seek(0)
+        except (OSError, IOError) as exc:
+            return JsonResponse({"error": f"Could not read inline image: {exc}"}, status=400)
+        detected = _detect_image_format(header)
+        if not detected:
+            return JsonResponse(
+                {"error": f"Inline image '{_safe_filename(uploaded.name)}' is not a valid PNG, JPEG, GIF or WebP (SVG/unknown rejected)."},
+                status=400,
+            )
+        ext, content_type = detected
+        safe_name = _safe_image_filename(uploaded.name, ext, f"inline-{index + 1}")
+        uploaded.name = safe_name
+        cid_source = inline_cids[index] if index < len(inline_cids) else ""
+        content_id = _clean_content_id(cid_source) or _new_content_id()
+        validated_inline.append((uploaded, safe_name, content_id, content_type))
+
+    for uploaded in attachments:
+        uploaded.name = _safe_filename(uploaded.name, "attachment")
+
     fields = {
         "channel": channel,
         "action": action,
-        "to": (request.POST.get("to") or "").strip(),
-        "cc": (request.POST.get("cc") or "").strip(),
-        "bcc": (request.POST.get("bcc") or "").strip(),
+        "to": to_value,
+        "cc": cc_value,
+        "bcc": bcc_value,
         "subject": subject,
         "body": body,
         "body_is_html": body_is_html,
@@ -388,25 +540,15 @@ def mail_jobs(request):
         with transaction.atomic():
             job = MailJob.objects.using("default").create(**fields)
             for uploaded in attachments:
-                name = os.path.basename(uploaded.name or "")[:255] or "attachment"
                 MailAttachment.objects.using("default").create(
-                    job=job, file=uploaded, original_name=name
+                    job=job, file=uploaded, original_name=uploaded.name
                 )
 
-            inline_cids = request.POST.getlist("inline_image_cids")
-            for index, uploaded in enumerate(uploaded_inline):
-                cid_source = inline_cids[index] if index < len(inline_cids) else ""
-                content_id = _clean_content_id(cid_source) or _new_content_id()
-                name = os.path.basename(uploaded.name or "")[:255] or f"inline-{index + 1}"
-                content_type = (
-                    getattr(uploaded, "content_type", "")
-                    or mimetypes.guess_type(name)[0]
-                    or "application/octet-stream"
-                )[:100]
+            for uploaded, safe_name, content_id, content_type in validated_inline:
                 MailInlineImage.objects.using("default").create(
                     job=job,
                     file=uploaded,
-                    original_name=name,
+                    original_name=safe_name,
                     content_id=content_id,
                     content_type=content_type,
                 )
@@ -418,7 +560,7 @@ def mail_jobs(request):
                     content_id=item["content_id"],
                     content_type=item["content_type"],
                 )
-    except (ValueError, TypeError) as exc:
+    except (ValueError, TypeError, DataError) as exc:
         return JsonResponse({"error": f"Could not create mail job: {exc}"}, status=400)
 
     _prefetch_job_related_on_default(job)
@@ -585,9 +727,11 @@ def mail_attachment(request, pk, att_pk):
         return _not_found("Attachment not found.")
     if not _can_access_job(att.job, request.user):
         return JsonResponse({"error": "forbidden"}, status=403)
-    return FileResponse(
+    response = FileResponse(
         att.file.open("rb"), as_attachment=True, filename=att.original_name
     )
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @login_required(login_url="login")
@@ -605,15 +749,18 @@ def mail_inline_image(request, pk, img_pk):
         return _not_found("Inline image not found.")
     if not _can_access_job(img.job, request.user):
         return JsonResponse({"error": "forbidden"}, status=403)
-    kwargs = {}
-    if img.content_type:
-        kwargs["content_type"] = img.content_type
-    return FileResponse(
+    content_type = (
+        img.content_type if img.content_type in _ALLOWED_SERVED_IMAGE_TYPES else "application/octet-stream"
+    )
+    response = FileResponse(
         img.file.open("rb"),
         as_attachment=False,
         filename=img.original_name,
-        **kwargs,
+        content_type=content_type,
     )
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Content-Security-Policy"] = "sandbox"
+    return response
 
 
 def _parse_email_list(value, field_name, required=False):
@@ -651,7 +798,7 @@ def _clean_scope_value(value, field_name, required=False, max_length=100):
         return None, f"{field_name} is required."
     if len(text) > max_length:
         return None, f"{field_name} must be {max_length} characters or fewer."
-    return text, None
+    return text.casefold(), None
 
 
 def _request_payload_dict(request):
@@ -713,15 +860,6 @@ def _validate_recipient_fields(data, instance=None):
     else:
         is_active = True
 
-    dup_qs = MailRecipient.objects.using("default").filter(
-        domain=domain, circle=circle, noc=noc
-    )
-    if instance is not None and instance.pk is not None:
-        dup_qs = dup_qs.exclude(pk=instance.pk)
-    if dup_qs.exists():
-        scope_label = f"{domain} / {circle} / {noc or '-'}"
-        return None, f"Duplicate recipient scope ({scope_label}): it already exists."
-
     return (
         {
             "domain": domain,
@@ -762,6 +900,14 @@ def mail_recipients(request):
 
     try:
         with transaction.atomic():
+            dup_qs = MailRecipient.objects.using("default").filter(
+                domain=cleaned["domain"], circle=cleaned["circle"], noc=cleaned["noc"]
+            )
+            if dup_qs.exists():
+                return JsonResponse(
+                    {"error": f"Duplicate recipient scope: ({cleaned['domain']}, {cleaned['circle']}, {cleaned['noc']}) already exists."},
+                    status=400,
+                )
             rec = MailRecipient.objects.using("default").create(
                 **cleaned, updated_by=request.user
             )
@@ -770,6 +916,8 @@ def mail_recipients(request):
             {"error": "Duplicate recipient scope: domain, circle and NOC must be unique."},
             status=400,
         )
+    except DataError:
+        return JsonResponse({"error": "Recipient data is invalid or too long."}, status=400)
 
     return JsonResponse({"ok": True, "recipient": _serialize_recipient(rec)})
 
@@ -807,24 +955,41 @@ def mail_recipient_detail(request, pk):
             setattr(recipient, field, value)
         recipient.updated_by = request.user
         try:
-            recipient.save(
-                update_fields=[
-                    "domain",
-                    "circle",
-                    "noc",
-                    "to_emails",
-                    "cc_emails",
-                    "is_active",
-                    "updated_by",
-                    "updated_at",
-                ],
-                using="default",
-            )
+            with transaction.atomic():
+                dup_qs = (
+                    MailRecipient.objects.using("default")
+                    .filter(
+                        domain=cleaned["domain"],
+                        circle=cleaned["circle"],
+                        noc=cleaned["noc"],
+                    )
+                    .exclude(pk=recipient.pk)
+                )
+                if dup_qs.exists():
+                    return JsonResponse(
+                        {"error": f"Duplicate recipient scope: ({cleaned['domain']}, {cleaned['circle']}, {cleaned['noc']}) already exists."},
+                        status=400,
+                    )
+                recipient.save(
+                    update_fields=[
+                        "domain",
+                        "circle",
+                        "noc",
+                        "to_emails",
+                        "cc_emails",
+                        "is_active",
+                        "updated_by",
+                        "updated_at",
+                    ],
+                    using="default",
+                )
         except IntegrityError:
             return JsonResponse(
                 {"error": "Duplicate recipient scope: domain, circle and NOC must be unique."},
                 status=400,
             )
+        except DataError:
+            return JsonResponse({"error": "Recipient data is invalid or too long."}, status=400)
         recipient.updated_by = request.user
         return JsonResponse({"ok": True, "recipient": _serialize_recipient(recipient)})
 

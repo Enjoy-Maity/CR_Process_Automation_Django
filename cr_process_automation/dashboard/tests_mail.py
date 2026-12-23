@@ -1,7 +1,6 @@
 """Tests for Mail Center, Mail ID Database and the Outlook client-bridge APIs."""
 
 import atexit
-import asyncio
 import base64
 import json
 import shutil
@@ -29,6 +28,9 @@ from dashboard.models import (
 
 _TEST_MEDIA_ROOT = tempfile.mkdtemp(prefix="cr_mail_tests_")
 atexit.register(shutil.rmtree, _TEST_MEDIA_ROOT, ignore_errors=True)
+
+_PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+_JPEG_BYTES = b"\xff\xd8\xff\xe0" + b"\x00" * 64
 
 
 def _make_user(username, role="Validator"):
@@ -174,7 +176,7 @@ class MailJobApiTests(MailTestCaseBase):
         self.assertEqual(b"".join(dl.streaming_content), raw_bytes)
 
     def test_uploaded_inline_images_create_cid_references_and_html_flag(self):
-        upload = SimpleUploadedFile("logo.png", b"logo-bytes", content_type="image/png")
+        upload = SimpleUploadedFile("logo.png", _PNG_BYTES, content_type="image/png")
         resp = self.client.post(
             self.jobs_url,
             data={
@@ -455,6 +457,198 @@ class MailJobApiTests(MailTestCaseBase):
             404,
         )
 
+    def test_svg_and_spoofed_inline_rejected_magic_bytes_and_download_headers(self):
+        # SVG upload rejected outright.
+        svg = SimpleUploadedFile("evil.svg", b'<svg onload="alert(1)"></svg>', content_type="image/svg+xml")
+        resp = self.client.post(
+            self.jobs_url,
+            data={
+                "action": "create", "to": "a@example.com", "subject": "svg",
+                "body": '<img src="cid:x">', "body_is_html": "1",
+                "inline_images": [svg], "inline_image_cids": ["x"],
+            },
+        )
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(MailJob.objects.using("default").count(), 0)
+
+        # HTML bytes disguised as image/png rejected by magic bytes.
+        fake = SimpleUploadedFile("evil.png", b"<html><script>alert(1)</script></html>", content_type="image/png")
+        resp_fake = self.client.post(
+            self.jobs_url,
+            data={
+                "action": "create", "to": "a@example.com", "subject": "fake",
+                "body": '<img src="cid:x">', "body_is_html": "1",
+                "inline_images": [fake], "inline_image_cids": ["x"],
+            },
+        )
+        self.assertEqual(resp_fake.status_code, 400)
+        self.assertEqual(MailJob.objects.using("default").count(), 0)
+
+        # Valid PNG bytes named .svg with text/svg MIME: accepted by magic bytes,
+        # content_type and extension derived server-side.
+        disguised = SimpleUploadedFile("picture.svg", _PNG_BYTES, content_type="image/svg+xml")
+        ok = self.client.post(
+            self.jobs_url,
+            data={
+                "action": "create", "to": "a@example.com", "subject": "ok png",
+                "body": '<img src="cid:pic1">', "body_is_html": "1",
+                "inline_images": [disguised], "inline_image_cids": ["pic1"],
+            },
+        )
+        self.assertEqual(ok.status_code, 200)
+        job_id = ok.json()["job_id"]
+        img = MailInlineImage.objects.using("default").filter(job_id=job_id).get()
+        self.assertTrue(img.original_name.endswith(".png"))
+        self.assertEqual(img.content_type, "image/png")
+
+        dl = self.client.get(reverse("mail_inline_image", args=[job_id, img.pk]))
+        self.assertEqual(dl.status_code, 200)
+        self.assertEqual(dl["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(dl["Content-Security-Policy"], "sandbox")
+        self.assertEqual(dl["Content-Type"], "image/png")
+        b"".join(dl.streaming_content)
+
+        # JPEG magic bytes with bogus declared MIME -> derived image/jpeg and .jpg.
+        jpg = SimpleUploadedFile("weird.bin", _JPEG_BYTES, content_type="application/octet-stream")
+        ok_jpg = self.client.post(
+            self.jobs_url,
+            data={
+                "action": "create", "to": "a@example.com", "subject": "jpg",
+                "body": '<img src="cid:pic2">', "body_is_html": "1",
+                "inline_images": [jpg], "inline_image_cids": ["pic2"],
+            },
+        )
+        self.assertEqual(ok_jpg.status_code, 200)
+        jpg_img = MailInlineImage.objects.using("default").filter(job_id=ok_jpg.json()["job_id"]).get()
+        self.assertEqual(jpg_img.content_type, "image/jpeg")
+        self.assertTrue(jpg_img.original_name.endswith(".jpg"))
+
+        # Data-URI rejections: SVG, malformed base64, non-image bytes.
+        svg_b64 = base64.b64encode(b"<svg></svg>").decode()
+        nonimg_b64 = base64.b64encode(b"this is plain text not an image").decode()
+        bad_bodies = [
+            f'<img src="data:image/svg+xml;base64,{svg_b64}">',
+            '<img src="data:image/png;base64,!!!not-valid-base64!!!">',
+            f'<img src="data:image/png;base64,{nonimg_b64}">',
+        ]
+        for body in bad_bodies:
+            with self.subTest(body=body[:50]):
+                r = self.client.post(
+                    self.jobs_url,
+                    data={"action": "create", "to": "a@example.com", "subject": "bad", "body": body, "body_is_html": "1"},
+                )
+                self.assertEqual(r.status_code, 400)
+
+    def test_upload_and_body_and_data_uri_size_caps(self):
+        # Per-file cap (patched small to keep test fast, exact size check logic).
+        with patch("dashboard.Mail.views.MAX_UPLOAD_FILE_BYTES", 1024):
+            big_file = SimpleUploadedFile("big.bin", b"x" * 2048)
+            r = self.client.post(self.jobs_url, data={"action": "create", "to": "a@example.com", "subject": "s", "attachments": [big_file]})
+            self.assertEqual(r.status_code, 400)
+
+        # Total request upload cap (each file under per-file cap, sum over total cap).
+        with patch("dashboard.Mail.views.MAX_UPLOAD_FILE_BYTES", 1024), patch("dashboard.Mail.views.MAX_REQUEST_UPLOAD_BYTES", 1500):
+            f1 = SimpleUploadedFile("a.bin", b"a" * 900)
+            f2 = SimpleUploadedFile("b.bin", b"b" * 900)
+            r2 = self.client.post(self.jobs_url, data={"action": "create", "to": "a@example.com", "subject": "s", "attachments": [f1, f2]})
+            self.assertEqual(r2.status_code, 400)
+        self.assertEqual(MailJob.objects.using("default").count(), 0)
+
+        # Max 20 attachments.
+        many_atts = [SimpleUploadedFile(f"f{i}.txt", b"x") for i in range(21)]
+        r3 = self.client.post(self.jobs_url, data={"action": "create", "to": "a@example.com", "subject": "s", "attachments": many_atts})
+        self.assertEqual(r3.status_code, 400)
+
+        # Max 20 uploaded inline images.
+        many_imgs = [SimpleUploadedFile(f"i{i}.png", _PNG_BYTES, content_type="image/png") for i in range(21)]
+        r4 = self.client.post(self.jobs_url, data={"action": "create", "to": "a@example.com", "subject": "s", "inline_images": many_imgs, "body": "x"})
+        self.assertEqual(r4.status_code, 400)
+
+        # Body length cap (2 MB).
+        r5 = self.client.post(
+            self.jobs_url,
+            data={"action": "create", "to": "a@example.com", "subject": "s", "body": "x" * (2 * 1024 * 1024 + 10)},
+        )
+        self.assertEqual(r5.status_code, 400)
+        self.assertEqual(MailJob.objects.using("default").count(), 0)
+
+        # Oversized data-URI rejected (ceil(size*4/3)+4 pre-check), never left inline.
+        b64_img = base64.b64encode(_PNG_BYTES + b"0" * 200).decode()
+        with patch("dashboard.Mail.views.MAX_INLINE_IMAGE_BYTES", 64):
+            r6 = self.client.post(
+                self.jobs_url,
+                data={
+                    "action": "create", "to": "a@example.com", "subject": "s",
+                    "body": f'<img src="data:image/png;base64,{b64_img}">', "body_is_html": "1",
+                },
+            )
+            self.assertEqual(r6.status_code, 400)
+        self.assertEqual(MailJob.objects.using("default").count(), 0)
+
+    def test_mail_field_email_validation_send_to_and_days_clamp(self):
+        base = {"action": "create", "to": "ok@example.com", "subject": "S"}
+        # Invalid to/cc/bcc rejected.
+        for field, val in (("to", "not-an-email"), ("cc", "bad,ok@example.com"), ("bcc", "nope")):
+            payload = dict(base)
+            payload[field] = val
+            with self.subTest(field=field):
+                r = self.client.post(self.jobs_url, data=payload)
+                self.assertEqual(r.status_code, 400)
+
+        # Send requires To.
+        r_send_no_to = self.client.post(self.jobs_url, data={"action": "send", "subject": "S", "to": ""})
+        self.assertEqual(r_send_no_to.status_code, 400)
+        r_send_bad_to = self.client.post(self.jobs_url, data={"action": "send", "subject": "S", "to": "invalid"})
+        self.assertEqual(r_send_bad_to.status_code, 400)
+
+        # Normalized valid recipients (bare + display name, semicolon/comma separators).
+        r_ok = self.client.post(
+            self.jobs_url,
+            data={
+                "action": "send",
+                "to": "Alice@Example.com; Bob <BOB@example.com>",
+                "cc": "Carol@Example.com, carol@example.com",
+                "bcc": "Dan@Example.com\n",
+                "subject": "  Multi   line\nsubject  ",
+                "reply_within_days": "99999",
+            },
+        )
+        self.assertEqual(r_ok.status_code, 200)
+        job = MailJob.objects.using("default").get(pk=r_ok.json()["job_id"])
+        self.assertIn("alice@example.com", job.to)
+        self.assertIn("bob@example.com", job.to)
+        self.assertEqual(job.cc, "carol@example.com")
+        self.assertEqual(job.bcc, "dan@example.com")
+        self.assertNotIn("\n", job.subject)
+        self.assertEqual(job.reply_within_days, 3650)
+
+        # Clamp lower bound to 1 and reject non-integer.
+        r_low = self.client.post(self.jobs_url, data={"action": "create", "subject": "S", "reply_within_days": "-3"})
+        self.assertEqual(r_low.status_code, 200)
+        self.assertEqual(MailJob.objects.using("default").get(pk=r_low.json()["job_id"]).reply_within_days, 1)
+        r_zero = self.client.post(self.jobs_url, data={"action": "create", "subject": "S", "reply_within_days": "0"})
+        self.assertEqual(r_zero.status_code, 200)
+        self.assertEqual(MailJob.objects.using("default").get(pk=r_zero.json()["job_id"]).reply_within_days, 1)
+        self.assertEqual(self.client.post(self.jobs_url, data={"action": "create", "subject": "S", "reply_within_days": "abc"}).status_code, 400)
+        self.assertEqual(self.client.post(self.jobs_url, data={"action": "create", "subject": "S" * 501}).status_code, 400)
+
+    def test_attachment_filenames_sanitized(self):
+        f1 = SimpleUploadedFile("..\\..\\evil name?.pdf", b"abc")
+        f2 = SimpleUploadedFile("C:\\fakepath\\notes.txt", b"def")
+        r = self.client.post(
+            self.jobs_url,
+            data={"action": "create", "to": "a@example.com", "subject": "files", "attachments": [f1, f2]},
+        )
+        self.assertEqual(r.status_code, 200)
+        names = sorted(MailAttachment.objects.using("default").filter(job_id=r.json()["job_id"]).values_list("original_name", flat=True))
+        for name in names:
+            self.assertNotIn("\\", name)
+            self.assertNotIn("/", name)
+            self.assertNotIn("?", name)
+            self.assertFalse(name.startswith(".."))
+        self.assertIn("notes.txt", names)
+        self.assertTrue(any(name.endswith(".pdf") for name in names))
+
     def test_queue_listing_filter_and_newest_first(self):
         j1 = MailJob.objects.using("default").create(
             action="create", subject="First", status="pending", created_by=self.validator
@@ -607,6 +801,42 @@ class MailRecipientApiTests(MailTestCaseBase):
             url, data=json.dumps(payload), content_type="application/json"
         )
 
+    def test_recipient_case_insensitive_duplicates(self):
+        r1 = self.post_json(
+            self.list_url,
+            {"domain": "RAN", "circle": "TN", "noc": "N1", "to_emails": "a@example.com"},
+        )
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r1.json()["recipient"]["domain"], "ran")
+        self.assertEqual(r1.json()["recipient"]["circle"], "tn")
+        self.assertEqual(r1.json()["recipient"]["noc"], "n1")
+
+        # Different case / surrounding whitespace maps to the exact same stored scope.
+        for variant in (
+            {"domain": "ran", "circle": "tn", "noc": "n1"},
+            {"domain": "RAN", "circle": "tn", "noc": "N1"},
+            {"domain": "  Ran ", "circle": " TN\t", "noc": " N1 "},
+        ):
+            payload = {"to_emails": "b@example.com"}
+            payload.update(variant)
+            dup = self.post_json(self.list_url, payload)
+            self.assertEqual(dup.status_code, 400)
+        self.assertEqual(MailRecipient.objects.using("default").count(), 1)
+
+        # Self-exclusion on update and cross-row collision on update.
+        r2 = self.post_json(
+            self.list_url,
+            {"domain": "RAN", "circle": "TN", "noc": "N2", "to_emails": "c@example.com"},
+        )
+        self.assertEqual(r2.status_code, 200)
+        id2 = r2.json()["recipient"]["id"]
+        same_self = self.post_json(self.detail_url(id2), {"domain": "ran", "circle": "TN", "noc": "n2"}, method="patch")
+        self.assertEqual(same_self.status_code, 200)
+        collide = self.post_json(self.detail_url(id2), {"domain": "RAN", "noc": "N1"}, method="patch")
+        self.assertEqual(collide.status_code, 400)
+        rec2 = MailRecipient.objects.using("default").get(pk=id2)
+        self.assertEqual(rec2.noc, "n2")
+
     def test_recipient_create_and_normalization(self):
         resp = self.post_json(
             self.list_url,
@@ -620,9 +850,9 @@ class MailRecipientApiTests(MailTestCaseBase):
         )
         self.assertEqual(resp.status_code, 200)
         rec_data = resp.json()["recipient"]
-        self.assertEqual(rec_data["domain"], "RAN")
-        self.assertEqual(rec_data["circle"], "TN")
-        self.assertEqual(rec_data["noc"], "NOC-1")
+        self.assertEqual(rec_data["domain"], "ran")
+        self.assertEqual(rec_data["circle"], "tn")
+        self.assertEqual(rec_data["noc"], "noc-1")
         self.assertEqual(rec_data["to_emails"], "alice@example.com, bob@example.com")
         self.assertEqual(rec_data["cc_emails"], "carol@example.com, dave@example.com")
         self.assertTrue(rec_data["is_active"])
@@ -717,8 +947,8 @@ class MailRecipientApiTests(MailTestCaseBase):
         )
         self.assertEqual(put_resp.status_code, 200)
         rec = MailRecipient.objects.using("default").get(pk=created["id"])
-        self.assertEqual(rec.circle, "KA")
-        self.assertEqual(rec.noc, "BLR")
+        self.assertEqual(rec.circle, "ka")
+        self.assertEqual(rec.noc, "blr")
         self.assertEqual(rec.to_emails, "x@example.com, y@example.com")
         self.assertEqual(rec.cc_emails, "z@example.com")
         self.assertFalse(rec.is_active)
@@ -730,7 +960,7 @@ class MailRecipientApiTests(MailTestCaseBase):
         self.assertEqual(patch_resp.status_code, 200)
         rec.refresh_from_db(using="default")
         self.assertEqual(rec.to_emails, "only@example.com")
-        self.assertEqual(rec.circle, "KA", "PATCH should preserve omitted fields")
+        self.assertEqual(rec.circle, "ka", "PATCH should preserve omitted fields")
 
         bad_put = self.post_json(url, {"to_emails": "bad"}, method="put")
         self.assertEqual(bad_put.status_code, 400)
