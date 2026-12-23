@@ -669,6 +669,9 @@ input[type="radio"]:disabled {
 .sidebar-head h3,
 .sidebar-card h3 {
     flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
     margin: 0;
     padding: 0;
     background: none;
@@ -676,6 +679,11 @@ input[type="radio"]:disabled {
     font-size: 14px;
     font-weight: 700;
     text-align: left;
+}
+
+.sidebar-title-icon {
+    color: var(--primary);
+    flex-shrink: 0;
 }
 
 .sidebar-toggle {
@@ -2274,6 +2282,9 @@ td.status-cell-unsuccessful {
 
 .footer-panel h3 {
     flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
     margin: 0;
     padding: 8px 12px;
     border-bottom: 1px solid var(--border);
@@ -2283,6 +2294,18 @@ td.status-cell-unsuccessful {
     font-size: 12.5px;
     font-weight: 700;
     text-align: left;
+}
+
+.panel-title-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--primary);
+    flex-shrink: 0;
+}
+
+.panel-title-dot-live {
+    background: var(--success);
 }
 
 .panel-body {
