@@ -1,0 +1,9 @@
+{
+  "name": "com.example.outlook_draft_helper",
+  "description": "Outlook Bridge native messaging host for CR Process Automation (Outlook COM)",
+  "path": "C:\\OutlookBridge\\run_host.bat",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://acciccdpiddkkoehcmdcocajbffjnlec/"
+  ]
+}
