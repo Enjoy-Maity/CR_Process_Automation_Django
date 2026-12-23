@@ -24,6 +24,9 @@ recommended in production for TLS and caching.
 | [`docs/TEAM_HANDOVER.md`](docs/TEAM_HANDOVER.md) | Day-to-day operations, task workflows, region locks, NIAM MFA, and troubleshooting. |
 | [`docs/TECHNICAL_BACKEND.md`](docs/TECHNICAL_BACKEND.md) | Backend internals: endpoints, runtime isolation, models, routing, and concurrency. |
 | [`docs/FRONTEND_UI.md`](docs/FRONTEND_UI.md) | Frontend reference: theme tokens, dark mode, favicon, motion, and static-asset behaviour. |
+| [`docs/ROLE_ACCESS.md`](docs/ROLE_ACCESS.md) | Role hierarchy, the `NAV_SECTIONS` access registry, navigation, and page/API gating. |
+| [`docs/TEAM_AVAILABILITY.md`](docs/TEAM_AVAILABILITY.md) | Team availability entry/analysis pages, APIs, and realtime WebSocket updates. |
+| [`docs/MAIL_SERVICE.md`](docs/MAIL_SERVICE.md) | Outlook mail queue, `outlook_bridge` architecture, Mail ID Database, and security controls. |
 
 ## Quick start
 
@@ -85,6 +88,21 @@ python wsgi_app.py --server waitress                           # force a server
 > and runs automation in background threads, so run **one process with many
 > threads** (`WSGI_WORKERS=1`, the default). Multiple worker *processes* would
 > split that state and break status polling.
+
+### WebSockets (Channels)
+
+HTTP is still served by the WSGI launcher above. Realtime features (team
+availability, mail queue status) additionally speak **WebSockets** through
+Channels/Daphne (`cr_process_automation/asgi.py`):
+
+```bash
+python -m daphne -b 0.0.0.0 -p 9000 cr_process_automation.asgi:application
+```
+
+Without an ASGI server the pages keep working — the frontend falls back to
+polling. The channel layer is `InMemoryChannelLayer` by default; set
+`CHANNEL_REDIS_URL` to use `channels_redis` for multi-process deployments. The
+single-worker constraint above still applies.
 
 ### Database
 

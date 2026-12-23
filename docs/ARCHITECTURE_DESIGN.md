@@ -56,6 +56,17 @@ lives in memory (`RUN_REGISTRY`), so the launcher pins `WSGI_WORKERS=1`.
   `logs/user_logs/<username>.log`.
 - **Session security** — DB-backed sessions with a real idle timeout; logout
   (explicit or idle) clears runtimes, region locks, and the selection.
+- **Role-based module access** — a linear role hierarchy (Executor <
+  Night-SPOC < Validator < Admin) and one `NAV_SECTIONS` registry gate every
+  page and module-owned API server-side (see [`ROLE_ACCESS.md`](ROLE_ACCESS.md)).
+- **Team Management** — daily per-member availability (Available/Absent/
+  Buffer/Training) with Validator+ entry page, analysis page, and realtime
+  WebSocket updates (see [`TEAM_AVAILABILITY.md`](TEAM_AVAILABILITY.md)).
+- **Mail service** — Outlook mail queue sent through the user's own Outlook
+  client via `outlook_bridge/`, plus a Mail ID recipient database
+  (see [`MAIL_SERVICE.md`](MAIL_SERVICE.md)).
+- **Dead-row cleanup** — deactivated copy-on-write rows are purged on a
+  7-day cadence (keep the newest inactive version per CR for revert).
 - **Cross-platform single launcher** — Gunicorn on Linux/WSL2, Waitress on
   Windows, WhiteNoise statics, and a light/dark theme.
 
@@ -69,6 +80,7 @@ lives in memory (`RUN_REGISTRY`), so the launcher pins `WSGI_WORKERS=1`.
 | Static files | WhiteNoise served from Django; nginx optional (TLS/caching) in production.                                                                                        |
 | Database     | PostgreSQL master + replica via Docker Compose when the Docker Engine is reachable, otherwise local SQLite (`db.master.sqlite3`); `DB_BACKEND` forces either. |
 | Automation   | Playwright Chromium (non-headless; `xvfb-run` on headless Linux), driven from background threads.                                                               |
+| Realtime     | Channels/Daphne (`cr_process_automation/asgi.py`): WebSockets for team availability and mail queue status; `InMemoryChannelLayer` by default, `channels_redis` when `CHANNEL_REDIS_URL` is set. WSGI still serves HTTP; the frontend falls back to polling. |
 | Clock        | All task state and artefacts are keyed by the user-selected execution night plus a per-task date label.                                                           |
 
 ### 3.2 Component diagram
@@ -407,8 +419,111 @@ requesting user's own `TaskRun`. Every served path must resolve under
 ├── .task_status/<task>/<date>/<region>.json               shared status markers
 ├── logs/errors.log, logs/notice_timing.log               server logs
 ├── logs/user_logs/<username>.log                          per-user task logs
+├── dead_row_cleanup_state.json               cleaner state file (atomic writes)
 └── media/task_runs/<run_key>/…                            private per-run copies
 ```
+
+### 5.11 Role access and navigation (`dashboard/access.py`)
+
+- Roles form a linear hierarchy: Executor < Night-SPOC < Validator < Admin
+  (Admin is a superset of all lower roles). Unknown/blank roles rank as
+  Executor; `staff_only` entries additionally require `is_staff`;
+  `is_superuser` does not bypass the hierarchy. The registry self-validates
+  at import.
+- One ordered `NAV_SECTIONS` registry drives the home hub, the sidebar and
+  the server-side enforcement; adding/removing a page for a role is a
+  one-row change.
+- `@module_access(key)` gates page-render views (anonymous → login redirect,
+  denied → 403 rendering `dashboard/403.html` with the user's own nav);
+  `@module_access_json(key)` gates module-owned data APIs with a 403 JSON
+  `{"error": "forbidden", "required_role": ...}`. Task-lifecycle,
+  self-service and health endpoints stay ungated — run-ownership, self-check
+  and lock logic guard them instead.
+- Home hub: stacked scrollable sections with cards (no dropdowns). Sidebar:
+  grouped by section, collapsible with `localStorage["cr-sidebar-collapsed"]`,
+  responsive drawer on narrow viewports.
+- New scaffold pages `/execution/` (CR Execution), `/itsm-tasks/` (ITSM
+  Tasks), `/niam-ticket-status/` (NIAM Ticket Status); `/night-spoc/` was
+  upgraded to the Night-SPOC Dashboard.
+- Full contract: [`ROLE_ACCESS.md`](ROLE_ACCESS.md).
+
+### 5.12 Team availability (`dashboard/Team/`)
+
+- `TeamAvailability` (migration `0016_team_and_mail_models`): `user` FK,
+  `date`, `status` (`Available`/`Absent`/`Buffer`/`Training`), `note`,
+  `updated_by`, timestamps; unique `(user, date)`; index `(date, status)`.
+- Entry page `/team/availability/` (date picker, per-member segmented status
+  + note, All Available, Submit, live indicator) and analysis page
+  `/team/availability/analysis/` (Today/1M/3M/6M/1Y buttons, KPI cards,
+  per-member table + CSS bars), both Validator+.
+- `POST /api/team/availability/bulk-update/` validates every row and performs
+  a batch upsert via `bulk_create(update_conflicts=True)` inside one
+  `default`-alias transaction, broadcasting only after commit (with a
+  `client_nonce` echo). `GET /api/team/availability/analysis/?range=day|1m|3m|6m|1y`
+  aggregates exact N-day inclusive windows (1/30/90/180/365 days).
+  `/team/availability/?format=json` is the lightweight polling list.
+- Realtime: `TeamAvailabilityConsumer` at `ws/team/availability/<YYYY-MM-DD>/`
+  (Admin/Validator only, connect closed with 4403 otherwise), group
+  `team_availability_<date>`. The client opens a WebSocket with backoff
+  reconnect and falls back to 5-second polling; dirty (edited, unsaved)
+  inputs are never overwritten by a remote broadcast.
+- Full contract: [`TEAM_AVAILABILITY.md`](TEAM_AVAILABILITY.md).
+
+### 5.13 Mail service (`dashboard/Mail/`, `outlook_bridge/`)
+
+- Models (migration `0016_team_and_mail_models`): `MailJob` (action
+  create/send/reply, to/cc/bcc, subject, body, `body_is_html`, reply fields,
+  status `pending/processing/done/failed`, `retry_count`, `error`/`detail`,
+  `created_by`, timestamps), `MailAttachment`, `MailInlineImage`,
+  `MailRecipient` (domain/circle/noc scope + to/cc emails, casefolded
+  normalized, unique scope, active flag, `updated_by`).
+- Pages `/mail/` (compose with recipient datalist, plain/HTML toggle with
+  sandboxed CSP preview, attachments, reply options, live queue + bridge
+  status) and `/mail/recipients/` (Mail ID Database CRUD), both Validator+.
+- APIs: `/api/mail/jobs/` (GET own list, Admin sees all, `?status=`; POST
+  multipart create with data-URI inline extraction), `payload/`
+  (attachments hydrated to `data_b64`), `claim/` (atomic
+  `pending → processing` CAS, 10-minute stale-lease reclaim, 409 if owned),
+  `result/` (CAS `processing → done/failed` only; late results get 409 and
+  never overwrite), attachment/inline-image downloads, and
+  `/api/mail/recipients/` + `<pk>/` CRUD with validation.
+- Queue lifecycle: the page dispatches **one job at a time**; a posted
+  request that times out is never retried, so a double send is impossible.
+- Client COM architecture (`outlook_bridge/`): extension content bridge +
+  background service worker (`postMessage` protocol
+  `outlook-native-bridge` / `outlook-native-bridge-result`),
+  `native_host.py` Outlook COM logic, PowerShell install/uninstall, and a
+  `local_helper/helper.py` fallback on `127.0.0.1:8765` used only when the
+  bridge is unavailable. Attachments are hydrated to `data_b64` by the
+  browser because the native host downloads URLs without cookies.
+- Security: ownership checks on every endpoint, upload caps (25 MB/file,
+  50 MB total, 20 attachments + inline images), magic-byte image validation
+  (png/jpeg/gif/webp only), `nosniff` + CSP sandbox on inline images and the
+  preview, email validation, and per-user WebSocket groups
+  (`mail_jobs_user_<id>`) plus an admin group — no cross-user broadcasts.
+- Full contract: [`MAIL_SERVICE.md`](MAIL_SERVICE.md).
+
+### 5.14 Dead-row cleaner (`dashboard/utils/dead_row_cleanup.py`, `management/commands/cleanup_dead_rows.py`)
+
+- `CoWModel` now carries `created_at`/`updated_at` (migration
+  `0015_cow_timestamps`); every deactivation path stamps `updated_at`.
+- Command flags: `--dry-run`, `--older-than-days` (default 7),
+  `--batch-size` (default 500), `--keep-latest-inactive` /
+  `--no-keep-latest-inactive` (default: keep the newest inactive version per
+  `cr_no` for revert).
+- Mechanics: keyset PK batches, per-batch atomic delete on the `default`
+  alias, EXISTS-based keep-latest evaluated at delete time; works on SQLite
+  and PostgreSQL; `parent_reference` is `SET_NULL`.
+- Automatic 7-day cadence: a daemon thread started from
+  `DashboardConfig.ready()` (guarded once per process, skipped in tests and
+  management commands, runserver reload-aware) with a non-blocking
+  interprocess file lock. State file:
+  `LOGS_DIR/dead_row_cleanup_state.json` (atomic writes); a
+  `MigrationRecorder` check skips the run until migration 0015 exists.
+  Environment: `DEAD_ROW_CLEANUP_AUTOSTART` (default on),
+  `DEAD_ROW_CLEANUP_CHECK_HOURS` (24), `DEAD_ROW_RETENTION_DAYS` (7).
+- Production multi-worker deployments should run
+  `python manage.py cleanup_dead_rows` from a scheduler with autostart off.
 
 ## 6. Cross-references
 
@@ -418,4 +533,7 @@ requesting user's own `TaskRun`. Every served path must resolve under
 | Day-to-day workflows, locks, troubleshooting       | [`TEAM_HANDOVER.md`](TEAM_HANDOVER.md)                 |
 | Endpoints, models, routing, backend internals      | [`TECHNICAL_BACKEND.md`](TECHNICAL_BACKEND.md)         |
 | Theme tokens, motion, status highlighting, statics | [`FRONTEND_UI.md`](FRONTEND_UI.md)                     |
+| Role hierarchy, module gating, navigation          | [`ROLE_ACCESS.md`](ROLE_ACCESS.md)                     |
+| Team availability pages, APIs, realtime            | [`TEAM_AVAILABILITY.md`](TEAM_AVAILABILITY.md)         |
+| Mail queue, Outlook bridge, recipient database     | [`MAIL_SERVICE.md`](MAIL_SERVICE.md)                   |
 | Setup, configuration, deployment                   | [`../README.md`](../README.md)                         |

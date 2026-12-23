@@ -14,25 +14,25 @@ behaviour remain in [`TECHNICAL_BACKEND.md`](TECHNICAL_BACKEND.md) and
 
 ## 2. File map
 
-| File | Status | Responsibility |
-|---|---|---|
-| `dashboard/static/dashboard/js/theme.js` | New | Theme choice, persistence, system fallback, toggle state, storage sync, and `theme-color` meta sync. |
-| `dashboard/static/dashboard/js/date_display.js` | New | Stable `2-Nov-2026` display over every native date input while keeping ISO values for forms. |
-| `dashboard/static/dashboard/css/theme.css` | New | Shared theme-toggle control used by the app shell and login page. |
-| `dashboard/templates/dashboard/theme_toggle.html` | New | Accessible sun/moon toggle markup. |
-| `dashboard/static/dashboard/css/style.css` | Modified | Single stylesheet: semantic colour/space tokens for both themes, a four-role button taxonomy, modern tables, date field, NIAM surfaces. |
-| `dashboard/static/dashboard/js/dashboard.js` | Modified | Live-status classes, log-entry animation trigger, download-ready confirmation, overlay open state. |
-| `dashboard/templates/dashboard/base_main.html` | Modified | Pre-paint theme bootstrap, shared theme assets, header toggle, live-region attributes, deferred scripts, date display script. Exposes `body_class`, `top_nav`, and `footer` blocks so a page can drop the titlebar links or bottom panels. |
-| `dashboard/templates/dashboard/admin_dashboard.html` | New | Staff operations dashboard: region board, task health, live now, recent runs, and per-user log viewer. Overrides `body_class`/`top_nav`/`footer` to hide the Home/Dashboard/Contact-us links and the Running Task / Task Log Events footer. |
-| `cr_process_automation/templates/admin/base_site.html` | New | Django admin override for `/admin/models/`: loads the admin theme, bridges the app's saved theme into the admin's colour mode, and keeps the product branding. |
-| `dashboard/static/dashboard/css/admin_theme.css` | New | Maps Django's admin CSS variables, surfaces, tables, forms, buttons, messages and login page onto the app palette for both themes. |
-| `dashboard/templates/dashboard/login.html`, `password_form.html` | Modified | Theme bootstrap, toggle, dark login treatment, entrance motion, favicon, tokenised forms. |
-| `dashboard/templates/dashboard/home.html` | Modified | Theme-safe planning filters and status markup. |
-| `dashboard/templates/dashboard/niam_template_db.html`, `night_execution.html`, `niam_credentials.html` | Modified | Theme-token NIAM panels and wrapping notes instead of inline light colours. |
-| `dashboard/templates/dashboard/region_crs.html` | Modified | Tokenised Region CR table plus tab-driven region editability (§5.1). |
-| `dashboard/templates/dashboard/*_analysis.html`, `dashboard.html`, `vendor_dashboard.html` | Modified | Analytics pages use the shared tokens and theme-aware Chart.js chrome. |
-| `dashboard/templates/dashboard/iframe_*.html` | Modified | Overlay/notice pages use tokens and the pre-paint theme script. |
-| `README.md`, `docs/*.md` | Modified | Discoverability and maintenance notes. |
+| File                                                                                                         | Status   | Responsibility                                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------------------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dashboard/static/dashboard/js/theme.js`                                                                   | New      | Theme choice, persistence, system fallback, toggle state, storage sync, and `theme-color` meta sync.                                                                                                                                            |
+| `dashboard/static/dashboard/js/date_display.js`                                                            | New      | Stable `2-Nov-2026` display over every native date input while keeping ISO values for forms.                                                                                                                                                    |
+| `dashboard/static/dashboard/css/theme.css`                                                                 | New      | Shared theme-toggle control used by the app shell and login page.                                                                                                                                                                                 |
+| `dashboard/templates/dashboard/theme_toggle.html`                                                          | New      | Accessible sun/moon toggle markup.                                                                                                                                                                                                                |
+| `dashboard/static/dashboard/css/style.css`                                                                 | Modified | Single stylesheet: semantic colour/space tokens for both themes, a four-role button taxonomy, modern tables, date field, NIAM surfaces.                                                                                                           |
+| `dashboard/static/dashboard/js/dashboard.js`                                                               | Modified | Live-status classes, log-entry animation trigger, download-ready confirmation, overlay open state.                                                                                                                                                |
+| `dashboard/templates/dashboard/base_main.html`                                                             | Modified | Pre-paint theme bootstrap, shared theme assets, header toggle, live-region attributes, deferred scripts, date display script. Exposes `body_class`, `top_nav`, and `footer` blocks so a page can drop the titlebar links or bottom panels.  |
+| `dashboard/templates/dashboard/admin_dashboard.html`                                                       | New      | Staff operations dashboard: region board, task health, live now, recent runs, and per-user log viewer. Overrides `body_class`/`top_nav`/`footer` to hide the Home/Dashboard/Contact-us links and the Running Task / Task Log Events footer. |
+| `cr_process_automation/templates/admin/base_site.html`                                                     | New      | Django admin override for `/admin/models/`: loads the admin theme, bridges the app's saved theme into the admin's colour mode, and keeps the product branding.                                                                                  |
+| `dashboard/static/dashboard/css/admin_theme.css`                                                           | New      | Maps Django's admin CSS variables, surfaces, tables, forms, buttons, messages and login page onto the app palette for both themes.                                                                                                                |
+| `dashboard/templates/dashboard/login.html`, `password_form.html`                                         | Modified | Theme bootstrap, toggle, dark login treatment, entrance motion, favicon, tokenised forms.                                                                                                                                                         |
+| `dashboard/templates/dashboard/home.html`                                                                  | Modified | Theme-safe planning filters and status markup.                                                                                                                                                                                                    |
+| `dashboard/templates/dashboard/niam_template_db.html`, `night_execution.html`, `niam_credentials.html` | Modified | Theme-token NIAM panels and wrapping notes instead of inline light colours.                                                                                                                                                                       |
+| `dashboard/templates/dashboard/region_crs.html`                                                            | Modified | Tokenised Region CR table plus tab-driven region editability (§5.1).                                                                                                                                                                             |
+| `dashboard/templates/dashboard/*_analysis.html`, `dashboard.html`, `vendor_dashboard.html`             | Modified | Analytics pages use the shared tokens and theme-aware Chart.js chrome.                                                                                                                                                                            |
+| `dashboard/templates/dashboard/iframe_*.html`                                                              | Modified | Overlay/notice pages use tokens and the pre-paint theme script.                                                                                                                                                                                   |
+| `README.md`, `docs/*.md`                                                                                 | Modified | Discoverability and maintenance notes.                                                                                                                                                                                                            |
 
 ## 3. Change flow
 
@@ -78,18 +78,18 @@ Light mode keeps the existing blue operations identity. Dark mode moves to deep
 petrol surfaces with cyan as the signal colour, so the console reads as a
 night-shift control room rather than a dimmed copy of the light theme.
 
-| Role | Light | Dark |
-|---|---|---|
+| Role           | Light       | Dark        |
+| -------------- | ----------- | ----------- |
 | App background | `#edf3fa` | `#0a1214` |
-| Surface | `#ffffff` | `#101b1e` |
+| Surface        | `#ffffff` | `#101b1e` |
 | Raised surface | `#f7f9fc` | `#152428` |
-| Primary | `#0a5ea8` | `#67d4e8` |
-| Text | `#1b2b3d` | `#e6f1f2` |
-| Muted | `#6b7280` | `#94aeb2` |
-| Border | `#d5dde8` | `#263c42` |
-| Success | `#147d4b` | `#5ee0a0` |
-| Warning | `#b45309` | `#f4b860` |
-| Danger | `#c62d42` | `#ff8296` |
+| Primary        | `#0a5ea8` | `#67d4e8` |
+| Text           | `#1b2b3d` | `#e6f1f2` |
+| Muted          | `#6b7280` | `#94aeb2` |
+| Border         | `#d5dde8` | `#263c42` |
+| Success        | `#147d4b` | `#5ee0a0` |
+| Warning        | `#b45309` | `#f4b860` |
+| Danger         | `#c62d42` | `#ff8296` |
 
 Tables use a quiet raised header, row dividers instead of a full grid, sticky
 headers inside scroll regions, and tabular numerals for counts. Buttons share a
@@ -105,12 +105,12 @@ Buttons no longer carry per-page ad-hoc colours. Every action maps to one of fou
 token roles, so light/dark, hover, and disabled states resolve from the same
 variables:
 
-| Role | Tokens | Used for |
-|---|---|---|
-| Primary | `--btn-primary-*` | The main action on a panel (Apply Filter, Start). |
-| Neutral | `--btn-neutral-*` | Browse / fetch / filter / sort actions. |
-| Caution | `--btn-caution-*` | Upload and other write-back actions. |
-| Positive | `--btn-positive-*` | Download and other confirm/save actions. |
+| Role     | Tokens               | Used for                                          |
+| -------- | -------------------- | ------------------------------------------------- |
+| Primary  | `--btn-primary-*`  | The main action on a panel (Apply Filter, Start). |
+| Neutral  | `--btn-neutral-*`  | Browse / fetch / filter / sort actions.           |
+| Caution  | `--btn-caution-*`  | Upload and other write-back actions.              |
+| Positive | `--btn-positive-*` | Download and other confirm/save actions.          |
 
 ### Region editability (Region CRs)
 
@@ -231,11 +231,11 @@ The CR Wise Status table highlights the four task-status columns
 (`CR_Hygiene_Checks`, `Install_Test_Plan_Downloads`, `MOP_Attachment`,
 `CR_Approvals`) in both themes:
 
-| Value | Light theme | Dark theme |
-|---|---|---|
-| `Success` / `Successful` | Green background, dark green text | Dark green background, success text |
-| `Unsuccess` / `Unsuccessful` / `Fail` / `Failed` / `Failure` | Red background, dark red text | Dark red background, danger text |
-| `Pending` | Amber background, brown text | Dark amber background, warning text |
+| Value                                                                  | Light theme                       | Dark theme                          |
+| ---------------------------------------------------------------------- | --------------------------------- | ----------------------------------- |
+| `Success` / `Successful`                                           | Green background, dark green text | Dark green background, success text |
+| `Unsuccess` / `Unsuccessful` / `Fail` / `Failed` / `Failure` | Red background, dark red text     | Dark red background, danger text    |
+| `Pending`                                                            | Amber background, brown text      | Dark amber background, warning text |
 
 The cell class is applied only to those columns, and the table-cell selectors
 (`.region-cr-table td.status-cell-*`) override the default cell background.
@@ -259,14 +259,14 @@ so the table stays scannable while every value remains reachable.
 
 ## 6. Motion contract
 
-| Moment | Motion | Why |
-|---|---|---|
-| Initial page load | Header drops in, content/footer rise once | Establishes hierarchy without repeating per card. |
-| Active task | Status dot pulses only for `Running` and auth-wait states | Motion maps to live work, not decoration. |
-| Log update | Newest log row slides in only when the log signature changes | Avoids re-animating the same list every poll. |
-| Download becomes ready | One short ring pulse on the button | Confirms a state transition. |
-| Auth overlay | Fade overlay + small modal rise | Explains that focus moved to a dialog. |
-| Buttons | Short press/hover transition | Gives tactile feedback without moving layout. |
+| Moment                 | Motion                                                       | Why                                               |
+| ---------------------- | ------------------------------------------------------------ | ------------------------------------------------- |
+| Initial page load      | Header drops in, content/footer rise once                    | Establishes hierarchy without repeating per card. |
+| Active task            | Status dot pulses only for `Running` and auth-wait states  | Motion maps to live work, not decoration.         |
+| Log update             | Newest log row slides in only when the log signature changes | Avoids re-animating the same list every poll.     |
+| Download becomes ready | One short ring pulse on the button                           | Confirms a state transition.                      |
+| Auth overlay           | Fade overlay + small modal rise                              | Explains that focus moved to a dialog.            |
+| Buttons                | Short press/hover transition                                 | Gives tactile feedback without moving layout.     |
 
 `prefers-reduced-motion: reduce` collapses all animation and transition
 durations to near-zero and disables the live-status pulse.

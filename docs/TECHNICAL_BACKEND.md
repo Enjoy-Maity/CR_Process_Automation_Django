@@ -36,6 +36,13 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 |  | `cr_process_automation/dashboard/CR_Wise_Status/` | CR-wise status view and fetch API. |
 |  | `cr_process_automation/dashboard/Night_Execution/` | Separate job-based night-execution flow. |
 |  | `cr_process_automation/dashboard/vendor_dashboard/` | Present in tree; routes are commented out in `urls.py`. |
+|  | `cr_process_automation/dashboard/access.py` | `NAV_SECTIONS` registry, role hierarchy, `module_access`/`module_access_json` decorators, nav helpers. |
+|  | `cr_process_automation/dashboard/Team/` | Availability entry/analysis views, bulk-update/analysis APIs, `TeamAvailabilityConsumer` (ws/team/availability/&lt;date&gt;/). |
+|  | `cr_process_automation/dashboard/Mail/` | Mail Center/Mail ID Database views, mail job APIs (claim/result CAS), `MailConsumer` (per-user groups). |
+|  | `cr_process_automation/dashboard/utils/dead_row_cleanup.py` | Dead-row cleaner: keyset batches, keep-latest EXISTS rule, state file. |
+|  | `cr_process_automation/dashboard/management/commands/cleanup_dead_rows.py` | `--dry-run`, `--older-than-days`, `--batch-size`, `--keep-latest-inactive` flags; also invoked by the automatic cadence. |
+| ASGI | `cr_process_automation/cr_process_automation/asgi.py` | `ProtocolTypeRouter`: HTTP → Django ASGI, websocket → `AllowedHostsOriginValidator` + `AuthMiddlewareStack` + `dashboard/routing.py`. |
+|  | `cr_process_automation/dashboard/routing.py` | WebSocket `urlpatterns` (team availability, mail). |
 | Frontend | `cr_process_automation/dashboard/static/dashboard/js/dashboard.js` | Task polling/start/auth overlay. |
 |  | `cr_process_automation/dashboard/static/dashboard/js/date_display.js` | Display-only `2-Nov-2026` formatting over native date inputs; values stay ISO. |
 |  | `cr_process_automation/dashboard/static/dashboard/js/region_locks.js` | Region lock heartbeat on every logged-in page (loaded from `base_main.html`). |
@@ -107,6 +114,20 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 | `/api/niam/save-changes/` | `views.save_niam_template_changes` | POST JSON `{date, rows}`. |
 | `/niam-credentials/`, `/api/user/update-niam-credentials/` | `views.niam_credentials_view`, `views.update_niam_credentials` | Self-service NIAM OLM ID/password update. |
 | `/change-password/`, `/api/user/update-password/` | `views.change_password_view`, `views.update_password` | Self-service application password change: verifies the current password, runs Django's password validators, saves the hash and keeps the session alive (JSON POST). |
+| `/execution/`, `/itsm-tasks/`, `/niam-ticket-status/` | `views.cr_execution_view`, `views.itsm_tasks_view`, `views.niam_ticket_status_view` | Scaffold pages (CR Execution, ITSM Tasks, NIAM Ticket Status) for the Executor role. |
+| `/team/availability/` | `Team_views.team_availability_view` | Availability entry page; also serves `?format=json&date=YYYY-MM-DD` as the polling list endpoint. |
+| `/team/availability/analysis/` | `Team_views.team_availability_analysis_view` | Availability analysis page (Today/1M/3M/6M/1Y). |
+| `/api/team/availability/bulk-update/` | `Team_views.team_availability_bulk_update` | Validated batch upsert in one `default`-alias transaction; broadcasts after commit. |
+| `/api/team/availability/analysis/` | `Team_views.team_availability_analysis_data` | GET `?range=day\|1m\|3m\|6m\|1y[&date=]`; exact N-day inclusive windows (1/30/90/180/365). |
+| `/mail/`, `/mail/recipients/` | `Mail_views.mail_center_view`, `Mail_views.mail_id_database_view` | Mail Center compose page and Mail ID Database CRUD page (Validator+). |
+| `/api/mail/jobs/` | `Mail_views.mail_jobs` | GET own jobs (`?status=`; Admin sees all) / POST multipart create with data-URI inline extraction. |
+| `/api/mail/jobs/<pk>/payload/` | `Mail_views.mail_job_payload` | Full job payload for the bridge; attachments hydrated to `data_b64`. |
+| `/api/mail/jobs/<pk>/claim/` | `Mail_views.mail_job_claim` | Atomic `pending → processing` CAS; 10-min stale-lease reclaim; 409 if owned. |
+| `/api/mail/jobs/<pk>/result/` | `Mail_views.mail_job_result` | CAS `processing → done/failed` only; late results get 409 and never overwrite. |
+| `/api/mail/jobs/<pk>/attachments/<att_pk>/`, `.../inline-images/<img_pk>/` | `Mail_views.mail_attachment`, `Mail_views.mail_inline_image` | Ownership-checked downloads (nosniff + CSP sandbox on images). |
+| `/api/mail/recipients/`, `/api/mail/recipients/<pk>/` | `Mail_views.mail_recipients`, `Mail_views.mail_recipient_detail` | Mail ID Database CRUD with casefolded, validated, unique-scope rows. |
+| `ws/team/availability/<YYYY-MM-DD>/` | `TeamAvailabilityConsumer` | WebSocket broadcast group `team_availability_<date>`; Admin/Validator only (close 4403 otherwise). |
+| `ws/mail/...` | `MailConsumer` | Per-user groups `mail_jobs_user_<id>` plus an admin group; job status updates only. |
 
 ### Page context
 
@@ -239,6 +260,10 @@ Resolved files must be under `settings.HOST_DOWNLOAD_FOLDER` or the user's priva
 | `NiamDomainsTable`, `NIAMCircleTable`, `NIAMProjectNameTable`, `NIAMRequestForTable`, `NIAMAccessTypeTable`, `NIAMActivityNameTable` | Admin-editable lookup data for NIAM dropdowns. |
 | `RegionLock` | Unique `region`, `locked_by`, `session_key`, `locked_at`, `expires_at`; `is_expired()`. |
 | `UserDeviceSession` | One row per user (`OneToOne`): the currently allowed `session_key`, the device `fingerprint` (SHA-256 of the `cr_device_id` cookie + User-Agent), `device_label`, `user_agent`, `ip_address`, `created_at`, `last_login_at`. |
+| `TeamAvailability` | Availability row per user/day: `user` FK, `date`, `status` (`Available`/`Absent`/`Buffer`/`Training`), `note`, `updated_by`; unique `(user, date)`, index `(date, status)`. |
+| `MailJob` | Queued mail: `action` (`create`/`send`/`reply`), `to`/`cc`/`bcc`, `subject`, `body`, `body_is_html`, reply fields, `status` (`pending`/`processing`/`done`/`failed`), `retry_count`, `error`/`detail`, `created_by`. |
+| `MailAttachment` / `MailInlineImage` | Files/inline images owned by a `MailJob`; inline images are magic-byte validated (png/jpeg/gif/webp). |
+| `MailRecipient` | Recipient directory: `domain`/`circle`/`noc` scope + `to`/`cc` email lists, casefolded normalized, unique scope, `active` flag, `updated_by`. |
 
 ### Copy-on-write behavior
 
@@ -246,6 +271,7 @@ Resolved files must be under `settings.HOST_DOWNLOAD_FOLDER` or the user's priva
 - New/stale PKs are inserted as active `version=1`. `skip_cow=True` bypasses this path.
 - `SelectedDateTable.save()` mirrors CoW and calls `_sync_to_master_cr_database()`, which locks active `MasterCRDatabase` rows for the same `cr_no`, deactivates them, and inserts a new active version.
 - `CRWiseStatus.save()` implements the same versioning locally and is constrained to one active row per `cr_no`.
+- Since migration `0015_cow_timestamps`, `CoWModel` carries `created_at`/`updated_at`; every deactivation path stamps `updated_at` (consumed by the dead-row cleaner). Migration `0016_team_and_mail_models` adds `TeamAvailability` and the mail models.
 
 ### Routing and sync
 
