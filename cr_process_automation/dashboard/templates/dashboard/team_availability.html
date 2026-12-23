@@ -1,45 +1,237 @@
 {% extends 'dashboard/base_module.html' %}
+{% load static %}
 {% block module_content %}
-<header class="module-page-head">
-    <h2 class="module-page-title">Team Availability</h2>
-    <p class="module-page-desc">Mark each team member's availability for the selected day.</p>
-</header>
+<style>
+    .ta-page { color: var(--text); }
+    .ta-page .availability-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        margin: 12px 0 8px;
+        padding: 12px;
+        background: var(--surface-2);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+    }
+    .ta-page .ta-date-form { display: flex; align-items: center; gap: 8px; margin-right: auto; }
+    .ta-page .field-label { font-size: 13px; font-weight: 700; color: var(--muted); }
+    .ta-page .text-input {
+        background: var(--surface);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 7px 10px;
+        font-size: 13px;
+        font-family: var(--font-ui);
+    }
+    .ta-page .text-input:focus-visible {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: 1px;
+        border-color: var(--primary);
+    }
+    .ta-page .btn {
+        border: 1px solid transparent;
+        border-radius: 8px;
+        padding: 8px 16px;
+        min-height: 36px;
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: background-color var(--motion-fast), border-color var(--motion-fast), opacity var(--motion-fast);
+    }
+    .ta-page .btn-primary {
+        background: var(--btn-primary-bg);
+        border-color: var(--btn-primary-border);
+        color: var(--btn-primary-fg);
+    }
+    .ta-page .btn-primary:hover:not(:disabled) { background: var(--btn-primary-bg-hover); }
+    .ta-page .btn-secondary {
+        background: var(--btn-neutral-bg);
+        border-color: var(--btn-neutral-border);
+        color: var(--btn-neutral-fg);
+    }
+    .ta-page .btn-secondary:hover:not(:disabled) { background: var(--btn-neutral-bg-hover); }
+    .ta-page .btn:disabled { opacity: 0.6; cursor: not-allowed; }
 
-<div class="availability-toolbar">
-    <label class="field-label" for="availability-date">Date</label>
-    <input type="date" id="availability-date" class="text-input" value="{{ today }}">
-    <button type="button" id="all-available-btn" class="btn btn-secondary">All Available</button>
-    <button type="button" id="availability-submit-btn" class="btn btn-primary">Submit</button>
+    .ta-page .ta-status-bar {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        margin: 6px 0 12px;
+        font-size: 12.5px;
+        color: var(--muted);
+    }
+    .ta-page .live-indicator {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 10px;
+        border-radius: 999px;
+        background: var(--surface-3);
+        border: 1px solid var(--border);
+        font-weight: 700;
+        color: var(--text);
+    }
+    .ta-page .live-indicator::before {
+        content: "";
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--warning);
+    }
+    .ta-page .live-indicator.is-live::before { background: var(--success); }
+    .ta-page .live-indicator.is-polling::before { background: var(--warning); }
+    .ta-page .ta-remote-hint { color: var(--warning); font-weight: 600; }
+
+    .ta-page .table-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+    .ta-page .data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .ta-page .data-table th,
+    .ta-page .data-table td {
+        padding: 9px 12px;
+        border-bottom: 1px solid var(--border);
+        text-align: left;
+        vertical-align: middle;
+    }
+    .ta-page .data-table th { background: var(--surface-3); font-weight: 700; white-space: nowrap; }
+    .ta-page .data-table tbody tr:last-child td { border-bottom: 0; }
+    .ta-page .data-table tbody tr:hover td { background: var(--surface-2); }
+
+    .ta-page .ta-segmented {
+        display: inline-flex;
+        flex-wrap: nowrap;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        overflow: hidden;
+        background: var(--surface);
+    }
+    .ta-page .ta-segment {
+        position: relative;
+        cursor: pointer;
+        margin: 0;
+        border-right: 1px solid var(--border);
+    }
+    .ta-page .ta-segment:last-child { border-right: 0; }
+    .ta-page .ta-segment input {
+        position: absolute;
+        opacity: 0;
+        width: 1px;
+        height: 1px;
+    }
+    .ta-page .ta-segment span {
+        display: inline-block;
+        padding: 6px 11px;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--muted);
+        background: var(--surface);
+        transition: background-color var(--motion-fast), color var(--motion-fast);
+        user-select: none;
+    }
+    .ta-page .ta-segment:hover span { background: var(--surface-3); color: var(--text); }
+    .ta-page .ta-segment input:focus-visible + span { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+    .ta-page .ta-segment-available input:checked + span { background: var(--success); color: #ffffff; }
+    .ta-page .ta-segment-absent input:checked + span { background: var(--danger); color: #ffffff; }
+    .ta-page .ta-segment-buffer input:checked + span { background: var(--warning); color: #ffffff; }
+    .ta-page .ta-segment-training input:checked + span { background: var(--btn-primary-bg); color: var(--btn-primary-fg); }
+    html[data-theme="dark"] .ta-page .ta-segment-available input:checked + span,
+    html[data-theme="dark"] .ta-page .ta-segment-absent input:checked + span,
+    html[data-theme="dark"] .ta-page .ta-segment-buffer input:checked + span { color: #071316; }
+
+    .ta-page .ta-note-input { width: 100%; min-width: 150px; }
+
+    .ta-page .ta-toasts {
+        position: fixed;
+        right: 20px;
+        bottom: 20px;
+        z-index: 1200;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        max-width: 360px;
+        pointer-events: none;
+    }
+    .ta-page .ta-toast {
+        padding: 10px 14px;
+        border-radius: 8px;
+        background: var(--surface);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-left: 4px solid var(--primary);
+        box-shadow: var(--shadow);
+        font-size: 13px;
+        font-weight: 600;
+    }
+    .ta-page .ta-toast-success { border-left-color: var(--success); }
+    .ta-page .ta-toast-error { border-left-color: var(--danger); }
+    .ta-page .ta-toast-info { border-left-color: var(--primary); }
+</style>
+
+<div class="ta-page" id="team-availability-root"
+     data-date="{{ selected_date }}"
+     data-current-username="{{ request.user.username }}"
+     data-bulk-url="{% url 'team_availability_bulk_update' %}"
+     data-list-url="{% url 'team_availability' %}">
+    <header class="module-page-head">
+        <h2 class="module-page-title">Team Availability</h2>
+        <p class="module-page-desc">Mark each team member's availability for the selected day.</p>
+    </header>
+
+    <div class="availability-toolbar">
+        <form method="get" action="{% url 'team_availability' %}" class="ta-date-form" id="availability-date-form">
+            <label class="field-label" for="availability-date">Date</label>
+            <input type="date" id="availability-date" name="date" class="text-input"
+                   value="{{ selected_date }}" max="{{ today }}"
+                   onchange="if (this.value) { this.form.submit(); }">
+        </form>
+        <button type="button" id="all-available-btn" class="btn btn-secondary">All Available</button>
+        <button type="button" id="availability-submit-btn" class="btn btn-primary">Submit</button>
+    </div>
+
+    <div class="ta-status-bar">
+        <span id="availability-live-indicator" class="live-indicator" data-mode="live" role="status">Live updates</span>
+        <span id="availability-save-status" aria-live="polite"></span>
+        <span id="availability-remote-hint" class="ta-remote-hint" role="status" hidden></span>
+    </div>
+
+    <div class="table-scroll">
+        <table class="data-table" id="availability-table">
+            <thead>
+                <tr>
+                    <th>Member</th>
+                    <th>Role</th>
+                    <th>Status</th>
+                    <th>Note</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for entry in member_rows %}
+                <tr data-user-id="{{ entry.member.id }}" data-user-name="{{ entry.member.employee_name|default:entry.member.username }}">
+                    <td>{{ entry.member.employee_name|default:entry.member.username }}</td>
+                    <td>{{ entry.member.role }}</td>
+                    <td>
+                        <div class="ta-segmented" role="radiogroup" aria-label="Status for {{ entry.member.employee_name|default:entry.member.username }}">
+                            {% for value, label in status_choices %}
+                            <label class="ta-segment ta-segment-{{ value|lower }}">
+                                <input type="radio" class="availability-status" name="status-{{ entry.member.id }}"
+                                       value="{{ value }}"{% if entry.status == value %} checked{% endif %}>
+                                <span>{{ label }}</span>
+                            </label>
+                            {% endfor %}
+                        </div>
+                    </td>
+                    <td><input type="text" class="text-input availability-note ta-note-input" maxlength="255"
+                               value="{{ entry.note }}" placeholder="Optional note"></td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="4">No active team members found.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <div id="availability-toasts" class="ta-toasts" aria-live="polite" aria-atomic="false"></div>
 </div>
 
-<div class="table-scroll">
-    <table class="data-table" id="availability-table">
-        <thead>
-            <tr>
-                <th>Member</th>
-                <th>Role</th>
-                <th>Status</th>
-                <th>Note</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for member in members %}
-            <tr data-user-id="{{ member.id }}">
-                <td>{{ member.employee_name|default:member.username }}</td>
-                <td>{{ member.role }}</td>
-                <td>
-                    <select class="text-input availability-status">
-                        {% for value, label in status_choices %}
-                        <option value="{{ value }}"{% if availability|default_if_none:'' == value %} selected{% endif %}>{{ label }}</option>
-                        {% endfor %}
-                    </select>
-                </td>
-                <td><input type="text" class="text-input availability-note" maxlength="255" placeholder="Optional note"></td>
-            </tr>
-            {% empty %}
-            <tr><td colspan="4">No active team members found.</td></tr>
-            {% endfor %}
-        </tbody>
-    </table>
-</div>
+<script src="{% static 'dashboard/js/team_availability.js' %}" defer></script>
 {% endblock %}

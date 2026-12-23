@@ -1,19 +1,332 @@
 {% extends 'dashboard/base_module.html' %}
 {% block module_content %}
-<header class="module-page-head">
-    <h2 class="module-page-title">Team Availability Analysis</h2>
-    <p class="module-page-desc">Availability trends for the team over the selected period.</p>
-</header>
+<style>
+    .ta-analysis-page { color: var(--text); }
+    .ta-analysis-page .range-filter {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 12px 0 16px;
+    }
+    .ta-analysis-page .range-filter .region-tab-btn {
+        padding: 7px 14px;
+        font-size: 13px;
+        min-height: 34px;
+    }
+    .ta-analysis-page .ta-kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+        gap: 12px;
+        margin-bottom: 16px;
+    }
+    .ta-analysis-page .ta-kpi-card {
+        padding: 14px 16px;
+        background: var(--surface-2);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        border-top: 3px solid var(--primary);
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+    .ta-analysis-page .ta-kpi-card.ta-kpi-available { border-top-color: var(--success); }
+    .ta-analysis-page .ta-kpi-card.ta-kpi-absent { border-top-color: var(--danger); }
+    .ta-analysis-page .ta-kpi-card.ta-kpi-buffer { border-top-color: var(--warning); }
+    .ta-analysis-page .ta-kpi-card.ta-kpi-training { border-top-color: var(--primary); }
+    .ta-analysis-page .ta-kpi-label { font-size: 12.5px; font-weight: 700; color: var(--muted); }
+    .ta-analysis-page .ta-kpi-value { font-size: 26px; font-weight: 700; color: var(--text); line-height: 1.15; }
+    .ta-analysis-page .ta-kpi-note { font-size: 11.5px; color: var(--muted); }
 
-<div class="range-filter" id="availability-range-buttons">
-    <button type="button" class="region-tab-btn active" data-range="day">Today</button>
-    <button type="button" class="region-tab-btn" data-range="1m">Past Month</button>
-    <button type="button" class="region-tab-btn" data-range="3m">Past 3 Months</button>
-    <button type="button" class="region-tab-btn" data-range="6m">Past 6 Months</button>
-    <button type="button" class="region-tab-btn" data-range="1y">Past Year</button>
+    .ta-analysis-page .ta-summary-card { margin-bottom: 16px; background: var(--surface-2); }
+    .ta-analysis-page .ta-summary-head {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 10px;
+    }
+    .ta-analysis-page .ta-summary-title { margin: 0; font-size: 15px; color: var(--text); }
+    .ta-analysis-page .ta-range-caption { font-size: 12.5px; color: var(--muted); }
+
+    .ta-analysis-page .ta-legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        align-items: center;
+        font-size: 12px;
+        color: var(--muted);
+        margin-bottom: 12px;
+    }
+    .ta-analysis-page .ta-legend-item { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+    .ta-analysis-page .ta-dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+    .ta-analysis-page .ta-fill-available { background: var(--success); }
+    .ta-analysis-page .ta-fill-absent { background: var(--danger); }
+    .ta-analysis-page .ta-fill-buffer { background: var(--warning); }
+    .ta-analysis-page .ta-fill-training { background: var(--primary); }
+
+    .ta-analysis-page .ta-overall-bar {
+        display: flex;
+        width: 100%;
+        height: 14px;
+        border-radius: 7px;
+        overflow: hidden;
+        background: var(--surface-3);
+        margin-bottom: 16px;
+        border: 1px solid var(--border);
+    }
+
+    .ta-analysis-page .ta-table-scroll {
+        overflow-x: auto;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--surface);
+    }
+    .ta-analysis-page .data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .ta-analysis-page .data-table th,
+    .ta-analysis-page .data-table td {
+        padding: 9px 12px;
+        border-bottom: 1px solid var(--border);
+        text-align: left;
+        vertical-align: middle;
+    }
+    .ta-analysis-page .data-table th { background: var(--surface-3); font-weight: 700; white-space: nowrap; }
+    .ta-analysis-page .data-table td.ta-num,
+    .ta-analysis-page .data-table th.ta-num { text-align: center; font-variant-numeric: tabular-nums; }
+    .ta-analysis-page .data-table tbody tr:last-child td { border-bottom: 0; }
+    .ta-analysis-page .ta-bar-cell { min-width: 200px; width: 24%; }
+    .ta-analysis-page .ta-stack-bar {
+        display: flex;
+        width: 100%;
+        height: 12px;
+        border-radius: 6px;
+        overflow: hidden;
+        background: var(--surface-3);
+        border: 1px solid var(--border);
+    }
+    .ta-analysis-page .ta-empty {
+        margin: 0;
+        padding: 20px;
+        text-align: center;
+        color: var(--muted);
+        font-size: 13px;
+        background: var(--surface-2);
+        border: 1px dashed var(--border);
+        border-radius: var(--radius);
+    }
+</style>
+
+<div class="ta-analysis-page" id="availability-analysis-root"
+     data-analysis-url="{% url 'team_availability_analysis_data' %}">
+    <header class="module-page-head">
+        <h2 class="module-page-title">Team Availability Analysis</h2>
+        <p class="module-page-desc">Availability trends for the team over the selected period.</p>
+    </header>
+
+    <div class="range-filter" id="availability-range-buttons" role="group" aria-label="Analysis range">
+        <button type="button" class="region-tab-btn active" data-range="day" aria-pressed="true">Today</button>
+        <button type="button" class="region-tab-btn" data-range="1m" aria-pressed="false">Past Month</button>
+        <button type="button" class="region-tab-btn" data-range="3m" aria-pressed="false">Past 3 Months</button>
+        <button type="button" class="region-tab-btn" data-range="6m" aria-pressed="false">Past 6 Months</button>
+        <button type="button" class="region-tab-btn" data-range="1y" aria-pressed="false">Past Year</button>
+    </div>
+
+    <div class="ta-kpi-grid" id="availability-kpi-grid" aria-live="polite"></div>
+
+    <div class="content-card ta-summary-card" id="availability-analysis-panel">
+        <div class="ta-summary-head">
+            <h3 class="ta-summary-title">Member Availability Breakdown</h3>
+            <span class="ta-range-caption" id="analysis-range-caption"></span>
+        </div>
+
+        <div class="ta-legend" aria-label="Status legend">
+            <span class="ta-legend-item"><span class="ta-dot ta-fill-available"></span>Available</span>
+            <span class="ta-legend-item"><span class="ta-dot ta-fill-absent"></span>Absent</span>
+            <span class="ta-legend-item"><span class="ta-dot ta-fill-buffer"></span>Buffer</span>
+            <span class="ta-legend-item"><span class="ta-dot ta-fill-training"></span>Training</span>
+        </div>
+
+        <div class="ta-overall-bar" id="overall-availability-bar" role="img" aria-label="Overall status distribution"></div>
+
+        <div class="ta-table-scroll">
+            <table class="data-table" id="availability-analysis-table">
+                <thead>
+                    <tr>
+                        <th>Member</th>
+                        <th>Role</th>
+                        <th class="ta-num">Available</th>
+                        <th class="ta-num">Absent</th>
+                        <th class="ta-num">Buffer</th>
+                        <th class="ta-num">Training</th>
+                        <th class="ta-num">Total</th>
+                        <th class="ta-num">Availability %</th>
+                        <th>Distribution</th>
+                    </tr>
+                </thead>
+                <tbody id="availability-analysis-tbody"></tbody>
+            </table>
+        </div>
+        <p class="ta-empty" id="availability-analysis-status">Loading availability data...</p>
+    </div>
 </div>
 
-<div class="content-card" id="availability-analysis-panel">
-    <p class="empty-state">Availability analysis is being prepared - data will appear here.</p>
-</div>
+<script>
+(function () {
+    "use strict";
+
+    var root = document.getElementById("availability-analysis-root");
+    if (!root) return;
+
+    var apiUrl = root.getAttribute("data-analysis-url");
+    var buttons = Array.prototype.slice.call(root.querySelectorAll("[data-range]"));
+    var kpiGrid = document.getElementById("availability-kpi-grid");
+    var tbody = document.getElementById("availability-analysis-tbody");
+    var statusLine = document.getElementById("availability-analysis-status");
+    var caption = document.getElementById("analysis-range-caption");
+    var overallBar = document.getElementById("overall-availability-bar");
+
+    var STATUSES = [
+        { key: "Available", cls: "ta-fill-available" },
+        { key: "Absent", cls: "ta-fill-absent" },
+        { key: "Buffer", cls: "ta-fill-buffer" },
+        { key: "Training", cls: "ta-fill-training" }
+    ];
+    var currentRange = "day";
+    var requestSeq = 0;
+
+    function el(tag, className, text) {
+        var node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined && text !== null) node.textContent = String(text);
+        return node;
+    }
+
+    function setActiveButton(rangeKey) {
+        buttons.forEach(function (btn) {
+            var active = btn.getAttribute("data-range") === rangeKey;
+            btn.classList.toggle("active", active);
+            btn.setAttribute("aria-pressed", active ? "true" : "false");
+        });
+    }
+
+    function renderKpis(data) {
+        var totals = data.totals || {};
+        var available = totals.Available || 0;
+        var totalRecords = (totals.Available || 0) + (totals.Absent || 0) +
+            (totals.Buffer || 0) + (totals.Training || 0);
+        var rate = totalRecords > 0 ? ((available * 100) / totalRecords).toFixed(1) + "%" : "0%";
+
+        var cards = [
+            { label: "Total Records", value: totalRecords, note: "Member-days recorded", cls: "" },
+            { label: "Available", value: available, note: rate + " of all records", cls: "ta-kpi-available" },
+            { label: "Absent", value: totals.Absent || 0, note: "Absences in range", cls: "ta-kpi-absent" },
+            { label: "Buffer", value: totals.Buffer || 0, note: "Buffer days", cls: "ta-kpi-buffer" },
+            { label: "Training", value: totals.Training || 0, note: "Training days", cls: "ta-kpi-training" }
+        ];
+
+        while (kpiGrid.firstChild) kpiGrid.removeChild(kpiGrid.firstChild);
+        cards.forEach(function (card) {
+            var box = el("div", "ta-kpi-card" + (card.cls ? " " + card.cls : ""));
+            box.appendChild(el("span", "ta-kpi-label", card.label));
+            box.appendChild(el("span", "ta-kpi-value", card.value));
+            box.appendChild(el("span", "ta-kpi-note", card.note));
+            kpiGrid.appendChild(box);
+        });
+    }
+
+    function buildStackBar(counts, total, labelPrefix) {
+        var bar = el("div", labelPrefix ? "ta-bar-track" : "");
+        var barEl = el("div", labelPrefix ? "ta-stack-bar" : "ta-overall-bar");
+        if (!labelPrefix) barEl.id = "overall-availability-bar";
+        barEl.setAttribute("role", "img");
+        barEl.setAttribute("aria-label", labelPrefix || "Overall status distribution");
+
+        var denom = total > 0 ? total : 1;
+        STATUSES.forEach(function (s) {
+            var value = counts[s.key] || 0;
+            var seg = el("div", s.cls);
+            seg.style.width = (value * 100 / denom).toFixed(2) + "%";
+            seg.title = s.key + ": " + value + (total > 0 ? " (" + (value * 100 / total).toFixed(1) + "%)" : "");
+            barEl.appendChild(seg);
+        });
+        if (labelPrefix) {
+            bar.appendChild(barEl);
+            return bar;
+        }
+        return barEl;
+    }
+
+    function renderMembers(members) {
+        while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
+        members.forEach(function (m) {
+            var tr = document.createElement("tr");
+            tr.setAttribute("data-user-id", m.user_id);
+
+            tr.appendChild(el("td", "", m.name));
+            tr.appendChild(el("td", "", m.role));
+
+            STATUSES.forEach(function (s) {
+                tr.appendChild(el("td", "ta-num", m[s.key] || 0));
+            });
+            tr.appendChild(el("td", "ta-num", m.total || 0));
+            var totalCount = m.total || 0;
+            tr.appendChild(el("td", "ta-num", totalCount === 0 ? "\u2014" : ((m.availability_pct || 0) + "%")));
+
+            var barTd = el("td", "ta-bar-cell");
+            barTd.appendChild(buildStackBar(m, m.total || 0, "Availability for " + m.name));
+            tr.appendChild(barTd);
+
+            tbody.appendChild(tr);
+        });
+    }
+
+    function loadRange(rangeKey) {
+        currentRange = rangeKey;
+        setActiveButton(rangeKey);
+        var seq = ++requestSeq;
+        statusLine.textContent = "Loading availability data...";
+        statusLine.style.display = "block";
+
+        return fetch(apiUrl + "?range=" + encodeURIComponent(rangeKey), {
+            headers: { "X-Requested-With": "XMLHttpRequest" }
+        }).then(function (resp) {
+            return resp.json().then(function (data) {
+                if (!resp.ok) throw new Error(data.error || "Request failed");
+                return data;
+            });
+        }).then(function (data) {
+            if (seq !== requestSeq) return;
+            renderKpis(data);
+            renderMembers(data.members || []);
+
+            var totalAll = (data.totals.Available || 0) + (data.totals.Absent || 0) +
+                (data.totals.Buffer || 0) + (data.totals.Training || 0);
+            var freshBar = buildStackBar(data.totals, totalAll, false);
+            overallBar.parentNode.replaceChild(freshBar, overallBar);
+            overallBar = freshBar;
+
+            caption.textContent = data.start + " to " + data.end;
+            if (!data.members || !data.members.length) {
+                statusLine.textContent = "No team members found for this range.";
+                statusLine.style.display = "block";
+            } else {
+                statusLine.style.display = "none";
+            }
+        }).catch(function (err) {
+            if (seq !== requestSeq) return;
+            statusLine.textContent = "Could not load availability analysis: " + (err.message || err);
+            statusLine.style.display = "block";
+        });
+    }
+
+    buttons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+            var rangeKey = btn.getAttribute("data-range");
+            if (rangeKey && rangeKey !== currentRange) loadRange(rangeKey);
+        });
+    });
+
+    loadRange(currentRange);
+})();
+</script>
 {% endblock %}
