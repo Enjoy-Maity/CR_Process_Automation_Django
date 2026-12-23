@@ -1,9 +1,20 @@
+import json
 import logging
+import os
+import sys
 import threading
+from datetime import datetime, timedelta, timezone as dt_timezone
+from pathlib import Path
 
 from django.apps import AppConfig
 
 logger = logging.getLogger(__name__)
+
+# Dead-row cleanup scheduler state (process-local).
+_CLEANUP_THREAD_LOCK = threading.Lock()
+_CLEANUP_THREAD_STARTED = False
+_CLEANUP_STOP_EVENT = threading.Event()
+_MANAGE_PROG_NAMES = {"manage.py", "__main__.py", "django-admin", "django-admin.py"}
 
 # Serialises the one-off startup work across waitress/gunicorn threads. An
 # RLock is required because the seed's first query recursively emits
@@ -58,6 +69,152 @@ def reconcile_stale_task_runs() -> int:
     )
 
 
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=dt_timezone.utc)
+    return value.astimezone(dt_timezone.utc)
+
+
+def should_run_cleanup(state_path, now, retention_days) -> bool:
+    """Pure scheduling decision: True if a cleanup is due at *now*.
+
+    Due when no last-successful-run record exists (never run before, missing or
+    unreadable state file) or when ``now - last_success >= retention_days`` days.
+    Does not touch the database and never raises on missing/corrupt state.
+    """
+    last_success = None
+    try:
+        data = json.loads(Path(state_path).read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            stamp = data.get("last_success_at") or data.get("last_run")
+            if stamp:
+                last_success = datetime.fromisoformat(str(stamp))
+    except (OSError, ValueError, TypeError):
+        last_success = None
+
+    if last_success is None:
+        return True
+    return (_as_utc(now) - _as_utc(last_success)) >= timedelta(
+        days=float(retention_days)
+    )
+
+
+def _env_float(name, default):
+    try:
+        return float(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def _should_autostart_cleanup_thread(argv=None, environ=None) -> bool:
+    """Decide whether ready() may launch the background cleanup thread."""
+    argv = sys.argv if argv is None else argv
+    environ = os.environ if environ is None else environ
+
+    enabled = str(environ.get("DEAD_ROW_CLEANUP_AUTOSTART", "1")).strip().lower()
+    if enabled in {"0", "false", "no", "off"}:
+        return False
+
+    args = [str(a) for a in argv]
+    if not args:
+        return False
+    prog = os.path.basename(args[0]).lower()
+
+    # Never start in test runs (manage.py test, python -m django test, pytest).
+    if "pytest" in prog:
+        return False
+    if len(args) > 1 and args[1].lower() in {"test", "testserver"}:
+        return False
+
+    subcommand = args[1].lower() if len(args) > 1 else ""
+    is_manage_entry = (
+        prog in _MANAGE_PROG_NAMES
+        or prog.endswith("manage.py")
+        or prog.startswith("django-admin")
+    )
+    if is_manage_entry:
+        # One-off management commands (migrate, makemigrations, shell,
+        # cleanup_dead_rows, bare `manage.py`, ...) must never spawn a daemon.
+        if subcommand != "runserver":
+            return False
+        if "--noreload" in args[2:]:
+            return True
+        # Autoreload parent sets RUN_MAIN only for the child process.
+        return str(environ.get("RUN_MAIN", "")).strip().lower() == "true"
+
+    # Long-lived non-manage entrypoints (wsgi.py, waitress-serve, gunicorn, ...).
+    return True
+
+
+def _run_scheduled_cleanup_once() -> bool:
+    """Run cleanup if due; record success only after cleanup completes."""
+    from django.db import close_old_connections
+    from django.utils import timezone
+
+    from dashboard.utils.dead_row_cleanup import (
+        cleanup_dead_rows,
+        default_state_path,
+        write_last_success,
+    )
+
+    state_path = default_state_path()
+    retention_days = _env_float("DEAD_ROW_RETENTION_DAYS", 7)
+    if retention_days < 0:
+        retention_days = 7.0
+
+    close_old_connections()
+    try:
+        if not should_run_cleanup(state_path, timezone.now(), retention_days):
+            return False
+        cleanup_dead_rows(older_than_days=retention_days)
+        write_last_success(state_path, timezone.now())
+        return True
+    finally:
+        close_old_connections()
+
+
+def _dead_row_cleanup_loop():
+    check_hours = _env_float("DEAD_ROW_CLEANUP_CHECK_HOURS", 24)
+    if check_hours <= 0:
+        check_hours = 24.0
+    interval_seconds = check_hours * 3600.0
+
+    # Check once at startup (state file prevents frequent runs), then sleep.
+    while not _CLEANUP_STOP_EVENT.is_set():
+        try:
+            _run_scheduled_cleanup_once()
+        except Exception:
+            logger.exception("Scheduled dead-row cleanup check failed.")
+        if _CLEANUP_STOP_EVENT.wait(interval_seconds):
+            break
+
+
+def start_dead_row_cleanup_thread():
+    """Start the daemon cleanup thread at most once per process (if allowed)."""
+    global _CLEANUP_THREAD_STARTED
+    if not _should_autostart_cleanup_thread():
+        return None
+
+    with _CLEANUP_THREAD_LOCK:
+        if _CLEANUP_THREAD_STARTED:
+            return None
+        _CLEANUP_THREAD_STARTED = True
+
+    thread = threading.Thread(
+        target=_dead_row_cleanup_loop,
+        name="dead-row-cleanup",
+        daemon=True,
+    )
+    try:
+        thread.start()
+    except Exception:
+        with _CLEANUP_THREAD_LOCK:
+            _CLEANUP_THREAD_STARTED = False
+        raise
+    logger.info("Started dead-row cleanup daemon thread.")
+    return thread
+
+
 # class DashboardConfig(AppConfig):
 #     default_auto_field = 'django.db.models.BigAutoField'
 #     name = 'dashboard'
@@ -88,6 +245,13 @@ class DashboardConfig(AppConfig):
             dispatch_uid="dashboard.startup_tasks",
             weak=False,
         )
+
+        # Optional 7-day dead-row cleanup daemon. Never runs during tests,
+        # one-off management commands, or the runserver reloader parent.
+        try:
+            start_dead_row_cleanup_thread()
+        except Exception:
+            logger.exception("Failed to start dead-row cleanup thread.")
 
     @staticmethod
     def _on_first_connection(sender, connection, **kwargs):

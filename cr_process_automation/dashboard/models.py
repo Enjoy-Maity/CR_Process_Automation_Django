@@ -35,6 +35,8 @@ class CoWModel(models.Model):
         related_name="historical_versions",
         help_text="Links to the previous version of this record",
     )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         abstract = True
@@ -64,7 +66,11 @@ class CoWModel(models.Model):
                 kwargs.pop("force_insert", None)
                 kwargs.pop("update_fields", None)
 
-                cls.objects.using("default").filter(pk=self.pk).update(is_active=False)
+                # .update() bypasses auto_now; stamp deactivation time so dead
+                # rows age from when they became inactive (updated_at).
+                cls.objects.using("default").filter(pk=self.pk).update(
+                    is_active=False, updated_at=timezone.now()
+                )
                 self.parent_reference_id = old.pk
                 self.version = old.version + 1
                 self.pk = None
@@ -284,7 +290,9 @@ class MasterCRDatabase(CoWModel):
             kwargs.pop("update_fields", None)
             with transaction.atomic(using="default"):
                 old_instance = MasterCRDatabase.objects.using("default").select_for_update().get(pk=self.pk)
-                MasterCRDatabase.objects.using("default").filter(pk=self.pk).update(is_active=False)
+                MasterCRDatabase.objects.using("default").filter(pk=self.pk).update(
+                    is_active=False, updated_at=timezone.now()
+                )
                 self.parent_reference_id = old_instance.pk
                 self.version = old_instance.version + 1
                 self.pk = None
@@ -611,7 +619,9 @@ class SelectedDateTable(CoWModel):
                                 .filter(pk=self.pk).first())
 
             if old_instance is not None:
-                SelectedDateTable.objects.using("default").filter(pk=self.pk).update(is_active=False)
+                SelectedDateTable.objects.using("default").filter(pk=self.pk).update(
+                    is_active=False, updated_at=timezone.now()
+                )
                 self.parent_reference_id = old_instance.pk
                 self.version = old_instance.version + 1
                 self.pk = None
@@ -794,7 +804,7 @@ class SelectedDateTable(CoWModel):
         # ).save(skip_cow=True)
         MasterCRDatabase.objects.using("default").filter(
             cr_no=self.cr_no, is_active=True
-        ).update(is_active=False)
+        ).update(is_active=False, updated_at=timezone.now())
 
         MasterCRDatabase(
             is_active=True,
