@@ -1,29 +1,558 @@
 {% extends 'dashboard/base_module.html' %}
 {% block module_content %}
-<header class="module-page-head">
-    <h2 class="module-page-title">Mail ID Database</h2>
-    <p class="module-page-desc">To/Cc recipient mail ids per domain, circle and NOC.</p>
-</header>
+<style>
+.mdb-page {
+    --mdb-radius: 10px;
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+.mdb-page .module-page-desc {
+    color: var(--muted);
+    margin: 6px 0 0;
+    text-align: center;
+}
+.mdb-card {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--mdb-radius);
+    padding: 14px;
+}
+.mdb-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+.mdb-toolbar-left, .mdb-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.mdb-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 7px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--btn-neutral-border);
+    background: var(--btn-neutral-bg);
+    color: var(--btn-neutral-fg);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.mdb-btn:hover:not(:disabled) { background: var(--btn-neutral-bg-hover); }
+.mdb-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.mdb-btn-primary {
+    background: var(--btn-primary-bg);
+    border-color: var(--btn-primary-border);
+    color: var(--btn-primary-fg);
+}
+.mdb-btn-primary:hover:not(:disabled) { background: var(--btn-primary-bg-hover); }
+.mdb-btn-danger {
+    background: transparent;
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+}
+.mdb-btn-danger:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+.mdb-btn-sm { padding: 4px 9px; font-size: 12px; }
+.mdb-input, .mdb-textarea {
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+}
+.mdb-input:focus, .mdb-textarea:focus {
+    outline: none;
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px var(--focus-ring);
+}
+.mdb-search { width: min(320px, 100%); }
+.mdb-table-wrap {
+    overflow: auto;
+    max-height: 560px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+}
+.mdb-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+}
+.mdb-table th, .mdb-table td {
+    padding: 8px 10px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+}
+.mdb-table th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--surface-3);
+    font-weight: 700;
+    white-space: nowrap;
+}
+.mdb-table tbody tr:last-child td { border-bottom: none; }
+.mdb-table td.mdb-emails { max-width: 320px; word-break: break-word; }
+.mdb-muted { color: var(--muted); }
+.mdb-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+}
+.mdb-badge.is-active { color: var(--success); background: color-mix(in srgb, var(--success) 14%, transparent); }
+.mdb-badge.is-inactive { color: var(--muted); background: color-mix(in srgb, var(--muted) 14%, transparent); }
+.mdb-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    background: var(--overlay);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+}
+.mdb-backdrop[hidden] { display: none !important; }
+.mdb-modal {
+    width: min(640px, 100%);
+    max-height: 90vh;
+    overflow: auto;
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: var(--shadow);
+    padding: 18px;
+}
+.mdb-modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 14px;
+}
+.mdb-modal-head h3 { margin: 0; color: var(--primary); font-size: 17px; }
+.mdb-close {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 22px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 2px 6px;
+}
+.mdb-grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+}
+@media (max-width: 640px) { .mdb-grid-3 { grid-template-columns: minmax(0, 1fr); } }
+.mdb-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+.mdb-field label { font-size: 12px; font-weight: 600; color: var(--muted); }
+.mdb-textarea { resize: vertical; min-height: 76px; }
+.mdb-hint { font-size: 11px; color: var(--muted); font-weight: 400; }
+.mdb-check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; margin-bottom: 10px; }
+.mdb-error {
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--border));
+    color: var(--danger);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 12.5px;
+    margin-bottom: 10px;
+    white-space: pre-wrap;
+}
+.mdb-error[hidden] { display: none !important; }
+.mdb-banner { margin-bottom: 10px; }
+</style>
 
-<div class="content-card">
-    <table class="data-table">
-        <thead>
-            <tr><th>Domain</th><th>Circle</th><th>NOC</th><th>To</th><th>Cc</th><th>Active</th></tr>
-        </thead>
-        <tbody>
-            {% for recipient in recipients %}
-            <tr>
-                <td>{{ recipient.domain }}</td>
-                <td>{{ recipient.circle }}</td>
-                <td>{{ recipient.noc }}</td>
-                <td>{{ recipient.to_emails }}</td>
-                <td>{{ recipient.cc_emails }}</td>
-                <td>{{ recipient.is_active|yesno:"Yes,No" }}</td>
-            </tr>
-            {% empty %}
-            <tr><td colspan="6">No recipient mappings yet.</td></tr>
-            {% endfor %}
-        </tbody>
-    </table>
+<div class="mdb-page" id="mdb-root" data-recipients-url="{% url 'mail_recipients' %}">
+    <header class="module-page-head">
+        <h2 class="module-page-title">Mail ID Database</h2>
+        <p class="module-page-desc">To/Cc recipient mail ids per domain, circle and NOC.</p>
+    </header>
+
+    <section class="mdb-card">
+        <div class="mdb-toolbar">
+            <div class="mdb-toolbar-left">
+                <button type="button" id="mdb-add-btn" class="mdb-btn mdb-btn-primary">+ Add Recipient Mapping</button>
+                <button type="button" id="mdb-reload-btn" class="mdb-btn">Reload</button>
+            </div>
+            <input type="search" id="mdb-filter" class="mdb-input mdb-search"
+                   placeholder="Filter by domain, circle, NOC or email..." aria-label="Filter recipients">
+        </div>
+        <div id="mdb-banner" class="mdb-error mdb-banner" role="alert" hidden></div>
+
+        <div class="mdb-table-wrap">
+            <table class="mdb-table" id="mdb-table">
+                <thead>
+                    <tr>
+                        <th>Domain</th>
+                        <th>Circle</th>
+                        <th>NOC</th>
+                        <th>To</th>
+                        <th>Cc</th>
+                        <th>Active</th>
+                        <th>Updated By</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="mdb-tbody">
+                    {% for recipient in recipients %}
+                    <tr data-recipient-id="{{ recipient.id }}">
+                        <td>{{ recipient.domain }}</td>
+                        <td>{{ recipient.circle }}</td>
+                        <td>{{ recipient.noc|default:"-" }}</td>
+                        <td class="mdb-emails">{{ recipient.to_emails }}</td>
+                        <td class="mdb-emails">{{ recipient.cc_emails|default:"-" }}</td>
+                        <td>{{ recipient.is_active|yesno:"Yes,No" }}</td>
+                        <td>{{ recipient.updated_by.username|default:"-" }}</td>
+                        <td class="mdb-muted">Use Reload to edit</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="8" class="mdb-muted">No recipient mappings yet.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <p class="mdb-hint" style="margin:8px 0 0;">
+            Use Mail Center to load these To/Cc addresses into a draft. Separate multiple addresses with commas, semicolons or new lines.
+        </p>
+    </section>
+
+    {{ recipients_payload|json_script:"mdb-initial-data" }}
+    {% csrf_token %}
+
+    <div id="mdb-modal-backdrop" class="mdb-backdrop" hidden>
+        <div class="mdb-modal" role="dialog" aria-modal="true" aria-labelledby="mdb-modal-title">
+            <div class="mdb-modal-head">
+                <h3 id="mdb-modal-title">Add Recipient Mapping</h3>
+                <button type="button" class="mdb-close" id="mdb-close-btn" aria-label="Close">&times;</button>
+            </div>
+            <form id="mdb-form" novalidate>
+                <input type="hidden" id="mdb-id" value="">
+                <div id="mdb-form-error" class="mdb-error" role="alert" hidden></div>
+
+                <div class="mdb-grid-3">
+                    <div class="mdb-field">
+                        <label for="mdb-domain">Domain *</label>
+                        <input type="text" id="mdb-domain" class="mdb-input" maxlength="100" required placeholder="e.g. RAN">
+                    </div>
+                    <div class="mdb-field">
+                        <label for="mdb-circle">Circle *</label>
+                        <input type="text" id="mdb-circle" class="mdb-input" maxlength="100" required placeholder="e.g. TN">
+                    </div>
+                    <div class="mdb-field">
+                        <label for="mdb-noc">NOC</label>
+                        <input type="text" id="mdb-noc" class="mdb-input" maxlength="100" placeholder="e.g. NOC-East">
+                    </div>
+                </div>
+
+                <div class="mdb-field">
+                    <label for="mdb-to-emails">To emails *</label>
+                    <textarea id="mdb-to-emails" class="mdb-textarea" required
+                              placeholder="alice@example.com; bob@example.com"></textarea>
+                    <span class="mdb-hint">Comma, semicolon or newline separated. Stored lowercase and deduplicated.</span>
+                </div>
+
+                <div class="mdb-field">
+                    <label for="mdb-cc-emails">Cc emails</label>
+                    <textarea id="mdb-cc-emails" class="mdb-textarea"
+                              placeholder="Optional Cc recipients"></textarea>
+                </div>
+
+                <label class="mdb-check" for="mdb-is-active">
+                    <input type="checkbox" id="mdb-is-active" checked> Active (available in Mail Center directory)
+                </label>
+
+                <div class="mdb-actions" style="justify-content:flex-end;">
+                    <button type="button" id="mdb-cancel-btn" class="mdb-btn">Cancel</button>
+                    <button type="submit" id="mdb-save-btn" class="mdb-btn mdb-btn-primary">Save Mapping</button>
+                </div>
+            </form>
+        </div>
+    </div>
 </div>
+
+<script>
+(function () {
+    "use strict";
+
+    var root = document.getElementById("mdb-root");
+    if (!root) return;
+    var baseUrl = root.dataset.recipientsUrl;
+    var initialEl = document.getElementById("mdb-initial-data");
+    var state = [];
+    try {
+        state = JSON.parse(initialEl.textContent) || [];
+    } catch (err) {
+        state = [];
+    }
+
+    var tbody = document.getElementById("mdb-tbody");
+    var filterInput = document.getElementById("mdb-filter");
+    var banner = document.getElementById("mdb-banner");
+    var backdrop = document.getElementById("mdb-modal-backdrop");
+    var modalTitle = document.getElementById("mdb-modal-title");
+    var form = document.getElementById("mdb-form");
+    var idInput = document.getElementById("mdb-id");
+    var domainInput = document.getElementById("mdb-domain");
+    var circleInput = document.getElementById("mdb-circle");
+    var nocInput = document.getElementById("mdb-noc");
+    var toInput = document.getElementById("mdb-to-emails");
+    var ccInput = document.getElementById("mdb-cc-emails");
+    var activeInput = document.getElementById("mdb-is-active");
+    var formError = document.getElementById("mdb-form-error");
+    var saveBtn = document.getElementById("mdb-save-btn");
+    var lastFocused = null;
+
+    function csrfToken() {
+        if (typeof window.getCookie === "function") {
+            var t = window.getCookie("csrftoken");
+            if (t) return t;
+        }
+        var parts = document.cookie.split(";");
+        for (var i = 0; i < parts.length; i++) {
+            var part = parts[i].trim();
+            if (part.indexOf("csrftoken=") === 0) return decodeURIComponent(part.slice(10));
+        }
+        var input = form.querySelector('input[name="csrfmiddlewaretoken"]');
+        return input ? input.value : "";
+    }
+
+    function showBanner(msg) {
+        if (!msg) {
+            banner.hidden = true;
+            banner.textContent = "";
+        } else {
+            banner.textContent = msg;
+            banner.hidden = false;
+        }
+    }
+
+    function showFormError(msg) {
+        if (!msg) {
+            formError.hidden = true;
+            formError.textContent = "";
+        } else {
+            formError.textContent = msg;
+            formError.hidden = false;
+        }
+    }
+
+    function makeCell(text, className) {
+        var td = document.createElement("td");
+        if (className) td.className = className;
+        td.textContent = text == null || text === "" ? "-" : String(text);
+        return td;
+    }
+
+    function renderTable() {
+        var needle = (filterInput.value || "").trim().toLowerCase();
+        var filtered = state.filter(function (r) {
+            if (!needle) return true;
+            return [r.domain, r.circle, r.noc, r.to_emails, r.cc_emails, r.updated_by]
+                .join(" ").toLowerCase().indexOf(needle) !== -1;
+        });
+
+        tbody.textContent = "";
+        if (!filtered.length) {
+            var tr = document.createElement("tr");
+            var td = makeCell(state.length ? "No mappings match the current filter." : "No recipient mappings yet. Click '+ Add Recipient Mapping' to create one.", "mdb-muted");
+            td.colSpan = 8;
+            tr.appendChild(td);
+            tbody.appendChild(tr);
+            return;
+        }
+
+        filtered.forEach(function (r) {
+            var tr = document.createElement("tr");
+            tr.dataset.recipientId = r.id;
+            tr.appendChild(makeCell(r.domain));
+            tr.appendChild(makeCell(r.circle));
+            tr.appendChild(makeCell(r.noc));
+            tr.appendChild(makeCell(r.to_emails, "mdb-emails"));
+            tr.appendChild(makeCell(r.cc_emails, "mdb-emails"));
+
+            var statusTd = document.createElement("td");
+            var badge = document.createElement("span");
+            badge.className = "mdb-badge " + (r.is_active ? "is-active" : "is-inactive");
+            badge.textContent = r.is_active ? "Yes" : "No";
+            statusTd.appendChild(badge);
+            tr.appendChild(statusTd);
+
+            tr.appendChild(makeCell(r.updated_by));
+
+            var actionsTd = document.createElement("td");
+            var wrap = document.createElement("div");
+            wrap.className = "mdb-actions";
+
+            var editBtn = document.createElement("button");
+            editBtn.type = "button";
+            editBtn.className = "mdb-btn mdb-btn-sm";
+            editBtn.textContent = "Edit";
+            editBtn.addEventListener("click", function () { openModal(r); });
+            wrap.appendChild(editBtn);
+
+            var delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = "mdb-btn mdb-btn-sm mdb-btn-danger";
+            delBtn.textContent = "Delete";
+            delBtn.addEventListener("click", function () { deleteRow(r, delBtn); });
+            wrap.appendChild(delBtn);
+
+            actionsTd.appendChild(wrap);
+            tr.appendChild(actionsTd);
+            tbody.appendChild(tr);
+        });
+    }
+
+    function openModal(rec) {
+        lastFocused = document.activeElement;
+        showFormError("");
+        showBanner("");
+        if (rec) {
+            modalTitle.textContent = "Edit Recipient Mapping #" + rec.id;
+            idInput.value = String(rec.id);
+            domainInput.value = rec.domain || "";
+            circleInput.value = rec.circle || "";
+            nocInput.value = rec.noc || "";
+            toInput.value = rec.to_emails || "";
+            ccInput.value = rec.cc_emails || "";
+            activeInput.checked = !!rec.is_active;
+        } else {
+            modalTitle.textContent = "Add Recipient Mapping";
+            idInput.value = "";
+            form.reset();
+            activeInput.checked = true;
+        }
+        backdrop.hidden = false;
+        domainInput.focus();
+    }
+
+    function closeModal() {
+        backdrop.hidden = true;
+        showFormError("");
+        if (lastFocused && typeof lastFocused.focus === "function") lastFocused.focus();
+    }
+
+    function upsertLocal(rec) {
+        var idx = -1;
+        for (var i = 0; i < state.length; i++) {
+            if (Number(state[i].id) === Number(rec.id)) { idx = i; break; }
+        }
+        if (idx >= 0) state[idx] = rec;
+        else state.push(rec);
+        state.sort(function (a, b) {
+            return String(a.domain).localeCompare(String(b.domain)) ||
+                   String(a.circle).localeCompare(String(b.circle)) ||
+                   String(a.noc).localeCompare(String(b.noc));
+        });
+    }
+
+    async function loadAll() {
+        try {
+            var resp = await fetch(baseUrl, { credentials: "same-origin", cache: "no-store" });
+            var data = await resp.json().catch(function () { return {}; });
+            if (!resp.ok) throw new Error(data.error || ("HTTP " + resp.status));
+            state = data.recipients || [];
+            renderTable();
+            showBanner("");
+        } catch (err) {
+            showBanner("Could not load recipients: " + (err.message || err));
+        }
+    }
+
+    async function deleteRow(rec, btn) {
+        var label = rec.domain + " / " + rec.circle + (rec.noc ? " / " + rec.noc : "");
+        if (!window.confirm("Delete recipient mapping " + label + "?")) return;
+        btn.disabled = true;
+        try {
+            var resp = await fetch(baseUrl + encodeURIComponent(rec.id) + "/", {
+                method: "DELETE",
+                credentials: "same-origin",
+                headers: { "X-CSRFToken": csrfToken() }
+            });
+            var data = await resp.json().catch(function () { return {}; });
+            if (!resp.ok) throw new Error(data.error || ("HTTP " + resp.status));
+            state = state.filter(function (r) { return Number(r.id) !== Number(rec.id); });
+            renderTable();
+            showBanner("");
+        } catch (err) {
+            showBanner("Delete failed: " + (err.message || err));
+            btn.disabled = false;
+        }
+    }
+
+    document.getElementById("mdb-add-btn").addEventListener("click", function () { openModal(null); });
+    document.getElementById("mdb-reload-btn").addEventListener("click", loadAll);
+    document.getElementById("mdb-close-btn").addEventListener("click", closeModal);
+    document.getElementById("mdb-cancel-btn").addEventListener("click", closeModal);
+    backdrop.addEventListener("click", function (e) { if (e.target === backdrop) closeModal(); });
+    document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && !backdrop.hidden) closeModal();
+    });
+    filterInput.addEventListener("input", renderTable);
+
+    form.addEventListener("submit", async function (e) {
+        e.preventDefault();
+        showFormError("");
+
+        var payload = {
+            domain: domainInput.value,
+            circle: circleInput.value,
+            noc: nocInput.value,
+            to_emails: toInput.value,
+            cc_emails: ccInput.value,
+            is_active: activeInput.checked
+        };
+        var id = idInput.value.trim();
+        var url = id ? (baseUrl + encodeURIComponent(id) + "/") : baseUrl;
+        var method = id ? "PUT" : "POST";
+
+        saveBtn.disabled = true;
+        try {
+            var resp = await fetch(url, {
+                method: method,
+                credentials: "same-origin",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRFToken": csrfToken()
+                },
+                body: JSON.stringify(payload)
+            });
+            var data = await resp.json().catch(function () { return {}; });
+            if (!resp.ok) {
+                throw new Error(data.error || data.message || ("Request failed (HTTP " + resp.status + ")"));
+            }
+            if (data.recipient) upsertLocal(data.recipient);
+            renderTable();
+            closeModal();
+        } catch (err) {
+            showFormError(err.message || String(err));
+        } finally {
+            saveBtn.disabled = false;
+        }
+    });
+
+    renderTable();
+})();
+</script>
 {% endblock %}
