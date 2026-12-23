@@ -1,14 +1,15 @@
 /*
  * Page <-> Outlook COM bridge dispatcher (client architecture).
  *
- * Preferred route: Outlook Bridge browser extension via window.postMessage
- *   page -> { channel: "outlook-native-bridge", id, payload }
- *   page <- { channel: "outlook-native-bridge-result", id, ok, bridgeUnavailable, response, error }
- * Fallback route (only when the bridge is unreachable / not injected):
- *   http://127.0.0.1:8765  (GET /health, then POST /mail-task)
- *
- * Never retries a job through the helper when Outlook/COM answered ok:false
- * (bridgeUnavailable === false); retrying could create duplicate drafts/sends.
+ * Safety rules (prevent duplicate Outlook actions):
+ * - Fallback to the local helper (127.0.0.1:8765) happens ONLY when a request
+ *   was NEVER handed to the extension: bridge not ready/detected, or postMessage
+ *   threw synchronously before posting. Once postMessage returns, Outlook may
+ *   execute the job even if the response never arrives -> deliveryUnknown=true,
+ *   bridgeUnavailable=false, NEVER auto-retried via the helper.
+ * - For the local helper, only a failed /health check counts as "unavailable".
+ *   Errors after POST /mail-task starts (network drop, timeout, HTTP error,
+ *   ok:false COM result) are never retried and never clobber bridgeUnavailable.
  */
 (function () {
     "use strict";
@@ -55,6 +56,8 @@
     function makeError(message, bridgeUnavailable, extra) {
         var err = new Error(message || "Bridge error");
         err.bridgeUnavailable = bridgeUnavailable === true;
+        err.handedOver = !(bridgeUnavailable === true);
+        err.deliveryUnknown = false;
         if (extra) {
             for (var k in extra) {
                 if (Object.prototype.hasOwnProperty.call(extra, k)) err[k] = extra[k];
@@ -76,7 +79,7 @@
         if (extensionAvailable()) {
             mode = "extension";
             label = helperReady
-                ? "Extension bridge detected (local helper fallback ready)"
+                ? "Extension bridge detected (local helper available)"
                 : "Extension bridge detected";
         } else if (helperReady) {
             mode = "helper";
@@ -132,8 +135,15 @@
     function sendViaExtension(payload, timeoutMs) {
         var limit = typeof timeoutMs === "number" ? timeoutMs : EXTENSION_TIMEOUT_MS;
         return new Promise(function (resolve, reject) {
+            if (!extensionAvailable()) {
+                // Never handed to the extension: safe to fall back to helper.
+                reject(makeError("Extension bridge is not ready.", true, { handedOver: false }));
+                return;
+            }
+
             var id = makeRequestId();
             var finished = false;
+            var handedOver = false;
             var timer = null;
 
             function cleanup() {
@@ -152,24 +162,42 @@
                     resolve(d.response || { ok: true });
                     return;
                 }
-                var msg = d.error || (d.response && d.response.error) || "Native bridge reported an error";
-                reject(makeError(msg, d.bridgeUnavailable === true, { response: d.response || null }));
+                var msg = d.error || (d.response && d.response.error) || "Outlook bridge reported an error";
+                // Request WAS handed over -> never auto-fallback (avoid duplicate sends).
+                reject(makeError(msg, false, {
+                    handedOver: true,
+                    deliveryUnknown: false,
+                    response: d.response || null
+                }));
             }
 
             timer = setTimeout(function () {
                 cleanup();
                 reject(makeError(
-                    "Extension bridge timed out after " + Math.round(limit / 1000) + "s.",
-                    true
+                    "Extension bridge timed out after " + Math.round(limit / 1000) +
+                        "s. Delivery status is unknown - check Outlook before retrying manually (not retried via helper).",
+                    false,
+                    { handedOver: true, deliveryUnknown: true }
                 ));
             }, limit);
 
             window.addEventListener("message", onMessage);
             try {
                 window.postMessage({ channel: CHANNEL_REQUEST, id: id, payload: payload }, "*");
+                handedOver = true;
             } catch (err) {
                 cleanup();
-                reject(makeError("Could not message the browser extension: " + (err && err.message ? err.message : err), true));
+                if (handedOver) {
+                    reject(makeError("Bridge handover error: " + (err && err.message ? err.message : err), false, {
+                        handedOver: true,
+                        deliveryUnknown: true
+                    }));
+                } else {
+                    // postMessage threw before posting: nothing was handed over.
+                    reject(makeError("Could not message the browser extension: " + (err && err.message ? err.message : err), true, {
+                        handedOver: false
+                    }));
+                }
             }
         });
     }
@@ -199,59 +227,88 @@
         return probePromise;
     }
 
-    function sendViaHelper(payload) {
+    function helperHealthCheck() {
         return fetchWithTimeout(HELPER_URL + "/health", { cache: "no-store" }, HELPER_HEALTH_TIMEOUT_MS)
             .then(function (resp) {
                 return resp.json().catch(function () { return null; }).then(function (data) {
                     if (!resp.ok || !data || !data.ok) {
-                        throw makeError("Local helper health check failed on 127.0.0.1:8765.", true);
+                        throw new Error("unhealthy");
                     }
-                    helperReady = true;
-                    helperProbed = true;
-                    notifyStatus();
                 });
             })
-            .catch(function (err) {
-                if (err && err.bridgeUnavailable === false) throw err;
+            .catch(function () {
                 helperReady = false;
                 helperProbed = true;
                 notifyStatus();
-                if (err && err.bridgeUnavailable === true) throw err;
-                throw makeError("Local helper is not reachable on http://127.0.0.1:8765.", true);
-            })
-            .then(function () {
-                return fetchWithTimeout(HELPER_URL + "/mail-task", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(payload)
-                }, HELPER_TASK_TIMEOUT_MS).then(function (resp) {
-                    return resp.json().catch(function () { return null; }).then(function (data) {
-                        if (!data) {
-                            throw makeError("Local helper returned a non-JSON response (HTTP " + resp.status + ").", false);
-                        }
-                        if (!resp.ok || !data.ok) {
-                            // Job reached the local helper / Outlook COM - never retry elsewhere.
-                            throw makeError(data.error || ("Local helper failed (HTTP " + resp.status + ")"), false, {
-                                response: data
-                            });
-                        }
-                        return data;
-                    });
+                // Only /health failures mean the helper is unavailable before any task POST.
+                throw makeError("Local helper is not reachable on http://127.0.0.1:8765.", true, {
+                    handedOver: false,
+                    deliveryUnknown: false
                 });
-            })
-            .then(function (data) {
-                lastVia = "helper";
-                helperReady = true;
-                helperProbed = true;
-                notifyStatus();
-                return data;
-            })
-            .catch(function (err) {
-                if (err && err.bridgeUnavailable === false) {
-                    notifyStatus();
-                }
-                throw err;
             });
+    }
+
+    async function sendViaHelper(payload) {
+        await helperHealthCheck();
+        helperReady = true;
+        helperProbed = true;
+        notifyStatus();
+
+        var resp;
+        try {
+            resp = await fetchWithTimeout(HELPER_URL + "/mail-task", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            }, HELPER_TASK_TIMEOUT_MS);
+        } catch (err) {
+            // POST already attempted: never retry; Outlook may still process the task.
+            notifyStatus();
+            throw makeError(
+                "Local helper connection failed during /mail-task; delivery status is unknown (not retried): " +
+                    (err && err.message ? err.message : String(err)),
+                false,
+                { handedOver: true, deliveryUnknown: true }
+            );
+        }
+
+        var data = await resp.json().catch(function () { return null; });
+        if (!data) {
+            throw makeError(
+                "Local helper returned a non-JSON response during /mail-task (HTTP " + resp.status + "); delivery status unknown.",
+                false,
+                { handedOver: true, deliveryUnknown: true }
+            );
+        }
+        if (!resp.ok || !data.ok) {
+            // Genuine COM / helper task error (ok:false): preserve bridgeUnavailable=false.
+            notifyStatus();
+            throw makeError(data.error || ("Local helper task failed (HTTP " + resp.status + ")"), false, {
+                handedOver: true,
+                deliveryUnknown: false,
+                response: data
+            });
+        }
+
+        lastVia = "helper";
+        helperReady = true;
+        notifyStatus();
+        return data;
+    }
+
+    async function runViaHelper(payload, note) {
+        var helperResponse = await sendViaHelper(payload);
+        if (helperResponse && helperResponse.ok === false) {
+            // Defensive only; sendViaHelper already rejects ok:false without retrying.
+            throw makeError(helperResponse.error || "Local helper task failed.", false, {
+                handedOver: true,
+                deliveryUnknown: false,
+                response: helperResponse
+            });
+        }
+        var result = { ok: true, via: "helper", response: helperResponse };
+        if (note) result.note = note;
+        return result;
     }
 
     async function dispatch(payload) {
@@ -263,57 +320,29 @@
             try {
                 var extResponse = await sendViaExtension(payload);
                 if (extResponse && extResponse.ok === false) {
-                    throw makeError(extResponse.error || "Outlook task failed.", false, { response: extResponse });
+                    throw makeError(extResponse.error || "Outlook task failed.", false, {
+                        handedOver: true,
+                        deliveryUnknown: false,
+                        response: extResponse
+                    });
                 }
                 lastVia = "extension";
                 extensionReady = true;
                 notifyStatus();
                 return { ok: true, via: "extension", response: extResponse };
             } catch (err) {
-                if (!err || err.bridgeUnavailable !== true) {
-                    // Outlook/COM answered ok:false -> never retry via helper.
+                // Fallback ONLY when never handed over to the extension.
+                if (!err || err.bridgeUnavailable !== true || err.handedOver !== false) {
                     throw err;
                 }
-                // Bridge itself unreachable: safe to try local helper.
-                try {
-                    var helperResponse = await sendViaHelper(payload);
-                    if (helperResponse && helperResponse.ok === false) {
-                        throw makeError(helperResponse.error || "Local helper task failed.", false, { response: helperResponse });
-                    }
-                    return {
-                        ok: true,
-                        via: "helper",
-                        response: helperResponse,
-                        note: "Extension bridge unavailable (" + (err.message || err) + "); used local helper."
-                    };
-                } catch (helperErr) {
-                    throw makeError(
-                        "Extension bridge unavailable (" + (err.message || String(err)) + "); local helper failed: " +
-                            (helperErr && helperErr.message ? helperErr.message : String(helperErr)),
-                        true,
-                        { cause: helperErr }
-                    );
-                }
+                return runViaHelper(
+                    payload,
+                    "Extension bridge not reached (" + (err.message || String(err)) + "); used local helper."
+                );
             }
         }
 
-        // Extension not injected: use the local helper directly.
-        try {
-            var directHelperResponse = await sendViaHelper(payload);
-            if (directHelperResponse && directHelperResponse.ok === false) {
-                throw makeError(directHelperResponse.error || "Local helper task failed.", false, { response: directHelperResponse });
-            }
-            return { ok: true, via: "helper", response: directHelperResponse };
-        } catch (directErr) {
-            if (directErr && directErr.bridgeUnavailable !== false) {
-                throw makeError(
-                    "Outlook extension is not installed/detected and the local helper is offline on 127.0.0.1:8765.",
-                    true,
-                    { cause: directErr }
-                );
-            }
-            throw directErr;
-        }
+        return runViaHelper(payload, "Extension bridge not detected; used local helper.");
     }
 
     window.addEventListener("online", function () { probeHelper(); });

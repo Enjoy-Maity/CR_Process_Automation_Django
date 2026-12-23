@@ -1,9 +1,12 @@
 /*
  * Mail Center queue processor and compose UI.
  *
- * - Polls own pending jobs every 5s (plus WebSocket /ws/mail/jobs/ pushes with
- *   reconnect backoff) and dispatches ONE job at a time through window.MailBridge
- *   (Outlook COM is single-threaded), then reports to mail_job_result.
+ * - Polls own pending jobs via ?status=pending&limit=200 every 5s (plus
+ *   WebSocket /ws/mail/jobs/ hints with reconnect backoff), atomically claims
+ *   each job via /claim/ before dispatch, and dispatches ONE job at a time
+ *   through window.MailBridge (Outlook COM is single-threaded).
+ * - Reports each claimed job's result once; server enforces processing->done
+ *   CAS (409 on late/duplicate results) and stale-lease reclaim (10 min).
  * - Hydrates attachment / inline-image URLs (authenticated via the browser
  *   session) into data_b64 before handing the payload to the native host,
  *   because the native host fetches URLs without Django cookies.
@@ -18,6 +21,8 @@
     var userId = Number(root.dataset.userId || 0);
     var POLL_INTERVAL_MS = 5000;
     var HELPER_STATUS_INTERVAL_MS = 30000;
+    var ATTEMPT_RETENTION_MS = 60 * 60 * 1000; // > 10 min server claim lease
+    var MAX_ATTEMPT_ENTRIES = 2000;
 
     var form = document.getElementById("mail-compose-form");
     var actionSelect = document.getElementById("mail-action");
@@ -39,9 +44,11 @@
 
     var bodyMode = "plain";
     var jobsCache = [];
+    var pendingJobs = [];
     var processing = false;
     var activeJobId = null;
-    var attemptedJobIds = new Set();
+    var attemptedJobIds = new Map(); // jobId -> timestamp first attempted
+    var skipUntil = new Map(); // jobId -> timestamp until which claim-409s are skipped
     var knownStatuses = {};
     var statusesSeeded = false;
     var refreshTimer = null;
@@ -52,18 +59,68 @@
     var wsStopped = false;
     var submitting = false;
 
+    function safeDecode(value) {
+        try { return decodeURIComponent(value); } catch (_) { return value; }
+    }
+
     function csrfToken() {
         if (typeof window.getCookie === "function") {
-            var t = window.getCookie("csrftoken");
-            if (t) return t;
+            try {
+                var t = window.getCookie("csrftoken");
+                if (t) return t;
+            } catch (_) { /* fall through */ }
         }
+        var meta = document.querySelector('meta[name="csrf-token"]');
+        if (meta && meta.getAttribute("content")) return meta.getAttribute("content");
+        var csrfInput = document.querySelector('input[name="csrfmiddlewaretoken"]');
+        if (csrfInput && csrfInput.value) return csrfInput.value;
         var parts = document.cookie.split(";");
         for (var i = 0; i < parts.length; i++) {
             var part = parts[i].trim();
-            if (part.indexOf("csrftoken=") === 0) return decodeURIComponent(part.slice(10));
+            if (part.indexOf("csrftoken=") === 0) return safeDecode(part.slice(10));
         }
-        var csrfInput = form ? form.querySelector('input[name="csrfmiddlewaretoken"]') : null;
-        return csrfInput ? csrfInput.value : "";
+        return "";
+    }
+
+    function assertJson(resp) {
+        var ct = (resp && resp.headers && resp.headers.get("content-type")) || "";
+        if (ct.toLowerCase().indexOf("application/json") === -1) {
+            throw new Error("Expected JSON response, received " + (ct || "unknown content-type") + " (session may have expired).");
+        }
+    }
+
+    async function fetchJson(url, options) {
+        var opts = Object.assign({
+            method: "GET",
+            credentials: "same-origin",
+            cache: "no-store",
+            redirect: "error"
+        }, options || {});
+        var headers = Object.assign({}, opts.headers || {});
+        opts.headers = headers;
+        var resp;
+        try {
+            resp = await fetch(url, opts);
+        } catch (err) {
+            throw new Error("Request failed or was redirected (session may have expired): " + (err.message || String(err)));
+        }
+        assertJson(resp);
+        var data = await resp.json();
+        return { resp: resp, data: data };
+    }
+
+    function pruneAttemptedJobs() {
+        var now = Date.now();
+        attemptedJobIds.forEach(function (ts, id) {
+            if (now - ts > ATTEMPT_RETENTION_MS) attemptedJobIds.delete(id);
+        });
+        while (attemptedJobIds.size > MAX_ATTEMPT_ENTRIES) {
+            var oldestKey = attemptedJobIds.keys().next().value;
+            attemptedJobIds.delete(oldestKey);
+        }
+        skipUntil.forEach(function (untilTs, id) {
+            if (untilTs <= now) skipUntil.delete(id);
+        });
     }
 
     function nowLabel() {
@@ -174,13 +231,9 @@
         if (refreshInFlight) return jobsCache;
         refreshInFlight = true;
         try {
-            var resp = await fetch(jobsUrl + "?limit=50", {
-                credentials: "same-origin",
-                cache: "no-store"
-            });
-            var data = await resp.json().catch(function () { return {}; });
-            if (!resp.ok) throw new Error(data.error || ("HTTP " + resp.status));
-            jobsCache = Array.isArray(data.jobs) ? data.jobs : [];
+            var out = await fetchJson(jobsUrl + "?limit=50", { method: "GET" });
+            if (!out.resp.ok) throw new Error(out.data.error || ("HTTP " + out.resp.status));
+            jobsCache = Array.isArray(out.data.jobs) ? out.data.jobs : [];
             noteStatusChanges(jobsCache);
             renderQueue(jobsCache);
         } catch (err) {
@@ -191,12 +244,19 @@
         return jobsCache;
     }
 
+    async function pollPendingJobs() {
+        var out = await fetchJson(jobsUrl + "?status=pending&limit=200", { method: "GET" });
+        if (!out.resp.ok) throw new Error(out.data.error || ("HTTP " + out.resp.status));
+        pendingJobs = Array.isArray(out.data.jobs) ? out.data.jobs : [];
+        return pendingJobs;
+    }
+
     function scheduleRefresh() {
         if (refreshTimer) clearTimeout(refreshTimer);
         refreshTimer = setTimeout(function () {
             refreshTimer = null;
-            refreshJobs().then(processNext);
-        }, 150);
+            refreshJobs();
+        }, 200);
     }
 
     function blobToBase64(blob) {
@@ -232,56 +292,63 @@
     }
 
     async function hydratePayload(payload) {
-        var copy = Object.assign({}, payload);
-        var attachments = Array.isArray(payload.attachments) ? payload.attachments : [];
-        var inlineImages = Array.isArray(payload.inline_images) ? payload.inline_images : [];
+        var copy = Object.assign({}, payload || {});
+        var attachments = Array.isArray(copy.attachments) ? copy.attachments : [];
+        var inlineImages = Array.isArray(copy.inline_images) ? copy.inline_images : [];
         copy.attachments = await Promise.all(attachments.map(fetchItemAsDataB64));
         copy.inline_images = await Promise.all(inlineImages.map(fetchItemAsDataB64));
         if (copy.inline_images.length) copy.html = true;
         return copy;
     }
 
-    async function reportResult(jobId, ok, response, error) {
-        var url = jobsUrl + encodeURIComponent(jobId) + "/result/";
-        var body = JSON.stringify({
-            ok: !!ok,
-            response: response || {},
-            error: ok ? "" : (error || "unknown error")
+    async function claimJob(jobId) {
+        var out = await fetchJson(jobsUrl + encodeURIComponent(jobId) + "/claim/", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRFToken": csrfToken()
+            },
+            body: "{}"
         });
-        var lastErr = null;
-        // Retrying the result POST is safe (never re-runs COM); retry briefly on network hiccups.
-        for (var attempt = 1; attempt <= 3; attempt++) {
-            try {
-                var resp = await fetch(url, {
-                    method: "POST",
-                    credentials: "same-origin",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "X-CSRFToken": csrfToken()
-                    },
-                    body: body
-                });
-                var data = await resp.json().catch(function () { return {}; });
-                if (!resp.ok) {
-                    throw new Error(data.error || ("HTTP " + resp.status));
-                }
-                return true;
-            } catch (err) {
-                lastErr = err;
-                if (attempt < 3) {
-                    await new Promise(function (resolve) { setTimeout(resolve, 1200 * attempt); });
-                }
-            }
+        if (out.resp.status === 409) {
+            return { claimed: false, data: out.data };
         }
-        log("Job #" + jobId + ": bridge finished, but saving result failed: " +
-            (lastErr && lastErr.message ? lastErr.message : String(lastErr)), "err");
-        return false;
+        if (!out.resp.ok) {
+            throw new Error(out.data.error || ("Claim failed with HTTP " + out.resp.status));
+        }
+        return out.data;
+    }
+
+    async function reportResultOnce(jobId, ok, response, error) {
+        var out = await fetchJson(jobsUrl + encodeURIComponent(jobId) + "/result/", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRFToken": csrfToken()
+            },
+            body: JSON.stringify({
+                ok: !!ok,
+                response: response || {},
+                error: ok ? "" : (error || "unknown error")
+            })
+        });
+        if (out.resp.status === 409) {
+            log("Job #" + jobId + ": result not applied (409 - no longer processing / already recorded); server state kept.");
+            return false;
+        }
+        if (!out.resp.ok) {
+            throw new Error(out.data.error || ("HTTP " + out.resp.status));
+        }
+        return true;
     }
 
     function pickNextPendingJob() {
-        var candidates = jobsCache.filter(function (job) {
+        var now = Date.now();
+        var candidates = pendingJobs.filter(function (job) {
             if (job.status !== "pending") return false;
             if (attemptedJobIds.has(Number(job.id))) return false;
+            var skipTs = skipUntil.get(Number(job.id));
+            if (skipTs && skipTs > now) return false;
             if (job.created_by_id != null && Number(job.created_by_id) !== userId) return false;
             return true;
         });
@@ -297,31 +364,35 @@
             return;
         }
 
-        var job = pickNextPendingJob();
-        if (!job) return;
-
         processing = true;
-        activeJobId = job.id;
-        attemptedJobIds.add(Number(job.id));
-        renderQueue(jobsCache);
-        log("Job #" + job.id + " (" + job.action + "): loading payload...");
-
+        var job = null;
+        var claimed = false;
         var ok = false;
         var response = {};
         var errorText = "";
         var via = "";
 
         try {
-            var pResp = await fetch(jobsUrl + encodeURIComponent(job.id) + "/payload/", {
-                credentials: "same-origin",
-                cache: "no-store",
-                redirect: "error"
-            });
-            if (!pResp.ok) {
-                throw new Error("Could not fetch payload (HTTP " + pResp.status + ")");
+            pruneAttemptedJobs();
+            await pollPendingJobs();
+            job = pickNextPendingJob();
+            if (!job) return;
+
+            activeJobId = job.id;
+            renderQueue(jobsCache);
+            log("Job #" + job.id + " (" + job.action + "): claiming...");
+
+            var claimResult = await claimJob(job.id);
+            if (!claimResult || claimResult.claimed !== true) {
+                skipUntil.set(Number(job.id), Date.now() + 60000);
+                log("Job #" + job.id + ": skipped (409 / claimed by another client).");
+                return;
             }
-            var payload = await pResp.json();
-            var bridgePayload = await hydratePayload(payload);
+            claimed = true;
+            attemptedJobIds.set(Number(job.id), Date.now());
+
+            log("Job #" + job.id + ": claim acquired; preparing attachments...");
+            var bridgePayload = await hydratePayload(claimResult.payload);
             log("Job #" + job.id + ": dispatching to Outlook via client bridge...");
 
             var outcome = await window.MailBridge.dispatch(bridgePayload);
@@ -334,26 +405,39 @@
                 ok = true;
             }
         } catch (err) {
-            ok = false;
             errorText = (err && err.message) ? err.message : String(err);
+            if (err && err.deliveryUnknown) {
+                errorText = "DELIVERY UNKNOWN (never auto-retried): " + errorText;
+            }
             if (err && err.response && typeof err.response === "object") response = err.response;
-        }
-
-        if (ok) {
-            var respSummary = (response && response.message) ? response.message : "Completed via " + (via || "client bridge");
-            log("Job #" + job.id + " succeeded via " + (via || "bridge") + ": " + respSummary, "ok");
-        } else {
-            log("Job #" + job.id + " failed: " + errorText, "err");
-        }
-
-        await reportResult(job.id, ok, response, ok ? "" : errorText);
-
-        processing = false;
-        activeJobId = null;
-        knownStatuses[job.id] = ok ? "done" : "failed";
-        await refreshJobs();
-        if (autoToggle && autoToggle.checked) {
-            setTimeout(processNext, 250);
+        } finally {
+            try {
+                if (job && claimed) {
+                    if (ok) {
+                        var respSummary = (response && response.message) ? response.message : ("Completed via " + (via || "client bridge"));
+                        log("Job #" + job.id + " succeeded via " + (via || "bridge") + ": " + respSummary, "ok");
+                    } else {
+                        log("Job #" + job.id + " failed: " + errorText, "err");
+                    }
+                    try {
+                        await reportResultOnce(job.id, ok, response, ok ? "" : (errorText || "unknown error"));
+                    } catch (reportErr) {
+                        log("Job #" + job.id + ": bridge finished, but result POST failed (not re-run): " +
+                            (reportErr && reportErr.message ? reportErr.message : String(reportErr)), "err");
+                    }
+                } else if (job && !claimed && errorText && !skipUntil.has(Number(job.id))) {
+                    log("Job #" + job.id + ": could not claim - " + errorText, "err");
+                }
+            } finally {
+                processing = false;
+                activeJobId = null;
+                try {
+                    await refreshJobs();
+                } catch (_) { /* refreshJobs handles its own errors */ }
+                if (autoToggle && autoToggle.checked) {
+                    setTimeout(function () { processNext(); }, 300);
+                }
+            }
         }
     }
 
@@ -363,7 +447,7 @@
         if (!snapshot || snapshot.mode === "extension") {
             bridgePill.classList.add("is-ok");
             bridgePill.textContent = snapshot && snapshot.helperReady
-                ? "Bridge: Extension (helper fallback ready)"
+                ? "Bridge: Extension (local helper also online)"
                 : "Bridge: Extension / Native Host";
         } else if (snapshot.mode === "helper") {
             bridgePill.classList.add("is-ok");
@@ -412,20 +496,19 @@
         ws.onopen = function () {
             wsRetryMs = 1000;
             setWsStatus("connected", "is-ok");
-            refreshJobs().then(processNext);
+            refreshJobs();
         };
         ws.onmessage = function (event) {
             var data = null;
             try { data = JSON.parse(event.data); } catch (_) { return; }
             var payload = (data && data.payload) || {};
-            var created = payload.job_created || (data && data.job_created);
-            var updated = payload.job_updated || payload.job || (data && data.job_updated) || (data && data.job);
-            if (created && created.id != null) {
-                if (knownStatuses[created.id] === undefined) {
-                    log("Job #" + created.id + " added to queue (" + (created.action || "mail") + ").");
+            var info = payload.job_created || payload.job_updated || payload.job || (data && data.job);
+            if (info && info.id != null) {
+                var wasKnown = knownStatuses[info.id] !== undefined;
+                if (info.status) knownStatuses[info.id] = info.status;
+                if (payload.job_created && !wasKnown) {
+                    log("Job #" + info.id + " added to queue (" + (info.action || "mail") + ").");
                 }
-            } else if (updated && updated.id != null) {
-                knownStatuses[updated.id] = updated.status;
             }
             scheduleRefresh();
         };
@@ -443,6 +526,18 @@
         };
     }
 
+    function buildPreviewSrcdoc(html) {
+        var csp = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data: cid:; style-src 'unsafe-inline'\">";
+        var src = String(html || "");
+        if (/<head[^>]*>/i.test(src)) {
+            return src.replace(/<head[^>]*>/i, function (m) { return m + csp; });
+        }
+        if (/<html[^>]*>/i.test(src)) {
+            return src.replace(/<html[^>]*>/i, function (m) { return m + "<head>" + csp + "</head>"; });
+        }
+        return "<!doctype html><html><head>" + csp + "</head><body style=\"margin:8px;font-family:Segoe UI,sans-serif;\">" + src + "</body></html>";
+    }
+
     // Body format toggle (Plain / HTML)
     var modeButtons = document.querySelectorAll("[data-body-mode]");
     function setBodyMode(mode) {
@@ -455,10 +550,10 @@
         });
         if (previewFrame) {
             previewFrame.hidden = bodyMode !== "html";
-            if (bodyMode === "html") previewFrame.srcdoc = bodyInput.value || "";
+            if (bodyMode === "html") previewFrame.srcdoc = buildPreviewSrcdoc(bodyInput.value || "");
         }
         if (bodyMode === "html") {
-            bodyInput.placeholder = "<p>HTML body...</p><img src=\"cid:...\"> (data:image/... base64 images are auto-embedded)";
+            bodyInput.placeholder = "<p>HTML body...</p> (base64 PNG/JPEG/GIF/WebP data URIs are embedded as inline images)";
         } else {
             bodyInput.placeholder = "Plain text body";
         }
@@ -469,7 +564,7 @@
     if (bodyInput) {
         bodyInput.addEventListener("input", function () {
             if (bodyMode === "html" && previewFrame && !previewFrame.hidden) {
-                previewFrame.srcdoc = bodyInput.value || "";
+                previewFrame.srcdoc = buildPreviewSrcdoc(bodyInput.value || "");
             }
         });
     }
@@ -516,14 +611,13 @@
             var toVal = (document.getElementById("mail-to").value || "").trim();
             var subjectVal = (document.getElementById("mail-subject").value || "").trim();
             var bodyVal = (bodyInput.value || "").trim();
-            var inReplyToVal = (document.getElementById("mail-in-reply-to").value || "").trim();
 
-            if (action !== "reply" && !toVal && !subjectVal && !bodyVal) {
-                setFeedback("Provide at least one of To, Subject or Body.", true);
+            if (action === "send" && !toVal) {
+                setFeedback("To is required for Send.", true);
                 return;
             }
-            if (action === "reply" && !subjectVal && !inReplyToVal) {
-                setFeedback("Reply needs a Subject (for search) or a Message-ID.", true);
+            if (action !== "reply" && !toVal && !subjectVal && !bodyVal) {
+                setFeedback("Provide at least one of To, Subject or Body.", true);
                 return;
             }
 
@@ -536,13 +630,13 @@
                 fd.set("body_is_html", bodyMode === "html" ? "1" : "0");
                 fd.set("channel", "client");
 
-                var resp = await fetch(jobsUrl, {
+                var out = await fetchJson(jobsUrl, {
                     method: "POST",
-                    credentials: "same-origin",
                     headers: { "X-CSRFToken": csrfToken() },
                     body: fd
                 });
-                var data = await resp.json().catch(function () { return {}; });
+                var resp = out.resp;
+                var data = out.data;
                 if (!resp.ok) {
                     throw new Error(data.error || ("HTTP " + resp.status));
                 }
@@ -552,7 +646,7 @@
                 setFeedback("Job #" + newId + " queued successfully.", false);
                 if (attachmentsInput) attachmentsInput.value = "";
                 await refreshJobs();
-                processNext();
+                setTimeout(processNext, 100);
             } catch (err) {
                 var msg = err.message || String(err);
                 setFeedback("Could not queue mail: " + msg, true);
@@ -589,7 +683,7 @@
     }
 
     setInterval(function () {
-        refreshJobs().then(processNext);
+        refreshJobs().then(function () { processNext(); });
     }, POLL_INTERVAL_MS);
     setInterval(function () {
         if (window.MailBridge) window.MailBridge.refreshStatus();
@@ -602,7 +696,7 @@
     });
 
     refreshJobs().then(function () {
-        log("Mail Center ready. Queue polled every 5s; processing runs one job at a time.");
+        log("Mail Center ready. Pending jobs polled every 5s (?status=pending); atomic claim before dispatch.");
         processNext();
     });
     connectWs();

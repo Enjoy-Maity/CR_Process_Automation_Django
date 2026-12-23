@@ -13,6 +13,7 @@ import mimetypes
 import os
 import re
 import uuid
+from datetime import timedelta
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
@@ -20,7 +21,8 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.core.validators import validate_email
-from django.db import IntegrityError, transaction
+from django.db import DataError, IntegrityError, transaction
+from django.db.models import Q
 from django.http import FileResponse, JsonResponse, QueryDict
 from django.shortcuts import render
 from django.utils import timezone
@@ -32,6 +34,7 @@ logger = logging.getLogger(__name__)
 
 MAX_INLINE_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_INLINE_IMAGES = 20
+CLAIM_LEASE = timedelta(minutes=10)
 _DATA_URI_RE = re.compile(
     r'src=(["\'])(?P<uri>data:image/(?P<subtype>[a-zA-Z0-9.+-]+);base64,(?P<data>[^"\']+))\1',
     re.IGNORECASE,
@@ -194,21 +197,37 @@ def _serialize_recipient(rec) -> dict:
     }
 
 
-def _send_broadcast(payload: dict) -> None:
+def _minimal_ws_summary(job) -> dict:
+    """Minimal status-only summary safe to fan out over WebSockets."""
+    return {
+        "id": job.pk,
+        "action": job.action,
+        "status": job.status,
+        "updated_at": job.updated_at.isoformat() if job.updated_at else None,
+    }
+
+
+def _send_broadcast(payload: dict, owner_id=None) -> None:
+    """Fan out to the owning user's group and the admin-only group (never shared)."""
     try:
         layer = get_channel_layer()
         if layer is None:
             return
         event = {"type": "mail.job", "payload": payload}
-        for key, value in payload.items():
-            event[key] = value
-        async_to_sync(layer.group_send)("mail_jobs", event)
+        groups = []
+        if owner_id is not None:
+            groups.append(f"mail_jobs_user_{owner_id}")
+        groups.append("mail_jobs_admin")
+        for group in groups:
+            async_to_sync(layer.group_send)(group, event)
     except Exception:  # noqa: BLE001 - websocket fan-out must not fail the HTTP API
         logger.exception("Failed to broadcast mail queue event")
 
 
-def _broadcast_after_commit(payload: dict) -> None:
-    transaction.on_commit(lambda: _send_broadcast(payload))
+def _broadcast_job_after_commit(job, event_kind="job_updated") -> None:
+    payload = {event_kind: _minimal_ws_summary(job)}
+    owner_id = job.created_by_id
+    transaction.on_commit(lambda: _send_broadcast(payload, owner_id))
 
 
 @login_required(login_url="login")
@@ -275,6 +294,11 @@ def mail_jobs(request):
         qs = MailJob.objects.using("default")
         if not _is_admin(request.user):
             qs = qs.filter(created_by=request.user)
+        status_filter = request.GET.get("status")
+        if status_filter:
+            if status_filter not in dict(MailJob.STATUS_CHOICES):
+                return JsonResponse({"error": f"Unknown status: {status_filter}"}, status=400)
+            qs = qs.filter(status=status_filter)
         try:
             limit = int(request.GET.get("limit", 50))
         except (TypeError, ValueError):
@@ -400,7 +424,7 @@ def mail_jobs(request):
     _prefetch_job_related_on_default(job)
     summary = _serialize_job(job)
     payload = job.payload(request)
-    _broadcast_after_commit({"job_created": summary, "job": summary})
+    _broadcast_job_after_commit(job, "job_created")
     return JsonResponse(
         {"job_id": job.pk, "status": job.status, "job": summary, "payload": payload}
     )
@@ -423,8 +447,66 @@ def mail_job_payload(request, pk):
 
 @login_required(login_url="login")
 @access.module_access_json("mail_center")
+def mail_job_claim(request, pk):
+    """Atomically claim a pending (or stale-lease processing) job for this client."""
+    if request.method != "POST":
+        return JsonResponse({"error": "POST required"}, status=405)
+    job = MailJob.objects.using("default").filter(pk=pk).first()
+    if job is None:
+        return _not_found("Mail job not found.")
+    if not _can_access_job(job, request.user):
+        return JsonResponse({"error": "forbidden"}, status=403)
+
+    now = timezone.now()
+    lease_cutoff = now - CLAIM_LEASE
+    claim_qs = MailJob.objects.using("default").filter(pk=pk)
+
+    updated = claim_qs.filter(status=MailJob.STATUS_PENDING).update(
+        status=MailJob.STATUS_PROCESSING, processed_at=now, updated_at=now
+    )
+    if updated == 0:
+        updated = (
+            claim_qs.filter(status=MailJob.STATUS_PROCESSING)
+            .filter(Q(processed_at__lt=lease_cutoff) | Q(processed_at__isnull=True))
+            .update(status=MailJob.STATUS_PROCESSING, processed_at=now, updated_at=now)
+        )
+
+    if updated == 0:
+        current = MailJob.objects.using("default").filter(pk=pk).values("status", "processed_at").first()
+        return JsonResponse(
+            {
+                "claimed": False,
+                "error": "Job is already claimed or is not pending.",
+                "status": current["status"] if current else None,
+            },
+            status=409,
+        )
+
+    job = MailJob.objects.using("default").filter(pk=pk).first()
+    _prefetch_job_related_on_default(job)
+    summary = _serialize_job(job)
+    _broadcast_job_after_commit(job, "job_updated")
+    return JsonResponse(
+        {
+            "claimed": True,
+            "claim": {
+                "job_id": job.pk,
+                "status": job.status,
+                "processed_at": job.processed_at.isoformat() if job.processed_at else None,
+                "lease_seconds": int(CLAIM_LEASE.total_seconds()),
+            },
+            "job_id": job.pk,
+            "status": job.status,
+            "job": summary,
+            "payload": job.payload(request),
+        }
+    )
+
+
+@login_required(login_url="login")
+@access.module_access_json("mail_center")
 def mail_job_result(request, pk):
-    """Client bridge reports success/failure for job *pk* (POST JSON)."""
+    """Client bridge reports success/failure once while job is ``processing``."""
     if request.method != "POST":
         return JsonResponse({"error": "POST required"}, status=405)
     job = MailJob.objects.using("default").filter(pk=pk).first()
@@ -442,25 +524,49 @@ def mail_job_result(request, pk):
 
     raw_ok = data.get("ok", False)
     ok = _truthy(raw_ok) if isinstance(raw_ok, str) else bool(raw_ok)
-    job.status = MailJob.STATUS_DONE if ok else MailJob.STATUS_FAILED
+    next_status = MailJob.STATUS_DONE if ok else MailJob.STATUS_FAILED
     if ok:
         resp_val = data.get("response")
-        detail = resp_val if isinstance(resp_val, str) else json.dumps(resp_val if resp_val is not None else {}, default=str)
-        job.detail = detail[:2000]
-        job.error = ""
+        detail = resp_val if isinstance(resp_val, str) else json.dumps(
+            resp_val if resp_val is not None else {}, default=str
+        )
+        detail_val = detail[:2000]
+        error_val = ""
     else:
-        job.detail = ""
-        job.error = str(data.get("error") or "unknown error")[:2000]
-    job.processed_at = timezone.now()
-    job.save(
-        update_fields=["status", "detail", "error", "processed_at", "updated_at"],
-        using="default",
-    )
+        detail_val = ""
+        error_val = str(data.get("error") or "unknown error")[:2000]
 
-    summary = _serialize_job(job)
-    _broadcast_after_commit({"job_updated": summary, "job": summary})
+    now = timezone.now()
+    try:
+        updated = (
+            MailJob.objects.using("default")
+            .filter(pk=job.pk, status=MailJob.STATUS_PROCESSING)
+            .update(
+                status=next_status,
+                detail=detail_val,
+                error=error_val,
+                processed_at=now,
+                updated_at=now,
+            )
+        )
+    except DataError:
+        return JsonResponse({"error": "Result data too large or invalid."}, status=400)
+
+    if updated == 0:
+        current = MailJob.objects.using("default").filter(pk=job.pk).values("status").first()
+        return JsonResponse(
+            {
+                "ok": False,
+                "error": "Job is not in processing state; late/duplicate result rejected.",
+                "status": current["status"] if current else None,
+            },
+            status=409,
+        )
+
+    job = MailJob.objects.using("default").filter(pk=job.pk).first()
+    _broadcast_job_after_commit(job, "job_updated")
     return JsonResponse(
-        {"job_id": job.pk, "status": job.status, "ok": True, "job": summary}
+        {"job_id": job.pk, "status": job.status, "ok": True, "job": _serialize_job(job)}
     )
 
 

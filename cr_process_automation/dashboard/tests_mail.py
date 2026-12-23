@@ -1,17 +1,23 @@
 """Tests for Mail Center, Mail ID Database and the Outlook client-bridge APIs."""
 
 import atexit
+import asyncio
 import base64
 import json
 import shutil
 import tempfile
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from asgiref.sync import async_to_sync
+from channels.layers import InMemoryChannelLayer
+from channels.testing import WebsocketCommunicator
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from dashboard.models import (
     MailAttachment,
@@ -110,11 +116,23 @@ class MailJobApiTests(MailTestCaseBase):
 
         events = self.broadcast_events()
         self.assertTrue(events)
+        called_groups = {call.args[0] for call in self.fake_layer.group_send.await_args_list}
+        self.assertEqual(
+            called_groups,
+            {f"mail_jobs_user_{self.validator.pk}", "mail_jobs_admin"},
+        )
+        self.assertNotIn("mail_jobs", called_groups)
+        for event in events:
+            self.assertEqual(event["type"], "mail.job")
+            for summary in event["payload"].values():
+                self.assertEqual(
+                    set(summary.keys()),
+                    {"id", "action", "status", "updated_at"},
+                )
+                self.assertEqual(summary["id"], job.pk)
         created_events = [e for e in events if "job_created" in e.get("payload", {})]
         self.assertTrue(created_events)
         self.assertEqual(created_events[-1]["payload"]["job_created"]["id"], job.pk)
-        for call in self.fake_layer.group_send.await_args_list:
-            self.assertEqual(call.args[0], "mail_jobs")
 
     def test_html_data_uri_extraction_creates_inline_image_with_cid(self):
         raw_bytes = b"\x89PNG\r\n\x1a\nfake-png-bytes-for-cid"
@@ -198,7 +216,7 @@ class MailJobApiTests(MailTestCaseBase):
         self.assertEqual(MailJob.objects.using("default").count(), 0)
         self.fake_layer.group_send.assert_not_called()
 
-    def test_result_endpoint_updates_status_and_broadcasts(self):
+    def test_claim_and_result_cas_and_late_result_rejected(self):
         job = MailJob.objects.using("default").create(
             channel=MailJob.CHANNEL_CLIENT,
             action=MailJob.ACTION_CREATE,
@@ -208,7 +226,31 @@ class MailJobApiTests(MailTestCaseBase):
             created_by=self.validator,
             status=MailJob.STATUS_PENDING,
         )
+        claim_url = reverse("mail_job_claim", args=[job.pk])
         result_url = reverse("mail_job_result", args=[job.pk])
+
+        # Result on an unclaimed (pending) job is rejected with 409.
+        unclaimed = self.client.post(
+            result_url,
+            data=json.dumps({"ok": True, "response": {"message": "too early"}}),
+            content_type="application/json",
+        )
+        self.assertEqual(unclaimed.status_code, 409)
+
+        # Non-POST claim rejected with 405.
+        self.assertEqual(self.client.get(claim_url).status_code, 405)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            claim_resp = self.client.post(claim_url)
+        self.assertEqual(claim_resp.status_code, 200)
+        claim_data = claim_resp.json()
+        self.assertTrue(claim_data["claimed"])
+        self.assertEqual(claim_data["status"], MailJob.STATUS_PROCESSING)
+        self.assertIn("payload", claim_data)
+        self.assertEqual(claim_data["payload"]["job_id"], job.pk)
+        job.refresh_from_db(using="default")
+        self.assertEqual(job.status, MailJob.STATUS_PROCESSING)
+        self.assertIsNotNone(job.processed_at)
 
         with self.captureOnCommitCallbacks(execute=True):
             ok_resp = self.client.post(
@@ -223,15 +265,41 @@ class MailJobApiTests(MailTestCaseBase):
         self.assertIsNotNone(job.processed_at)
         self.assertEqual(job.error, "")
         self.assertIn("Draft created", job.detail)
+        done_processed_at = job.processed_at
+        done_detail = job.detail
+        done_updated_at = job.updated_at
+
+        # Late/duplicate result must return 409 and NEVER overwrite done.
+        late = self.client.post(
+            result_url,
+            data=json.dumps({"ok": False, "error": "late failure overwrite attempt"}),
+            content_type="application/json",
+        )
+        self.assertEqual(late.status_code, 409)
+        job.refresh_from_db(using="default")
+        self.assertEqual(job.status, MailJob.STATUS_DONE)
+        self.assertEqual(job.detail, done_detail)
+        self.assertEqual(job.error, "")
+        self.assertEqual(job.processed_at, done_processed_at)
+        self.assertEqual(job.updated_at, done_updated_at)
 
         events = self.broadcast_events()
-        self.assertTrue(events)
         updated_payload = [e for e in events if "job_updated" in e.get("payload", {})]
         self.assertTrue(updated_payload)
         self.assertEqual(updated_payload[-1]["payload"]["job_updated"]["status"], MailJob.STATUS_DONE)
 
+    def test_failed_result_from_processing_job(self):
+        job = MailJob.objects.using("default").create(
+            action=MailJob.ACTION_SEND,
+            subject="Fail job",
+            created_by=self.validator,
+            status=MailJob.STATUS_PENDING,
+        )
+        self.assertEqual(
+            self.client.post(reverse("mail_job_claim", args=[job.pk])).status_code, 200
+        )
         fail_resp = self.client.post(
-            result_url,
+            reverse("mail_job_result", args=[job.pk]),
             data=json.dumps({"ok": False, "error": "Outlook busy"}),
             content_type="application/json",
         )
@@ -241,9 +309,85 @@ class MailJobApiTests(MailTestCaseBase):
         self.assertEqual(job.error, "Outlook busy")
         self.assertIsNotNone(job.processed_at)
 
-        self.assertEqual(self.client.get(result_url).status_code, 405)
-        bad_json = self.client.post(result_url, data="{not-json", content_type="application/json")
+        # Second result cannot flip failed -> done.
+        second = self.client.post(
+            reverse("mail_job_result", args=[job.pk]),
+            data=json.dumps({"ok": True, "response": {"message": "late ok"}}),
+            content_type="application/json",
+        )
+        self.assertEqual(second.status_code, 409)
+        job.refresh_from_db(using="default")
+        self.assertEqual(job.status, MailJob.STATUS_FAILED)
+        self.assertEqual(job.error, "Outlook busy")
+
+        self.assertEqual(
+            self.client.get(reverse("mail_job_result", args=[job.pk])).status_code, 405
+        )
+        claimed_job = MailJob.objects.using("default").create(
+            subject="Bad json", created_by=self.validator, status=MailJob.STATUS_PROCESSING
+        )
+        bad_json = self.client.post(
+            reverse("mail_job_result", args=[claimed_job.pk]),
+            data="{not-json",
+            content_type="application/json",
+        )
         self.assertEqual(bad_json.status_code, 400)
+
+    def test_claim_cas_race_and_stale_lease_reclaim(self):
+        job = MailJob.objects.using("default").create(
+            action="send", subject="Race", created_by=self.validator, status=MailJob.STATUS_PENDING
+        )
+        claim_url = reverse("mail_job_claim", args=[job.pk])
+
+        # Non-owner non-Admin is rejected by ownership check before CAS.
+        self.assertEqual(self.other_client.post(claim_url).status_code, 403)
+
+        # Two authorised clients race (owner and Admin); exactly one CAS wins.
+        first = self.client.post(claim_url)
+        self.assertEqual(first.status_code, 200)
+        self.assertTrue(first.json()["claimed"])
+
+        admin_second = self.admin_client.post(claim_url)
+        self.assertEqual(admin_second.status_code, 409)
+        self.assertFalse(admin_second.json()["claimed"])
+        same_user_second = self.client.post(claim_url)
+        self.assertEqual(same_user_second.status_code, 409)
+
+        # Simulate lease expiry (> 10 minutes since processed_at heartbeat).
+        old_ts = timezone.now() - timedelta(minutes=11)
+        MailJob.objects.using("default").filter(pk=job.pk).update(
+            status=MailJob.STATUS_PROCESSING, processed_at=old_ts
+        )
+        reclaim = self.admin_client.post(claim_url)
+        self.assertEqual(reclaim.status_code, 200)
+        self.assertTrue(reclaim.json()["claimed"])
+        job.refresh_from_db(using="default")
+        self.assertEqual(job.status, MailJob.STATUS_PROCESSING)
+        self.assertGreater(job.processed_at, old_ts)
+
+        # Admin (current lease holder) reports result; late result from original owner gets 409.
+        admin_done = self.admin_client.post(
+            reverse("mail_job_result", args=[job.pk]),
+            data=json.dumps({"ok": True, "response": {"message": "admin reclaimer done"}}),
+            content_type="application/json",
+        )
+        self.assertEqual(admin_done.status_code, 200)
+        late_original = self.client.post(
+            reverse("mail_job_result", args=[job.pk]),
+            data=json.dumps({"ok": False, "error": "original owner late fail"}),
+            content_type="application/json",
+        )
+        self.assertEqual(late_original.status_code, 409)
+        job.refresh_from_db(using="default")
+        self.assertEqual(job.status, MailJob.STATUS_DONE)
+        self.assertIn("admin reclaimer done", job.detail)
+        self.assertEqual(job.error, "")
+
+    def test_recipient_ownership_on_claim_and_result(self):
+        job = MailJob.objects.using("default").create(
+            subject="Owned", created_by=self.validator, status=MailJob.STATUS_PROCESSING
+        )
+        self.assertEqual(self.other_client.post(reverse("mail_job_claim", args=[job.pk])).status_code, 403)
 
     def test_ownership_enforced_on_payload_result_and_downloads(self):
         job = MailJob.objects.using("default").create(
@@ -270,6 +414,7 @@ class MailJobApiTests(MailTestCaseBase):
 
         urls_and_checks = [
             ("GET", reverse("mail_job_payload", args=[job.pk]), None),
+            ("POST", reverse("mail_job_claim", args=[job.pk]), "{}"),
             (
                 "POST",
                 reverse("mail_job_result", args=[job.pk]),
@@ -281,7 +426,7 @@ class MailJobApiTests(MailTestCaseBase):
         for method, url, body in urls_and_checks:
             with self.subTest(url=url):
                 if method == "POST":
-                    resp = self.other_client.post(url, data=body, content_type="application/json")
+                    resp = self.other_client.post(url, data=body or "{}", content_type="application/json")
                 else:
                     resp = self.other_client.get(url)
                 self.assertIn(resp.status_code, (403, 404))
@@ -336,6 +481,112 @@ class MailJobApiTests(MailTestCaseBase):
 
         # Non-POST/GET methods rejected.
         self.assertEqual(self.client.put(self.jobs_url, data="{}", content_type="application/json").status_code, 405)
+
+    def test_status_filter_on_jobs_list(self):
+        MailJob.objects.using("default").create(
+            subject="P1", status="pending", created_by=self.validator
+        )
+        MailJob.objects.using("default").create(
+            subject="P2", status="pending", created_by=self.other
+        )
+        MailJob.objects.using("default").create(
+            subject="D1", status="done", created_by=self.validator
+        )
+        resp = self.client.get(self.jobs_url + "?status=pending&limit=200")
+        self.assertEqual(resp.status_code, 200)
+        jobs = resp.json()["jobs"]
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0]["subject"], "P1")
+        self.assertEqual(jobs[0]["status"], "pending")
+
+        done = self.client.get(self.jobs_url + "?status=done")
+        self.assertEqual([j["status"] for j in done.json()["jobs"]], ["done"])
+        self.assertEqual(self.client.get(self.jobs_url + "?status=bogus").status_code, 400)
+
+
+@override_settings(
+    CHANNEL_LAYERS={"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}}
+)
+class MailQueueWsPrivacyTests(TestCase):
+    def test_user_and_admin_groups_isolate_job_events(self):
+        from channels.layers import get_channel_layer
+
+        from dashboard.Mail.consumers import MailQueueConsumer
+
+        async def assert_nothing(comm, label, timeout=0.15):
+            # receive_output(timeout) cancels the ASGI app task on timeout; use
+            # receive_nothing which polls the output queue without side effects.
+            if not await comm.receive_nothing(timeout=timeout):
+                raise AssertionError(f"{label} unexpectedly received a message")
+
+        async def run():
+            app = MailQueueConsumer.as_asgi()
+            comms = {}
+            users = {
+                "v1": SimpleNamespace(id=101, pk=101, is_authenticated=True, role="Validator"),
+                "v2": SimpleNamespace(id=102, pk=102, is_authenticated=True, role="Validator"),
+                "admin": SimpleNamespace(id=103, pk=103, is_authenticated=True, role="Admin"),
+            }
+            try:
+                for key, user in users.items():
+                    comm = WebsocketCommunicator(app, "/ws/mail/jobs/")
+                    comm.scope["user"] = user
+                    connected, _ = await comm.connect()
+                    if not connected:
+                        raise AssertionError(f"{key} should be allowed to connect")
+                    comms[key] = comm
+
+                exec_comm = WebsocketCommunicator(app, "/ws/mail/jobs/")
+                exec_comm.scope["user"] = SimpleNamespace(
+                    id=104, pk=104, is_authenticated=True, role="Executor"
+                )
+                exec_connected, exec_code = await exec_comm.connect()
+                if exec_connected:
+                    await exec_comm.disconnect()
+                    raise AssertionError("Executor must not connect to mail queue WS")
+                if exec_code != 4403:
+                    raise AssertionError(f"Expected close code 4403, got {exec_code}")
+
+                layer = get_channel_layer()
+                if not isinstance(layer, InMemoryChannelLayer):
+                    raise AssertionError("Expected InMemoryChannelLayer in test")
+
+                # Broadcast to user 101's group only.
+                v1_payload = {"job_updated": {"id": 1, "action": "send", "status": "processing", "updated_at": "t"}}
+                await layer.group_send(
+                    "mail_jobs_user_101", {"type": "mail.job", "payload": v1_payload}
+                )
+                msg_v1 = await comms["v1"].receive_json_from(timeout=2)
+                if msg_v1 != {"type": "mail.job", "payload": v1_payload}:
+                    raise AssertionError(f"v1 did not receive own event: {msg_v1}")
+                await assert_nothing(comms["v2"], "v2")
+                await assert_nothing(comms["admin"], "admin (non-member of user 101 group)")
+
+                # Admin group receives admin fan-out; ordinary users do not.
+                admin_payload = {"job_created": {"id": 2, "action": "create", "status": "pending", "updated_at": "t2"}}
+                await layer.group_send(
+                    "mail_jobs_admin", {"type": "mail.job", "payload": admin_payload}
+                )
+                msg_admin = await comms["admin"].receive_json_from(timeout=2)
+                if msg_admin != {"type": "mail.job", "payload": admin_payload}:
+                    raise AssertionError(f"Admin did not receive admin-group event: {msg_admin}")
+                await assert_nothing(comms["v1"], "v1 (admin group)")
+                await assert_nothing(comms["v2"], "v2 (admin group)")
+
+                # Legacy shared group must not exist / deliver to anyone.
+                await layer.group_send(
+                    "mail_jobs", {"type": "mail.job", "payload": {"leak": True}}
+                )
+                for name in ("v1", "v2", "admin"):
+                    await assert_nothing(comms[name], f"{name} (legacy group)")
+            finally:
+                for comm in comms.values():
+                    try:
+                        await comm.disconnect()
+                    except Exception:  # noqa: BLE001 - best-effort cleanup
+                        pass
+
+        async_to_sync(run)()
 
 
 class MailRecipientApiTests(MailTestCaseBase):

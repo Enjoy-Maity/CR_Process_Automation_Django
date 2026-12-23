@@ -126,6 +126,7 @@ urlpatterns = [
     path('mail/recipients/', Mail_views.mail_id_database_view, name='mail_id_database'),
     path('api/mail/jobs/', Mail_views.mail_jobs, name='mail_jobs'),
     path('api/mail/jobs/<int:pk>/payload/', Mail_views.mail_job_payload, name='mail_job_payload'),
+    path('api/mail/jobs/<int:pk>/claim/', Mail_views.mail_job_claim, name='mail_job_claim'),
     path('api/mail/jobs/<int:pk>/result/', Mail_views.mail_job_result, name='mail_job_result'),
     path('api/mail/jobs/<int:pk>/attachments/<int:att_pk>/', Mail_views.mail_attachment, name='mail_attachment'),
     path('api/mail/jobs/<int:pk>/inline-images/<int:img_pk>/', Mail_views.mail_inline_image, name='mail_inline_image'),
