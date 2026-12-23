@@ -1,16 +1,48 @@
 {% extends 'dashboard/base_main.html' %}
+{% load nav_filters %}
 
 {% block main_content %}
-<div class="module-layout">
-    <aside class="left-sidebar">
+<div class="module-layout" id="module-layout">
+    <aside class="left-sidebar" id="left-sidebar" aria-label="Module navigation">
         <div class="sidebar-card">
-            <h3>Select Options</h3>
-            <div class="option-list">
-                {% for item in menu_items %}
-                <a href="{% url item.url_name %}" class="option-btn {% if selected_option == item.key %}active{% endif %}">
-                    {{ item.label }}
-                </a>
-                {% endfor %}
+            <div class="sidebar-head">
+                <h3>Options</h3>
+                <button type="button" class="sidebar-toggle" id="sidebar-toggle"
+                        aria-expanded="true" aria-controls="sidebar-menu-body" aria-label="Collapse sidebar">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                        <rect x="3" y="4" width="18" height="16" rx="2"/>
+                        <path d="M9 4v16"/>
+                    </svg>
+                    <span class="sidebar-toggle-label">Collapse</span>
+                </button>
+            </div>
+            <div class="sidebar-menu-body" id="sidebar-menu-body">
+                {% with sections=menu_sections|sidebar_sections %}
+                {% if sections %}
+                <nav class="sidebar-sections" aria-label="Module sections">
+                    {% for section in sections %}
+                    <div class="sidebar-section">
+                        <h4 class="sidebar-section-title">{{ section.label }}</h4>
+                        <div class="option-list">
+                            {% for item in section.entries %}
+                            <a href="{% url item.url_name %}" class="option-btn {% if selected_option == item.key %}active{% endif %}"{% if selected_option == item.key %} aria-current="page"{% endif %}>
+                                {{ item.label }}
+                            </a>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    {% endfor %}
+                </nav>
+                {% else %}
+                <div class="option-list">
+                    {% for item in menu_items %}
+                    <a href="{% url item.url_name %}" class="option-btn {% if selected_option == item.key %}active{% endif %}">
+                        {{ item.label }}
+                    </a>
+                    {% endfor %}
+                </div>
+                {% endif %}
+                {% endwith %}
             </div>
         </div>
     </aside>
@@ -21,4 +53,41 @@
         </div>
     </section>
 </div>
+<script>
+    (function () {
+        var layout = document.getElementById('module-layout');
+        var toggle = document.getElementById('sidebar-toggle');
+        var menuBody = document.getElementById('sidebar-menu-body');
+        if (!layout || !toggle) return;
+        var STORAGE_KEY = 'cr-sidebar-collapsed';
+
+        function readStored() {
+            try {
+                var value = window.localStorage.getItem(STORAGE_KEY);
+                if (value === 'true') return true;
+                if (value === 'false') return false;
+            } catch (err) {}
+            return window.innerWidth <= 980;
+        }
+
+        function apply(collapsed, persist) {
+            layout.classList.toggle('sidebar-collapsed', collapsed);
+            toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+            toggle.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+            if (menuBody) menuBody.hidden = collapsed;
+            var label = toggle.querySelector('.sidebar-toggle-label');
+            if (label) label.textContent = collapsed ? 'Expand' : 'Collapse';
+            if (persist) {
+                try {
+                    window.localStorage.setItem(STORAGE_KEY, collapsed ? 'true' : 'false');
+                } catch (err) {}
+            }
+        }
+
+        apply(readStored(), false);
+        toggle.addEventListener('click', function () {
+            apply(!layout.classList.contains('sidebar-collapsed'), true);
+        });
+    })();
+</script>
 {% endblock %}

@@ -1,0 +1,18 @@
+{% extends 'dashboard/base_module.html' %}
+
+{% block module_content %}
+<div class="content-card compact-content-card scaffold-page">
+    <div class="page-head compact-page-head">
+        <h2 class="module-page-title compact-module-title">ITSM Tasks</h2>
+        <p class="scaffold-intro">Track ITSM tickets, approvals and follow-up actions in one place.</p>
+    </div>
+
+    <div class="scaffold-empty-state">
+        <span class="scaffold-empty-icon" aria-hidden="true">
+            {% include 'dashboard/_module_icon.html' with icon='itsm' %}
+        </span>
+        <h3 class="scaffold-empty-title">ITSM task queue</h3>
+        <p class="scaffold-empty-text">Coming soon &mdash; your ITSM task queue and actions will appear here.</p>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,18 @@
+{% extends 'dashboard/base_module.html' %}
+
+{% block module_content %}
+<div class="content-card compact-content-card scaffold-page">
+    <div class="page-head compact-page-head">
+        <h2 class="module-page-title compact-module-title">CR Execution</h2>
+        <p class="scaffold-intro">Run and track CR execution tasks for your assigned changes.</p>
+    </div>
+
+    <div class="scaffold-empty-state">
+        <span class="scaffold-empty-icon" aria-hidden="true">
+            {% include 'dashboard/_module_icon.html' with icon='execution' %}
+        </span>
+        <h3 class="scaffold-empty-title">CR Execution workspace</h3>
+        <p class="scaffold-empty-text">Coming soon &mdash; execution controls and task tracking will be available here.</p>
+    </div>
+</div>
+{% endblock %}

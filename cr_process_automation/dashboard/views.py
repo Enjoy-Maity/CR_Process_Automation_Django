@@ -28,6 +28,7 @@ from django.views.decorators.http import require_GET, require_POST, require_http
 from django.core.serializers.json import DjangoJSONEncoder
 from .forms import LoginForm, TwoFactorAuthForm, PasswordAuthForm, NiamCredentialsForm, ChangePasswordForm
 from . import access
+from dashboard.access import module_access
 # from django.contrib.auth import get_user_model
 from .models import (
     MasterCRDatabase,
@@ -575,6 +576,7 @@ def _common_context(request):
         "task_logs": [_split_log(x) for x in task_logs],
         "tasks": _build_tasks_for_ui(user_id),
         "menu_items": access.menu_items_for_user(request.user),
+        "menu_sections": access.nav_sections_for_user(request.user),
     }
 
 
@@ -601,10 +603,12 @@ def home_view(request):
     ctx = _common_context(request)
     ctx["selected_option"] = "home"
     ctx["modules"] = access.modules_for_user(request.user)
+    ctx["nav_sections"] = access.nav_sections_for_user(request.user)
     return render(request, "dashboard/home_landing.html", ctx)
 
 
 @login_required(login_url="login")
+@module_access("cr_planning")
 def cr_planning_view(request):
     """Render CR planning page."""
     return render(request, "dashboard/home.html", _common_context(request))
@@ -629,6 +633,7 @@ CONTACT_PEOPLE = (
 
 
 @login_required(login_url="login")
+@module_access("contact_us")
 def contact_us_view(request):
     """Render the Contact Us page for the PS-CORE automation team."""
     ctx = _common_context(request)
@@ -646,11 +651,39 @@ def contact_us_view(request):
 
 
 @login_required(login_url="login")
+@module_access("night_spoc")
 def night_spoc_view(request):
-    """Render night SPOC page."""
+    """Render night SPOC dashboard scaffold."""
     ctx = _common_context(request)
     ctx["selected_option"] = "night_spoc"
     return render(request, "dashboard/night_spoc.html", ctx)
+
+
+@login_required(login_url="login")
+@module_access("cr_execution")
+def cr_execution_view(request):
+    """Render the CR Execution scaffold page."""
+    ctx = _common_context(request)
+    ctx["selected_option"] = "cr_execution"
+    return render(request, "dashboard/cr_execution.html", ctx)
+
+
+@login_required(login_url="login")
+@module_access("itsm_tasks")
+def itsm_tasks_view(request):
+    """Render the ITSM Tasks scaffold page."""
+    ctx = _common_context(request)
+    ctx["selected_option"] = "itsm_tasks"
+    return render(request, "dashboard/itsm_tasks.html", ctx)
+
+
+@login_required(login_url="login")
+@module_access("niam_ticket_status")
+def niam_ticket_status_view(request):
+    """Render the NIAM Ticket Status scaffold page."""
+    ctx = _common_context(request)
+    ctx["selected_option"] = "niam_ticket_status"
+    return render(request, "dashboard/niam_ticket_status.html", ctx)
 
 
 # ────────────────────────────────────────────────────────────────────────
@@ -2177,6 +2210,7 @@ def _make_serializable(obj):
 
 
 @login_required(login_url="login")
+@module_access("dashboard")
 def dashboard_view(request):
     ctx = _common_context(request)
     ctx["selected_option"] = "dashboard"
@@ -2618,6 +2652,7 @@ def fetch_user_options(request):
 # NIAM Credentials (self-service OLM ID / Password update)
 # ────────────────────────────────────────────────────────────────
 @login_required(login_url="login")
+@module_access("niam_credentials")
 def niam_credentials_view(request):
     """Render the NIAM Credentials page for the logged-in user."""
     ctx = _common_context(request)
@@ -2694,6 +2729,7 @@ def update_niam_credentials(request):
 # Change Password (self-service)
 # ────────────────────────────────────────────────────────────────
 @login_required(login_url="login")
+@module_access("change_password")
 def change_password_view(request):
     """Render the Change Password page for the logged-in user."""
     ctx = _common_context(request)
@@ -2915,6 +2951,7 @@ def _vendor_analysis_vendor_bucket(value):
     return parts[0] if parts else vendor_text
 
 @login_required(login_url="login")
+@module_access("vendor_wise_analysis")
 def vendor_wise_analysis_view(request):
     """
     Render Vendor Wise Analysis page.
@@ -3259,6 +3296,7 @@ CR_SUCCESS_ANALYSIS_FIELDS = [
 
 
 @login_required(login_url="login")
+@module_access("cr_success_rate_analysis")
 def cr_success_rate_analysis_view(request):
     """
     Render the CR Success Rate Analysis page.
@@ -3568,6 +3606,7 @@ def _empty_team_vendor_summary():
     }
 
 @login_required(login_url="login")
+@module_access("team_performance_analysis")
 def team_performance_analysis_view(request):
     """
     Render Team Performance Analysis page.
@@ -4137,6 +4176,7 @@ def _automation_activity_identity(value):
 
 
 @login_required(login_url="login")
+@module_access("automation_cr_analysis")
 def automation_cr_analysis_view(request):
     """Render Automation CR Analysis page."""
     ctx = _common_context(request)
@@ -4793,6 +4833,7 @@ def _niam_dropdown_config():
 
 
 @login_required(login_url="login")
+@module_access("niam_template_db")
 def niam_template_db_view(request):
     ctx = _common_context(request)
     ctx["selected_option"] = "niam_template_db"

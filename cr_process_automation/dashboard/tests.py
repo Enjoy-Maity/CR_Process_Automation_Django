@@ -2171,31 +2171,38 @@ class HomeLandingTests(SimpleTestCase):
     def test_each_role_sees_its_modules(self):
         from dashboard import access
 
-        admin = access.allowed_module_keys(self._user("Admin"))
+        admin = access.allowed_module_keys(self._user("Admin", staff=True))
         validator = access.allowed_module_keys(self._user("Validator"))
         night = access.allowed_module_keys(self._user("Night-SPOC"))
         executor = access.allowed_module_keys(self._user("Executor"))
 
         self.assertIn("cr_planning", admin)
         self.assertIn("night_execution", admin)
+        self.assertIn("admin_dashboard", admin)
         self.assertIn("cr_planning", validator)
-        self.assertNotIn("night_execution", validator)
+        self.assertIn("night_execution", validator)
         self.assertIn("night_spoc", night)
+        self.assertNotIn("cr_planning", night)
         self.assertIn("night_execution", executor)
         self.assertNotIn("cr_planning", executor)
         self.assertNotIn("niam_template_db", executor)
-        for keys in (admin, validator, night, executor):
+        for keys in (validator, night, executor):
             self.assertNotIn("admin_dashboard", keys)
 
     def test_staff_and_unknown_roles(self):
         from dashboard import access
 
-        self.assertIn(
+        self.assertNotIn(
             "admin_dashboard",
             access.allowed_module_keys(self._user("Executor", staff=True)),
         )
+        self.assertNotIn(
+            "admin_dashboard",
+            access.allowed_module_keys(self._user("Admin", staff=False)),
+        )
         unknown = access.allowed_module_keys(self._user(""))
-        self.assertIn("cr_planning", unknown)
+        self.assertNotIn("cr_planning", unknown)
+        self.assertIn("night_execution", unknown)
         self.assertNotIn("admin_dashboard", unknown)
 
     def test_landing_page_renders_role_modules(self):

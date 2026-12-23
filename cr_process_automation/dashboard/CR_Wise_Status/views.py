@@ -16,6 +16,7 @@ from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.http import require_GET, require_POST
 from dashboard.models import MasterCRDatabase
 from dashboard.views import _common_context
+from dashboard.access import module_access
 from dashboard.utils.selected_regions import effective_regions
 from django.db import transaction
 from django.db.models import Q
@@ -105,6 +106,7 @@ def fetch_cr_wise_status(request):
     }, encoder=DjangoJSONEncoder)
 
 @login_required(login_url="login")
+@module_access("cr_wise_status")
 def cr_wise_status(request):
     ctx = _common_context(request)
     ctx["selected_option"] = "cr_wise_status"

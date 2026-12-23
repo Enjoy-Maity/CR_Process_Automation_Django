@@ -20,6 +20,7 @@ from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.http import require_GET, require_POST
 from dashboard.models import MasterCRDatabase, SelectedDateTable, CRWiseStatus,UserManagement  # CHANGED: added CRWiseStatus
 from dashboard.views import _common_context
+from dashboard.access import module_access
 from dashboard.utils.selected_regions import (
     get_selected_regions,
     region_is_selected,
@@ -365,6 +366,7 @@ def _view_cr_columns():
 
 
 @login_required(login_url="login")
+@module_access("region_crs")
 def region_crs_view(request):
     ctx = _common_context(request)
     ctx["selected_option"] = "region_crs"
@@ -383,6 +385,7 @@ def region_crs_view(request):
 
 
 @login_required(login_url="login")
+@module_access("cr_history")
 def cr_history_view(request):
     ctx = _common_context(request)
     ctx["selected_option"] = "cr_history"
@@ -1339,6 +1342,7 @@ def fetch_cr_wise_status(request):
 
 
 @login_required(login_url="login")
+@module_access("cr_wise_status")
 def cr_wise_status(request):
     ctx = _common_context(request)
     ctx["selected_option"] = "cr_wise_status"
