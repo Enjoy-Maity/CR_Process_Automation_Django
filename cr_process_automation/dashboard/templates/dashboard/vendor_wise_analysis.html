@@ -3,333 +3,356 @@
 {% block module_content %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"></script>
 
-<style>
+    <style>
     .vendor-analysis-page {
         width: 100%;
-        padding: 12px 16px 24px;
+        padding: 0 0 12px;
         box-sizing: border-box;
     }
 
     .vendor-analysis-panel {
-        background: var(--surface);
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        box-shadow: 0 2px 8px rgba(24, 52, 86, 0.08);
-        padding: 20px;
+        background: transparent;
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+        padding: 0;
+    }
+
+    .vendor-analysis-panel > .module-page-title {
+        margin-bottom: 14px;
     }
 
     .vendor-analysis-filter-row {
         display: flex;
-        gap: 12px;
-        align-items: center;
         flex-wrap: wrap;
-        margin-bottom: 16px;
+        align-items: center;
+        gap: 8px 10px;
+        margin-bottom: 14px;
+        padding: 12px 14px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--surface-2);
     }
 
     .vendor-analysis-label {
-        font-weight: 600;
+        margin-right: 2px;
         color: var(--text);
-        line-height: 1.5;
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1.4;
     }
 
     .vendor-analysis-date {
-        min-height: 36px;
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        padding: 4px 8px;
-        color: var(--text);
-        line-height: 1.5;
         font-variant-numeric: tabular-nums;
     }
 
     .vendor-analysis-filter-row .action-btn {
-        min-height: 36px;
-        border: 1px solid transparent;
-        border-radius: 8px;
-        padding: 8px 12px;
-        font-size: 13px;
-        font-weight: 700;
+        min-height: 34px;
+        padding: 6px 12px;
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-sm);
+        background: var(--surface);
+        color: var(--text-secondary);
+        font-size: 12.5px;
+        font-weight: 600;
         line-height: 1.2;
+        box-shadow: none;
         cursor: pointer;
-        box-shadow: 0 2px 5px rgba(38, 55, 77, 0.14);
-        transition: background-color .2s ease, border-color .2s ease, color .2s ease, box-shadow .2s ease, transform .2s ease;
+        transition: background-color var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast);
     }
 
     .vendor-analysis-filter-row .action-btn:hover:not(:disabled) {
-        transform: translateY(-1px);
-        box-shadow: 0 5px 10px rgba(38, 55, 77, 0.2);
+        background: var(--primary-soft);
+        border-color: var(--primary);
+        color: var(--primary);
+        transform: none;
+        box-shadow: none;
     }
 
     .vendor-analysis-filter-row .action-btn:focus-visible {
-        outline: 2px solid var(--focus-ring);
+        outline: 3px solid var(--focus-ring);
         outline-offset: 2px;
     }
 
     .vendor-analysis-filter-row .action-btn:active:not(:disabled) {
-        transform: translateY(0);
-        box-shadow: 0 1px 3px rgba(38, 55, 77, 0.16);
+        transform: none;
+        box-shadow: none;
     }
 
     .vendor-analysis-filter-row .action-btn:disabled {
         background: var(--disabled);
-        border-color: var(--disabled);
-        color: color-mix(in srgb, var(--text) 72%, transparent);
+        border-color: var(--border);
+        color: var(--disabled-fg);
         cursor: not-allowed;
         transform: none;
         box-shadow: none;
     }
 
-    /* Role: primary — run an analysis for the date selected in the date input. */
-    #vendor-analysis-date-btn {
+    .vendor-analysis-filter-row .vendor-period-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        white-space: nowrap;
+    }
+
+    .vendor-analysis-filter-row .vendor-period-btn.active {
         background: var(--btn-primary-bg);
         border-color: var(--btn-primary-border);
         color: var(--btn-primary-fg);
     }
 
-    #vendor-analysis-date-btn:hover:not(:disabled) {
+    .vendor-analysis-filter-row .vendor-period-btn.active:hover:not(:disabled) {
         background: var(--btn-primary-bg-hover);
-    }
-
-    /* Role: neutral — period filters (Last One / Three / Six Months). */
-    .vendor-analysis-filter-row .vendor-period-btn {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        min-height: 36px;
-        padding: 8px 12px;
-        border-radius: 8px;
-        border: 1px solid var(--btn-neutral-border);
-        background-color: var(--btn-neutral-bg);
-        color: var(--btn-neutral-fg);
-        font-weight: 700;
-        font-size: 12px;
-        white-space: nowrap;
-        transition: background-color .2s ease, border-color .2s ease, color .2s ease, box-shadow .2s ease, transform .2s ease;
-    }
-
-    .vendor-analysis-filter-row .vendor-period-btn:hover:not(:disabled) {
-        background-color: var(--btn-neutral-bg-hover);
-        border-color: var(--btn-neutral-border);
-    }
-
-    /* Role: primary — the selected period, distinct via the accent token. */
-    .vendor-analysis-filter-row .vendor-period-btn.active {
+        border-color: var(--btn-primary-bg-hover);
         color: var(--btn-primary-fg);
-        background-color: var(--btn-primary-bg);
+    }
+
+    #vendor-analysis-date-btn,
+    #automation-analysis-date-btn {
+        background: var(--btn-primary-bg);
         border-color: var(--btn-primary-border);
-        outline: 2px solid color-mix(in srgb, var(--primary) 45%, transparent);
-        outline-offset: 2px;
+        color: var(--btn-primary-fg);
+    }
+
+    #vendor-analysis-date-btn:hover:not(:disabled),
+    #automation-analysis-date-btn:hover:not(:disabled) {
+        background: var(--btn-primary-bg-hover);
+        border-color: var(--btn-primary-bg-hover);
+        color: var(--btn-primary-fg);
+    }
+
+    #vendor-analysis-date-btn:disabled,
+    #automation-analysis-date-btn:disabled {
+        background: var(--disabled);
+        border-color: var(--border);
+        color: var(--disabled-fg);
     }
 
     .vendor-analysis-kpis {
         display: grid;
-        grid-template-columns: repeat(6, minmax(150px, 1fr));
-        gap: 16px;
-        margin: 20px 0;
+        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+        gap: 12px;
+        margin: 14px 0 18px;
     }
 
     .vendor-kpi-card {
-        background: var(--surface-2);
+        padding: 14px 16px;
         border: 1px solid var(--border);
         border-radius: var(--radius);
-        padding: 12px 16px;
+        background: var(--surface);
+        box-shadow: var(--shadow-xs);
     }
 
     .vendor-kpi-label {
+        margin-bottom: 6px;
         color: var(--muted);
         font-size: 12px;
-        line-height: 1.5;
-        margin-bottom: 4px;
+        font-weight: 600;
+        line-height: 1.4;
     }
 
     .vendor-kpi-value {
         color: var(--text);
         font-size: 24px;
         font-weight: 700;
-        line-height: 1.1;
+        line-height: 1.15;
         font-variant-numeric: tabular-nums;
     }
 
-    .vendor-kpi-value.success {
-        color: var(--success);
-    }
-
-    .vendor-kpi-value.info {
-        color: var(--primary);
-    }
-
-    .vendor-kpi-value.danger {
-        color: var(--danger);
-    }
-
-    .vendor-kpi-value.warning {
-        color: var(--warning);
-    }
+    .vendor-kpi-value.success { color: var(--success); }
+    .vendor-kpi-value.info { color: var(--primary); }
+    .vendor-kpi-value.danger { color: var(--danger); }
+    .vendor-kpi-value.warning { color: var(--warning); }
 
     .vendor-analysis-chart-grid {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 20px;
-        margin-top: 12px;
+        gap: 16px;
+        margin-top: 14px;
     }
 
     .vendor-analysis-chart-card {
         min-width: 0;
-        min-height: 350px;
-        background: var(--surface);
+        padding: 16px;
         border: 1px solid var(--border);
         border-radius: var(--radius);
-        padding: 16px;
+        background: var(--surface);
+        box-shadow: var(--shadow-xs);
     }
 
-    .vendor-analysis-chart-card h3 {
-        color: var(--text);
-        font-size: 15px;
-        line-height: 1.5;
+    .vendor-analysis-chart-card h3,
+    .vendor-analysis-heatmap-card h3,
+    .vendor-analysis-summary h3 {
         margin: 0 0 12px;
-        text-align: center;
+        color: var(--text);
+        font-size: 14px;
+        font-weight: 700;
+        line-height: 1.35;
+        text-align: left;
     }
 
     .vendor-analysis-chart-wrap {
-        height: 285px;
         position: relative;
+        height: 285px;
     }
 
     .vendor-analysis-heatmap-card {
-        background: var(--surface);
+        margin-top: 16px;
+        padding: 16px;
         border: 1px solid var(--border);
         border-radius: var(--radius);
-        padding: 16px;
-        margin-top: 20px;
-    }
-
-    .vendor-analysis-heatmap-card h3 {
-        color: var(--text);
-        font-size: 15px;
-        line-height: 1.5;
-        margin: 0 0 12px;
-        text-align: center;
+        background: var(--surface);
+        box-shadow: var(--shadow-xs);
     }
 
     .vendor-heatmap-scroll {
-        overflow-x: auto;
         width: 100%;
+        overflow-x: auto;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
     }
 
     .vendor-heatmap {
-        border-collapse: collapse;
         width: 100%;
-        min-width: 800px;
+        min-width: 720px;
+        border-collapse: collapse;
+        background: var(--surface);
     }
 
     .vendor-heatmap th,
     .vendor-heatmap td {
+        padding: 8px 10px;
         border: 1px solid var(--border);
-        padding: 8px;
         text-align: center;
-        font-size: 12px;
+        font-size: 12.5px;
         line-height: 1.4;
-        white-space: nowrap;
         font-variant-numeric: tabular-nums;
     }
 
     .vendor-heatmap th {
-        color: var(--text);
-        background: var(--surface-2);
-        font-weight: 600;
+        background: var(--surface-3);
+        color: var(--text-secondary);
+        font-weight: 700;
+        white-space: nowrap;
     }
 
     .vendor-heatmap-vendor {
         background: var(--surface-2);
         color: var(--text);
         font-weight: 600;
-        text-align: left !important;
+        text-align: left;
     }
 
     .vendor-heatmap-cell {
-        cursor: default;
         font-weight: 600;
-        min-width: 56px;
     }
 
     .vendor-analysis-summary {
-        margin-top: 20px;
+        margin-top: 16px;
         padding: 16px;
         border: 1px solid var(--border);
         border-radius: var(--radius);
         background: var(--surface);
-    }
-
-    .vendor-analysis-summary h3 {
-        margin: 0 0 12px;
-        color: var(--text);
-        font-size: 15px;
-        line-height: 1.5;
-        text-align: center;
+        box-shadow: var(--shadow-xs);
     }
 
     .vendor-analysis-table-wrap {
-        overflow-x: auto;
         width: 100%;
+        max-height: 480px;
+        overflow: auto;
         border: 1px solid var(--border);
-        border-radius: var(--radius);
+        border-radius: var(--radius-md);
     }
 
     .vendor-analysis-table {
-        border-collapse: collapse;
         width: 100%;
-        min-width: 930px;
+        min-width: 900px;
+        border-collapse: separate;
+        border-spacing: 0;
+        background: var(--surface);
+        color: var(--text);
     }
 
     .vendor-analysis-table th,
     .vendor-analysis-table td {
-        border: 1px solid var(--border);
-        padding: 8px;
+        padding: 10px 12px;
+        border: 0;
+        border-bottom: 1px solid var(--border);
         text-align: center;
-        font-size: 13px;
+        font-size: 12.5px;
         line-height: 1.4;
         font-variant-numeric: tabular-nums;
     }
 
     .vendor-analysis-table th {
-        background: var(--primary);
-        color: var(--on-primary);
-        font-weight: 600;
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        background: var(--surface-3);
+        color: var(--text-secondary);
+        font-weight: 700;
+        white-space: nowrap;
+        box-shadow: inset 0 -2px 0 var(--border-strong);
     }
 
-    .vendor-analysis-table tbody tr:nth-child(even) {
+    .vendor-analysis-table tbody tr:nth-child(even) td {
         background: var(--surface-2);
     }
 
+    .vendor-analysis-table tbody tr:hover td {
+        background: var(--surface-hover);
+    }
+
+    .vendor-analysis-table tbody tr:last-child td {
+        border-bottom: 0;
+    }
+
     .vendor-analysis-empty {
-        padding: 20px !important;
+        padding: 26px 16px !important;
         color: var(--muted);
         text-align: center;
     }
 
-    @media (max-width: 1000px) {
-        .vendor-analysis-kpis {
-            grid-template-columns: repeat(3, minmax(150px, 1fr));
-        }
-
+    @media (max-width: 980px) {
         .vendor-analysis-chart-grid {
             grid-template-columns: 1fr;
         }
     }
 
-    @media (max-width: 560px) {
+    @media (max-width: 720px) {
+        .vendor-analysis-filter-row {
+            padding: 10px 12px;
+        }
+
+        .vendor-analysis-kpis {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px;
+        }
+
+        .vendor-kpi-value {
+            font-size: 21px;
+        }
+
+        .vendor-analysis-chart-card,
+        .vendor-analysis-heatmap-card,
+        .vendor-analysis-summary {
+            padding: 12px;
+        }
+    }
+
+    @media (max-width: 480px) {
         .vendor-analysis-kpis {
             grid-template-columns: 1fr;
         }
     }
-</style>
+    </style>
 
 <div class="vendor-analysis-page">
     <div class="vendor-analysis-panel">
         <h2 class="module-page-title compact-module-title">
             Vendor Wise Analysis
         </h2>
-    <br>
+
         <div class="vendor-analysis-filter-row">
             <label
                 for="vendor-analysis-date"

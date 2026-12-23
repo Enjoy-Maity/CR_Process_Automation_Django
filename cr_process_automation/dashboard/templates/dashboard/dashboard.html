@@ -3,206 +3,194 @@
 {% block main_content %}
 
 
-<style>
+    <style>
     .analytics-workspace {
         width: 100%;
-        max-width: 1220px;
-        height: 100%;
+        max-width: 1280px;
+        height: auto;
+        min-height: 100%;
         margin: 0 auto;
-        padding: 24px;
-        box-sizing: border-box;
-        overflow-y: auto;
+        padding: 8px 4px 24px;
+        overflow: visible;
     }
 
     .analytics-workspace-header {
-        margin-bottom: 24px;
+        margin-bottom: 22px;
+        padding-bottom: 14px;
+        border-bottom: 1px solid var(--border);
     }
 
     .analytics-workspace-header h1 {
         margin: 0 0 8px;
         color: var(--text);
-        font-size: 28px;
+        font-size: 24px;
         font-weight: 700;
-        letter-spacing: -0.2px;
+        letter-spacing: -0.02em;
+        line-height: 1.25;
     }
 
     .analytics-workspace-header p {
+        max-width: 72ch;
         margin: 0;
         color: var(--muted);
-        font-size: 16px;
-        line-height: 1.5;
+        font-size: 14px;
+        line-height: 1.55;
     }
 
     .dashboard-option-grid {
         display: grid;
-        grid-template-columns: repeat(
-            auto-fit,
-            minmax(272px, 1fr)
-        );
-        gap: 20px;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+        gap: 16px;
     }
 
     .dashboard-option-card {
         --card-main: var(--primary);
-        --card-light: var(--surface-2);
-        --card-border: var(--border);
-        --card-text: var(--text);
+        --card-tint: var(--primary-soft);
 
         display: flex;
         flex-direction: column;
-        min-height: 204px;
+        min-height: 208px;
         padding: 20px;
-        border: 1px solid var(--card-border);
-        border-top: 4px solid var(--card-main);
-        border-radius: var(--radius);
-        background: linear-gradient(
-            145deg,
-            var(--surface) 0%,
-            var(--card-light) 160%
-        );
-        box-shadow: 0 3px 12px rgba(31, 56, 88, 0.08);
-        box-sizing: border-box;
-        transition:
-            transform 0.18s ease,
-            box-shadow 0.18s ease,
-            border-color 0.18s ease;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        background: var(--surface);
+        box-shadow: var(--shadow-xs);
+        transition: border-color var(--motion-fast), box-shadow var(--motion-fast);
     }
 
     .dashboard-option-card:hover {
-        transform: translateY(-4px);
         border-color: var(--card-main);
-        box-shadow: 0 10px 22px rgba(31, 56, 88, 0.16);
+        box-shadow: var(--shadow-sm);
     }
 
     .dashboard-option-card-header {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 12px;
         margin-bottom: 12px;
+        min-width: 0;
     }
 
     .dashboard-option-icon {
         display: inline-flex;
-        width: 40px;
-        height: 40px;
         align-items: center;
         justify-content: center;
         flex: 0 0 40px;
-        border-radius: 8px;
-        color: var(--on-primary);
-        background: var(--card-main);
-        font-size: 12px;
+        width: 40px;
+        height: 40px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--card-tint);
+        color: var(--card-main);
+        font-size: 12.5px;
         font-weight: 800;
-        letter-spacing: 0.4px;
-        box-shadow: 0 3px 8px color-mix(
-            in srgb,
-            var(--card-main) 35%,
-            transparent
-        );
+        letter-spacing: 0.02em;
     }
 
     .dashboard-option-card h2 {
+        min-width: 0;
         margin: 0;
-        color: var(--card-text);
-        font-size: 19px;
+        color: var(--text);
+        font-size: 17px;
         font-weight: 700;
-        line-height: 1.25;
+        line-height: 1.3;
     }
 
     .dashboard-option-card p {
-        flex: 1;
-        margin: 0 0 20px;
+        flex: 1 1 auto;
+        margin: 0 0 18px;
         color: var(--muted);
-        font-size: 14px;
+        font-size: 13.5px;
         line-height: 1.55;
     }
 
     .dashboard-option-link,
     .dashboard-option-disabled {
         display: inline-flex;
-        width: fit-content;
-        min-height: 40px;
         align-items: center;
         justify-content: center;
         gap: 8px;
-        padding: 0 16px;
-        border-radius: 6px;
-        box-sizing: border-box;
+        width: fit-content;
+        min-height: 38px;
+        padding: 8px 15px;
+        border: 1px solid transparent;
+        border-radius: var(--radius-sm);
         font-size: 13px;
-        font-weight: 700;
+        font-weight: 600;
         text-decoration: none;
     }
 
     .dashboard-option-link {
-        color: var(--btn-primary-fg);
         background: var(--btn-primary-bg);
-        border: 1px solid var(--btn-primary-border);
+        border-color: var(--btn-primary-border);
+        color: var(--btn-primary-fg);
         cursor: pointer;
-        transition: background-color .2s ease, border-color .2s ease, color .2s ease, box-shadow .2s ease, transform .2s ease;
+        transition: background-color var(--motion-fast), border-color var(--motion-fast);
     }
 
     .dashboard-option-link:hover {
-        color: var(--btn-primary-fg);
         background: var(--btn-primary-bg-hover);
-        border-color: var(--btn-primary-border);
-        transform: translateX(2px);
+        border-color: var(--btn-primary-bg-hover);
+        color: var(--btn-primary-fg);
+        text-decoration: none;
     }
 
     .dashboard-option-link:focus-visible {
-        outline: 2px solid var(--focus-ring);
+        outline: 3px solid var(--focus-ring);
         outline-offset: 2px;
     }
 
     .dashboard-option-disabled {
         background: var(--disabled);
-        border: 1px solid var(--disabled);
-        color: color-mix(in srgb, var(--text) 72%, transparent);
+        border-color: var(--border);
+        color: var(--disabled-fg);
         cursor: not-allowed;
     }
 
-    /*
-     * Vendor Wise Analysis: primary accent.
-     * This is the primary requested visual identity.
-     */
     .dashboard-option-card--vendor_wise_analysis {
         --card-main: var(--primary);
+        --card-tint: var(--primary-soft);
     }
 
-    /*
-     * CR Execution Analysis: primary accent.
-     */
     .dashboard-option-card--cr_success_rate_analysis {
         --card-main: var(--primary);
+        --card-tint: var(--primary-soft);
     }
 
-    /*
-     * Automation Analysis: success accent.
-     */
     .dashboard-option-card--automation_cr_analysis {
         --card-main: var(--success);
+        --card-tint: var(--success-bg);
     }
 
-    /*
-     * Optional themes for future dashboard options.
-     */
     .dashboard-option-card--team_performance_analysis {
-        --card-main: var(--success);
+        --card-main: var(--primary);
+        --card-tint: var(--primary-soft);
     }
 
     .dashboard-option-card--exception_analysis {
         --card-main: var(--danger);
+        --card-tint: var(--danger-bg);
     }
 
-    @media (max-width: 640px) {
+    @media (max-width: 720px) {
         .analytics-workspace {
-            padding: 16px;
+            padding: 4px 0 16px;
+        }
+
+        .analytics-workspace-header h1 {
+            font-size: 21px;
         }
 
         .dashboard-option-grid {
             grid-template-columns: 1fr;
         }
+
+        .dashboard-option-card {
+            min-height: 0;
+            padding: 16px;
+        }
     }
-</style>
+    </style>
 
 <div class="analytics-workspace">
     <div class="analytics-workspace-header">

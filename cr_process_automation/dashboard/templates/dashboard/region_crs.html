@@ -4,28 +4,30 @@
 {% csrf_token %}
 <div class="region-crs-page">
   <div class="region-cr-panel">
-    <div class="region-filter-panel">
+    <div class="page-head compact-page-head">
       <h2 class="module-page-title compact-module-title">Region CRs</h2>
-      <br>
       <span class="cr-history-filter-label" id="region-cr-selection-note">Selected regions are editable; other regions are read-only. Current selection: {{ selected_regions|join:", "|default:"none" }}</span>
+    </div>
+    <div class="region-filter-panel">
       <div class="region-filter-row">
         <label for="region-cr-date" class="region-date-label">Date</label>
         <input type="date" id="region-cr-date" name="region_cr_date">
         <button type="button" id="fetch-region-cr-btn" class="action-btn compact-btn apply-filter-btn">Fetch CRs</button>
         <button type="button" id="save-region-cr-btn" class="action-btn compact-btn save-region-cr-btn" {% if not can_edit_region_crs or not selected_regions %}disabled{% endif %}>Save Changes</button>
-        <button type="button" class="action-btn compact-btn region-tab-btn" data-region="north">North</button>
-        <button type="button" class="action-btn compact-btn region-tab-btn" data-region="west">West</button>
-        <button type="button" class="action-btn compact-btn region-tab-btn" data-region="east">East</button>
-        <button type="button" class="action-btn compact-btn region-tab-btn" data-region="south">South</button>
-            <label for="planning-status-filter" class="region-date-label">
-                Planning Status
-            </label>
-
+        <div class="region-tabs" role="group" aria-label="Region view">
+          <button type="button" class="action-btn compact-btn region-tab-btn" data-region="north">North</button>
+          <button type="button" class="action-btn compact-btn region-tab-btn" data-region="west">West</button>
+          <button type="button" class="action-btn compact-btn region-tab-btn" data-region="east">East</button>
+          <button type="button" class="action-btn compact-btn region-tab-btn" data-region="south">South</button>
+        </div>
+        <div class="region-filter-group">
+            <label for="planning-status-filter" class="region-date-label">Planning Status</label>
             <select id="planning-status-filter" class="planning-status-filter">
                 <option value="">All Statuses</option>
                 <option value="planned">Planned</option>
                 <option value="discussed">Discussed</option>
             </select>
+        </div>
 
             <button
                 type="button"

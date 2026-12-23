@@ -11,9 +11,9 @@
 <style>
     .admin-dash {
         width: 100%;
-        max-width: 1220px;
+        max-width: 1360px;
         margin: 0 auto;
-        padding: 24px;
+        padding: 8px 4px 28px;
         box-sizing: border-box;
     }
 
@@ -32,7 +32,7 @@
         color: var(--text);
         font-size: 24px;
         font-weight: 700;
-        letter-spacing: -0.2px;
+        letter-spacing: -0.02em;
     }
 
     .admin-dash-nightline {
@@ -66,7 +66,7 @@
 
     .admin-dash-dateform label {
         color: var(--text);
-        font-size: 13px;
+        font-size: 14px;
         font-weight: 700;
     }
 
@@ -145,14 +145,14 @@
         flex: 1;
         display: flex;
         height: 6px;
-        border-radius: 3px;
+        border-radius: 999px;
         overflow: hidden;
-        background: color-mix(in srgb, var(--muted) 22%, transparent);
+        background: var(--surface-3);
     }
 
     .admin-dash-track.big {
         height: 10px;
-        border-radius: 5px;
+        border-radius: 999px;
     }
 
     .admin-dash-seg {
@@ -161,7 +161,7 @@
 
     .admin-dash-seg.ok { background: var(--success); }
     .admin-dash-seg.bad { background: var(--danger); }
-    .admin-dash-seg.wait { background: color-mix(in srgb, var(--muted) 45%, transparent); }
+    .admin-dash-seg.wait { background: var(--border-strong); }
 
     @media (prefers-reduced-motion: no-preference) {
         .admin-dash-seg {
@@ -188,7 +188,7 @@
     .admin-dash-split h3 {
         margin: 0 0 8px;
         color: var(--text);
-        font-size: 13px;
+        font-size: 14px;
         font-weight: 700;
     }
 
@@ -196,7 +196,8 @@
     .admin-dash-live {
         border: 1px solid var(--border);
         border-radius: var(--radius);
-        background: var(--surface-2);
+        background: var(--surface);
+        box-shadow: var(--shadow-xs);
         padding: 14px 16px;
     }
 
@@ -284,7 +285,7 @@
     .admin-dash-runs h3 {
         margin: 0 0 8px;
         color: var(--text);
-        font-size: 13px;
+        font-size: 14px;
         font-weight: 700;
     }
 
@@ -322,7 +323,7 @@
     .admin-dash button:focus-visible,
     .admin-dash select:focus-visible,
     .admin-dash input:focus-visible {
-        outline: 2px solid var(--focus-ring);
+        outline: 3px solid var(--focus-ring);
         outline-offset: 2px;
     }
 
@@ -343,7 +344,7 @@
     .admin-dash-logs-head h3 {
         margin: 0;
         color: var(--text);
-        font-size: 13px;
+        font-size: 14px;
         font-weight: 700;
     }
 
@@ -356,7 +357,7 @@
 
     .admin-dash-logs-controls label {
         color: var(--text);
-        font-size: 13px;
+        font-size: 14px;
         font-weight: 700;
     }
 
@@ -426,9 +427,9 @@
         }
     }
 
-    @media (max-width: 560px) {
+    @media (max-width: 720px) {
         .admin-dash {
-            padding: 16px;
+            padding: 4px 0 20px;
         }
 
         .admin-dash-board {
