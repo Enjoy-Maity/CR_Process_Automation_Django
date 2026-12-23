@@ -1,0 +1,18 @@
+{% extends 'dashboard/base_main.html' %}
+{% block body_class %}forbidden-body{% endblock %}
+{% block main_content %}
+<div class="forbidden-page">
+    <div class="content-card forbidden-card">
+        <span class="forbidden-code" aria-hidden="true">403</span>
+        <h2 class="module-page-title">Access denied</h2>
+        <p class="forbidden-text">
+            Your current role (<strong>{{ user_role }}</strong>) does not have permission to open
+            <strong>{{ module_label }}</strong>.
+            {% if required_role %}This page requires the <strong>{{ required_role }}</strong> role or above.{% endif %}
+        </p>
+        <p class="forbidden-hint">If you need access, contact an administrator or return to your home page.</p>
+        <a href="{% url 'home' %}" class="forbidden-home-link">Go home</a>
+    </div>
+</div>
+{% endblock %}
+{% block footer %}{% endblock %}

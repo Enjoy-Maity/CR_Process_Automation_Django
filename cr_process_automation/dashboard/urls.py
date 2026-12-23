@@ -25,6 +25,9 @@ urlpatterns = [
     path("api/admin/user-logs/", views.admin_user_logs, name="admin_user_logs"),
     # path('night-execution/', views.night_execution_view, name='night_execution'),
     path('night-spoc/', views.night_spoc_view, name='night_spoc'),
+    path('execution/', views.cr_execution_view, name='cr_execution'),
+    path('itsm-tasks/', views.itsm_tasks_view, name='itsm_tasks'),
+    path('niam-ticket-status/', views.niam_ticket_status_view, name='niam_ticket_status'),
     path('region-crs/', Region_views.region_crs_view, name='region_crs'),
     path('cr_history/', Region_views.cr_history_view, name='cr_history'),
     # path('api/task/upload/<int:task_id>/', views.upload_task_file, name='upload_task_file'),
@@ -38,6 +41,12 @@ urlpatterns = [
     path('api/region-locks/status/', views.region_lock_status, name='region_lock_status'),
     path('api/region-selection/', views.region_selection, name='region_selection'),
 
+    # Data APIs owned by one role-gated page carry @module_access_json in their
+    # views modules. Task-lifecycle endpoints (start_task, task_dashboard_data,
+    # submit_otp, submit_password, acknowledge_alert, download_task_output,
+    # replica_sync_status), self-service credential/password updates and
+    # health/login/logout are shared across roles (with run-ownership or self
+    # checks) and are intentionally NOT module-gated.
     # path("import-master-cr/", views.import_master_cr_view, name="import-master-cr")
     # path('playwright-auth-iframe/', views.playwright_auth_iframe, name='playwright_auth_iframe'),
     path('filter-region-crs/', views.filter_region_crs, name="filter_region_crs"),

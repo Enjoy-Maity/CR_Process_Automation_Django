@@ -21,7 +21,7 @@ from django.views.decorators.clickjacking import xframe_options_sameorigin
 
 import dashboard.views
 from dashboard.views import _timestamp, _running_tasks_for, CURRENT_RUNNING_TASK
-from dashboard.access import menu_items_for_user
+from dashboard.access import menu_items_for_user, module_access, nav_sections_for_user
 from dashboard.Night_Execution.services import (
     NIGHT_EXECUTION_TASKS,
     build_cr_status_payload_from_itsm,
@@ -121,6 +121,7 @@ def _region_q(regions):
 
 # ── Page render ─────────────────────────────────────────────────────────────
 @login_required(login_url="login")
+@module_access("night_execution")
 @require_GET
 def night_execution(request):
     """
@@ -145,6 +146,7 @@ def night_execution(request):
         "task_logs": [],
         "user_email": request.user.email if request.user.is_authenticated else "",
         "menu_items": menu_items_for_user(request.user),
+        "menu_sections": nav_sections_for_user(request.user),
     }
     return render(request, "dashboard/night_execution.html", context)
 

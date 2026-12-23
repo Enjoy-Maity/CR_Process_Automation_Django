@@ -399,7 +399,7 @@ class SelectedRegionTests(SimpleTestCase):
 
     def setUp(self):
         self.factory = RequestFactory()
-        self.user = SimpleNamespace(id=9101, is_authenticated=True)
+        self.user = SimpleNamespace(id=9101, is_authenticated=True, role="Night-SPOC")
 
     def _request(self, method, data=None, content_type=None):
         request = self.factory.generic(
@@ -504,7 +504,7 @@ class RegionReadOnlyEnforcementTests(SimpleTestCase):
 
     def setUp(self):
         self.factory = RequestFactory()
-        self.user = SimpleNamespace(id=9201, is_authenticated=True)
+        self.user = SimpleNamespace(id=9201, is_authenticated=True, role="Night-SPOC")
 
     def test_region_cr_save_rejects_unselected_row(self):
         request = self.factory.post(
@@ -571,7 +571,7 @@ class RegionReadOnlyEnforcementTests(SimpleTestCase):
             content_type="application/json",
         )
         request.user = SimpleNamespace(
-            id=9202, is_authenticated=True, role="Executor"
+            id=9202, is_authenticated=True, role="Night-SPOC"
         )
         request.session = {}
         active_row = SimpleNamespace(
@@ -624,7 +624,7 @@ class RegionReadOnlyEnforcementTests(SimpleTestCase):
             content_type="application/json",
         )
         request.user = SimpleNamespace(
-            id=9203, is_authenticated=True, role="Executor"
+            id=9203, is_authenticated=True, role="Night-SPOC"
         )
         request.session = {}
         active_row = SimpleNamespace(
@@ -677,7 +677,7 @@ class RegionReadOnlyEnforcementTests(SimpleTestCase):
             content_type="application/json",
         )
         request.user = SimpleNamespace(
-            id=9204, is_authenticated=True, role="Executor"
+            id=9204, is_authenticated=True, role="Night-SPOC"
         )
         request.session = {}
         active_row = SimpleNamespace(pk=11, region="north", circle="DL")
@@ -968,7 +968,7 @@ class CrHistoryDownloadTests(SimpleTestCase):
         request = RequestFactory().get(
             "/download-cr-history/", {"date": "2026-12-08"}
         )
-        request.user = SimpleNamespace(is_authenticated=True, username="tester")
+        request.user = SimpleNamespace(is_authenticated=True, username="tester", role="Night-SPOC")
         request.session = {"selected_regions": ["north"]}
 
         with patch.object(
@@ -1019,7 +1019,7 @@ class CrHistoryDownloadTests(SimpleTestCase):
         request = RequestFactory().get(
             "/download-cr-history/", {"range": "3m"}
         )
-        request.user = SimpleNamespace(is_authenticated=True, username="tester")
+        request.user = SimpleNamespace(is_authenticated=True, username="tester", role="Night-SPOC")
         request.session = {"selected_regions": ["north"]}
 
         with patch.object(
@@ -1702,7 +1702,7 @@ class NiamExcelFormattingTests(SimpleTestCase):
         request = RequestFactory().get(
             "/download-niam-template/", {"date": "2026-12-01"}
         )
-        request.user = SimpleNamespace(is_authenticated=True, username="tester")
+        request.user = SimpleNamespace(is_authenticated=True, username="tester", role="Night-SPOC")
         row = NIAMTicketGenerationTable(sno=1, request_type="NIAM")
 
         with patch("dashboard.views._niam_period_query", return_value=[row]):
@@ -2171,31 +2171,38 @@ class HomeLandingTests(SimpleTestCase):
     def test_each_role_sees_its_modules(self):
         from dashboard import access
 
-        admin = access.allowed_module_keys(self._user("Admin"))
+        admin = access.allowed_module_keys(self._user("Admin", staff=True))
         validator = access.allowed_module_keys(self._user("Validator"))
         night = access.allowed_module_keys(self._user("Night-SPOC"))
         executor = access.allowed_module_keys(self._user("Executor"))
 
         self.assertIn("cr_planning", admin)
         self.assertIn("night_execution", admin)
+        self.assertIn("admin_dashboard", admin)
         self.assertIn("cr_planning", validator)
-        self.assertNotIn("night_execution", validator)
+        self.assertIn("night_execution", validator)
         self.assertIn("night_spoc", night)
+        self.assertNotIn("cr_planning", night)
         self.assertIn("night_execution", executor)
         self.assertNotIn("cr_planning", executor)
         self.assertNotIn("niam_template_db", executor)
-        for keys in (admin, validator, night, executor):
+        for keys in (validator, night, executor):
             self.assertNotIn("admin_dashboard", keys)
 
     def test_staff_and_unknown_roles(self):
         from dashboard import access
 
-        self.assertIn(
+        self.assertNotIn(
             "admin_dashboard",
             access.allowed_module_keys(self._user("Executor", staff=True)),
         )
+        self.assertNotIn(
+            "admin_dashboard",
+            access.allowed_module_keys(self._user("Admin", staff=False)),
+        )
         unknown = access.allowed_module_keys(self._user(""))
-        self.assertIn("cr_planning", unknown)
+        self.assertNotIn("cr_planning", unknown)
+        self.assertIn("night_execution", unknown)
         self.assertNotIn("admin_dashboard", unknown)
 
     def test_landing_page_renders_role_modules(self):
@@ -2257,6 +2264,7 @@ class AdminDashboardTests(SimpleTestCase):
             is_authenticated=True,
             is_staff=staff,
             username="admin-tester" if staff else "plain-tester",
+            role="Admin" if staff else "Executor",
         )
         request.session = SimpleNamespace(
             session_key="admin-session",
@@ -2381,7 +2389,7 @@ class AdminDashboardTests(SimpleTestCase):
     def test_admin_dashboard_data_requires_staff(self):
         response = views.admin_dashboard_data(self._request(staff=False))
         self.assertEqual(response.status_code, 403)
-        self.assertFalse(json.loads(response.content)["ok"])
+        self.assertFalse(json.loads(response.content).get("ok", False))
 
     def test_admin_dashboard_data_returns_snapshot_for_staff(self):
         with patch(
@@ -2429,7 +2437,7 @@ class AdminDashboardTests(SimpleTestCase):
             )
         )
         self.assertEqual(response.status_code, 403)
-        self.assertFalse(json.loads(response.content)["ok"])
+        self.assertFalse(json.loads(response.content).get("ok", False))
 
     def test_admin_user_logs_requires_a_username(self):
         response = views.admin_user_logs(

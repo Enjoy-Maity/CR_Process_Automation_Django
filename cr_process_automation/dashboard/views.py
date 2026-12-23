@@ -28,6 +28,7 @@ from django.views.decorators.http import require_GET, require_POST, require_http
 from django.core.serializers.json import DjangoJSONEncoder
 from .forms import LoginForm, TwoFactorAuthForm, PasswordAuthForm, NiamCredentialsForm, ChangePasswordForm
 from . import access
+from dashboard.access import module_access, module_access_json
 # from django.contrib.auth import get_user_model
 from .models import (
     MasterCRDatabase,
@@ -575,6 +576,7 @@ def _common_context(request):
         "task_logs": [_split_log(x) for x in task_logs],
         "tasks": _build_tasks_for_ui(user_id),
         "menu_items": access.menu_items_for_user(request.user),
+        "menu_sections": access.nav_sections_for_user(request.user),
     }
 
 
@@ -601,10 +603,12 @@ def home_view(request):
     ctx = _common_context(request)
     ctx["selected_option"] = "home"
     ctx["modules"] = access.modules_for_user(request.user)
+    ctx["nav_sections"] = access.nav_sections_for_user(request.user)
     return render(request, "dashboard/home_landing.html", ctx)
 
 
 @login_required(login_url="login")
+@module_access("cr_planning")
 def cr_planning_view(request):
     """Render CR planning page."""
     return render(request, "dashboard/home.html", _common_context(request))
@@ -629,6 +633,7 @@ CONTACT_PEOPLE = (
 
 
 @login_required(login_url="login")
+@module_access("contact_us")
 def contact_us_view(request):
     """Render the Contact Us page for the PS-CORE automation team."""
     ctx = _common_context(request)
@@ -646,11 +651,39 @@ def contact_us_view(request):
 
 
 @login_required(login_url="login")
+@module_access("night_spoc")
 def night_spoc_view(request):
-    """Render night SPOC page."""
+    """Render night SPOC dashboard scaffold."""
     ctx = _common_context(request)
     ctx["selected_option"] = "night_spoc"
     return render(request, "dashboard/night_spoc.html", ctx)
+
+
+@login_required(login_url="login")
+@module_access("cr_execution")
+def cr_execution_view(request):
+    """Render the CR Execution scaffold page."""
+    ctx = _common_context(request)
+    ctx["selected_option"] = "cr_execution"
+    return render(request, "dashboard/cr_execution.html", ctx)
+
+
+@login_required(login_url="login")
+@module_access("itsm_tasks")
+def itsm_tasks_view(request):
+    """Render the ITSM Tasks scaffold page."""
+    ctx = _common_context(request)
+    ctx["selected_option"] = "itsm_tasks"
+    return render(request, "dashboard/itsm_tasks.html", ctx)
+
+
+@login_required(login_url="login")
+@module_access("niam_ticket_status")
+def niam_ticket_status_view(request):
+    """Render the NIAM Ticket Status scaffold page."""
+    ctx = _common_context(request)
+    ctx["selected_option"] = "niam_ticket_status"
+    return render(request, "dashboard/niam_ticket_status.html", ctx)
 
 
 # ────────────────────────────────────────────────────────────────────────
@@ -730,6 +763,7 @@ def _locked_by_others(user, regions):
 
 @require_POST
 @login_required(login_url="login")
+@module_access_json("night_spoc")
 @handle_exceptions
 def acquire_region_locks(request):
     """Acquire (or renew) region locks for the current user."""
@@ -809,6 +843,7 @@ def _acquire_single_region_lock(user, region, session_key, expires):
 
 @require_POST
 @login_required(login_url="login")
+@module_access_json("night_spoc")
 @handle_exceptions
 def release_region_locks(request):
     """Release region locks owned by the current user (all or a subset)."""
@@ -831,6 +866,7 @@ def release_region_locks(request):
 
 @require_GET
 @login_required(login_url="login")
+@module_access_json("night_spoc")
 @handle_exceptions
 def region_lock_status(request):
     """Return the current region lock map (used by the frontend poll)."""
@@ -843,6 +879,7 @@ def region_lock_status(request):
 
 @require_http_methods(["GET", "POST"])
 @login_required(login_url="login")
+@module_access_json("night_spoc")
 @handle_exceptions
 def region_selection(request):
     """Read or replace the persisted region selection for this session.
@@ -1677,6 +1714,7 @@ REGION_FIELD_MAP = {
 
 @require_GET
 @login_required(login_url="login")
+@module_access_json("cr_planning")
 @handle_exceptions
 def filter_region_crs(request):
     """Filter CRs by region and date."""
@@ -2177,6 +2215,7 @@ def _make_serializable(obj):
 
 
 @login_required(login_url="login")
+@module_access("dashboard")
 def dashboard_view(request):
     ctx = _common_context(request)
     ctx["selected_option"] = "dashboard"
@@ -2495,7 +2534,7 @@ def _admin_dashboard_snapshot(request):
 
 @require_http_methods(["GET", "POST"])
 def admin_dashboard_view(request):
-    """Operations dashboard at /admin/ (staff only).
+    """Operations dashboard at /admin/ (Admin role and staff only).
 
     Anonymous visitors get a dedicated sign-in page at this URL, so /admin/
     can be opened directly; a successful login lands them back on /admin/.
@@ -2529,7 +2568,10 @@ def admin_dashboard_view(request):
             {"form": form, "message": message, "admin_login": True},
         )
 
-    if not request.user.is_staff:
+    if not (
+        request.user.is_staff
+        and access.role_at_least(access.user_role(request.user), access.ROLE_ADMIN)
+    ):
         return redirect("home")
     ctx = _common_context(request)
     ctx["selected_option"] = "admin"
@@ -2560,6 +2602,7 @@ def acknowledge_alert(request, task_id):
 
 @require_GET
 @login_required(login_url="login")
+@module_access_json("admin_dashboard")
 def admin_dashboard_data(request):
     """Live snapshot for the admin dashboard's 10-second polling."""
     if not request.user.is_staff:
@@ -2571,6 +2614,7 @@ def admin_dashboard_data(request):
 
 @require_GET
 @login_required(login_url="login")
+@module_access_json("admin_dashboard")
 def admin_user_logs(request):
     """Return the tail of one user's task log for the admin dashboard."""
     if not request.user.is_staff:
@@ -2604,6 +2648,7 @@ def admin_user_logs(request):
 # ────────────────────────────────────────────────────────────────
 @require_GET
 @login_required(login_url="login")
+@module_access_json("region_crs")
 def fetch_user_options(request):
     # User = UserManagement()
     users = list(
@@ -2618,6 +2663,7 @@ def fetch_user_options(request):
 # NIAM Credentials (self-service OLM ID / Password update)
 # ────────────────────────────────────────────────────────────────
 @login_required(login_url="login")
+@module_access("niam_credentials")
 def niam_credentials_view(request):
     """Render the NIAM Credentials page for the logged-in user."""
     ctx = _common_context(request)
@@ -2694,6 +2740,7 @@ def update_niam_credentials(request):
 # Change Password (self-service)
 # ────────────────────────────────────────────────────────────────
 @login_required(login_url="login")
+@module_access("change_password")
 def change_password_view(request):
     """Render the Change Password page for the logged-in user."""
     ctx = _common_context(request)
@@ -2915,6 +2962,7 @@ def _vendor_analysis_vendor_bucket(value):
     return parts[0] if parts else vendor_text
 
 @login_required(login_url="login")
+@module_access("vendor_wise_analysis")
 def vendor_wise_analysis_view(request):
     """
     Render Vendor Wise Analysis page.
@@ -2930,6 +2978,7 @@ def vendor_wise_analysis_view(request):
 
 @require_GET
 @login_required(login_url="login")
+@module_access_json("vendor_wise_analysis")
 def fetch_vendor_wise_analysis(request):
     """
     Return table and chart-ready Vendor Wise Analysis data.
@@ -3259,6 +3308,7 @@ CR_SUCCESS_ANALYSIS_FIELDS = [
 
 
 @login_required(login_url="login")
+@module_access("cr_success_rate_analysis")
 def cr_success_rate_analysis_view(request):
     """
     Render the CR Success Rate Analysis page.
@@ -3275,6 +3325,7 @@ def cr_success_rate_analysis_view(request):
 
 @require_GET
 @login_required(login_url="login")
+@module_access_json("cr_success_rate_analysis")
 def fetch_cr_success_rate_analysis(request):
     """
     Build CR Success Rate analysis from active, planned MasterCRDatabase
@@ -3568,6 +3619,7 @@ def _empty_team_vendor_summary():
     }
 
 @login_required(login_url="login")
+@module_access("team_performance_analysis")
 def team_performance_analysis_view(request):
     """
     Render Team Performance Analysis page.
@@ -3583,6 +3635,7 @@ def team_performance_analysis_view(request):
 
 @require_GET
 @login_required(login_url="login")
+@module_access_json("team_performance_analysis")
 def fetch_team_performance_analysis(request):
     """
     Build Team Performance Analysis from active planned MasterCRDatabase
@@ -4137,6 +4190,7 @@ def _automation_activity_identity(value):
 
 
 @login_required(login_url="login")
+@module_access("automation_cr_analysis")
 def automation_cr_analysis_view(request):
     """Render Automation CR Analysis page."""
     ctx = _common_context(request)
@@ -4152,6 +4206,7 @@ def automation_cr_analysis_view(request):
 
 @require_GET
 @login_required(login_url="login")
+@module_access_json("automation_cr_analysis")
 def fetch_automation_cr_analysis(request):
     """
     Return chart-ready Automation CR Analysis data.
@@ -4793,6 +4848,7 @@ def _niam_dropdown_config():
 
 
 @login_required(login_url="login")
+@module_access("niam_template_db")
 def niam_template_db_view(request):
     ctx = _common_context(request)
     ctx["selected_option"] = "niam_template_db"
@@ -4807,6 +4863,7 @@ def niam_template_db_view(request):
 
 @require_GET
 @login_required(login_url="login")
+@module_access_json("niam_template_db")
 def fetch_niam_template_data(request):
     from django.forms.models import model_to_dict
     from dashboard.task_modules.dependencies.extra_dependencies import (
@@ -4886,6 +4943,7 @@ def fetch_niam_template_data(request):
 
 @require_GET
 @login_required(login_url="login")
+@module_access_json("niam_template_db")
 def download_niam_template(request):
     from django.forms.models import model_to_dict
     import io
@@ -4955,6 +5013,7 @@ def download_niam_template(request):
 
 @require_POST
 @login_required(login_url="login")
+@module_access_json("niam_template_db")
 @handle_exceptions
 def start_niam_ticket_generation(request):
     """
@@ -5007,6 +5066,7 @@ def start_niam_ticket_generation(request):
 
 @require_POST
 @login_required(login_url="login")
+@module_access_json("niam_template_db")
 @handle_exceptions
 def start_niam_fetch_crs(request):
     """
@@ -5119,6 +5179,7 @@ def _write_niam_edits_to_workbook(workbook_path, updates):
 
 @require_POST
 @login_required(login_url="login")
+@module_access_json("niam_template_db")
 @handle_exceptions
 def save_niam_template_changes(request):
     """

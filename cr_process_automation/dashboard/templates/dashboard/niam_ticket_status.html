@@ -1,0 +1,18 @@
+{% extends 'dashboard/base_module.html' %}
+
+{% block module_content %}
+<div class="content-card compact-content-card scaffold-page">
+    <div class="page-head compact-page-head">
+        <h2 class="module-page-title compact-module-title">NIAM Ticket Status</h2>
+        <p class="scaffold-intro">Check the progress and outcome of NIAM tickets raised for your CRs.</p>
+    </div>
+
+    <div class="scaffold-empty-state">
+        <span class="scaffold-empty-icon" aria-hidden="true">
+            {% include 'dashboard/_module_icon.html' with icon='ticket' %}
+        </span>
+        <h3 class="scaffold-empty-title">Ticket status tracker</h3>
+        <p class="scaffold-empty-text">Coming soon &mdash; NIAM ticket status tracking will be available here.</p>
+    </div>
+</div>
+{% endblock %}
