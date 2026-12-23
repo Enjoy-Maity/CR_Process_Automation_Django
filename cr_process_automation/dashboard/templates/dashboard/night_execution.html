@@ -8,8 +8,6 @@
         <h2 class="module-page-title compact-module-title">Night Execution</h2>
     </div>
 
-    <div id="ne-status-bar" class="region-cr-status-bar" style="display: none;"></div>
-
     <div class="region-filter-panel niam-filter-panel">
         <div class="niam-note-stack">
             <p class="niam-note">Select a date to fetch CRs assigned to you in your selected region(s).</p>
@@ -21,28 +19,30 @@
                 <input type="date" id="execution-date" name="execution-date">
             </div>
             <div class="niam-actions">
-                <button id="fetch-crs-btn" class="action-btn compact-btn apply-filter-btn">Fetch CRs</button>
-                <button id="fetch-cr-status-btn" class="action-btn compact-btn planning-sort-btn">Fetch CR Status</button>
+                <button type="button" id="fetch-crs-btn" class="action-btn compact-btn apply-filter-btn">Fetch CRs</button>
+                <button type="button" id="fetch-cr-status-btn" class="action-btn compact-btn planning-sort-btn">Fetch CR Status</button>
             </div>
         </div>
     </div>
+
+    <div id="ne-status-bar" class="region-cr-status-bar" style="display: none;" role="status" aria-live="polite"></div>
 
     <div id="cr-table-container" class="data-panel" style="display: none;">
         <div class="table-wrap compact-table-wrap data-panel-scroll">
             <table class="task-table compact-task-table ultra-compact-task-table" id="night-execution-table">
                 <thead>
                     <tr>
-                        <th>S No</th>
-                        <th>CR No</th>
-                        <th>Circle</th>
-                        <th>Activity Title</th>
-                        <th>Change Responsible</th>
-                        <th>CR Status</th>
-                        <th>Automation Template</th>
-                        <th>Activity HC</th>
-                        <th>Activity CLI</th>
-                        <th>CR Implementation Task</th>
-                        <th>CR Closure</th>
+                        <th scope="col">S No</th>
+                        <th scope="col">CR No</th>
+                        <th scope="col">Circle</th>
+                        <th scope="col">Activity Title</th>
+                        <th scope="col">Change Responsible</th>
+                        <th scope="col">CR Status</th>
+                        <th scope="col">Automation Template</th>
+                        <th scope="col">Activity HC</th>
+                        <th scope="col">Activity CLI</th>
+                        <th scope="col">CR Implementation Task</th>
+                        <th scope="col">CR Closure</th>
                     </tr>
                 </thead>
                 <tbody id="cr-table-body">
@@ -52,7 +52,7 @@
         </div>
     </div>
 
-    <div id="no-crs-message" style="display: none; text-align:center; padding:40px; color:var(--muted); font-weight:700;">
+    <div id="no-crs-message" class="region-cr-empty-state" style="display: none;">
         <p>No CRs found for the selected date and logged-in user.</p>
     </div>
 </div>

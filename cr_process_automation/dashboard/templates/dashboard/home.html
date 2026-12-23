@@ -34,16 +34,16 @@
             <table class="task-table compact-task-table ultra-compact-task-table">
                 <thead>
                     <tr>
-                        <th>SNO</th>
-                        <th>Task Details</th>
-                        <th>Action</th>
-                        <th>Total CRs</th>
-                        <th>North CRs</th>
-                        <th>West CRs</th>
-                        <th>East CRs</th>
-                        <th>South CRs</th>
-                        <th>Task Status</th>
-                        <th>Download Files</th>
+                        <th scope="col">SNO</th>
+                        <th scope="col">Task Details</th>
+                        <th scope="col">Action</th>
+                        <th scope="col">Total CRs</th>
+                        <th scope="col">North CRs</th>
+                        <th scope="col">West CRs</th>
+                        <th scope="col">East CRs</th>
+                        <th scope="col">South CRs</th>
+                        <th scope="col">Task Status</th>
+                        <th scope="col">Download Files</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -80,7 +80,7 @@
                         </td>
                     </tr>
                 {% empty %}
-                    <tr><td colspan="10">No tasks configured yet.</td></tr>
+                    <tr><td colspan="10" class="region-cr-empty-cell">No tasks configured yet.</td></tr>
                 {% endfor %}
                 </tbody>
             </table>

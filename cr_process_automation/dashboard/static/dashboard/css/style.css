@@ -1228,6 +1228,42 @@ input[readonly] {
     margin-top: 10px;
 }
 
+.region-filter-row:first-child,
+.region-filter-row:last-child {
+    margin-bottom: 0;
+}
+
+.region-filter-row:first-child {
+    margin-top: 0;
+}
+
+.region-filter-group {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.page-head > .cr-history-filter-label {
+    margin: 6px 0 0;
+}
+
+.region-cr-empty-state {
+    margin-top: 4px;
+    padding: 36px 20px;
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 13.5px;
+    font-weight: 600;
+    text-align: center;
+}
+
+.region-cr-empty-state p {
+    margin: 0;
+}
+
 .region-date-label {
     min-width: 0;
     color: var(--text);
@@ -1254,6 +1290,7 @@ input[readonly] {
 .history-date-option {
     display: inline-flex;
     align-items: center;
+    gap: 8px;
 }
 
 .planning-filter-panel {
@@ -1508,7 +1545,8 @@ input[readonly] {
     color: var(--text-secondary);
 }
 
-.niam-note strong {
+.niam-note strong,
+.niam-note Note {
     color: var(--text);
     font-weight: 700;
 }
@@ -2488,8 +2526,9 @@ td.status-cell-unsuccessful {
 
 .contact-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
     gap: 16px;
+    max-width: 920px;
     margin-top: 4px;
 }
 
