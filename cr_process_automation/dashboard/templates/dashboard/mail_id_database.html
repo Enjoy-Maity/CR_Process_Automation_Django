@@ -1,0 +1,29 @@
+{% extends 'dashboard/base_module.html' %}
+{% block module_content %}
+<header class="module-page-head">
+    <h2 class="module-page-title">Mail ID Database</h2>
+    <p class="module-page-desc">To/Cc recipient mail ids per domain, circle and NOC.</p>
+</header>
+
+<div class="content-card">
+    <table class="data-table">
+        <thead>
+            <tr><th>Domain</th><th>Circle</th><th>NOC</th><th>To</th><th>Cc</th><th>Active</th></tr>
+        </thead>
+        <tbody>
+            {% for recipient in recipients %}
+            <tr>
+                <td>{{ recipient.domain }}</td>
+                <td>{{ recipient.circle }}</td>
+                <td>{{ recipient.noc }}</td>
+                <td>{{ recipient.to_emails }}</td>
+                <td>{{ recipient.cc_emails }}</td>
+                <td>{{ recipient.is_active|yesno:"Yes,No" }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="6">No recipient mappings yet.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

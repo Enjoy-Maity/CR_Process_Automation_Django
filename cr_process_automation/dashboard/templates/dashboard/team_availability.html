@@ -1,0 +1,45 @@
+{% extends 'dashboard/base_module.html' %}
+{% block module_content %}
+<header class="module-page-head">
+    <h2 class="module-page-title">Team Availability</h2>
+    <p class="module-page-desc">Mark each team member's availability for the selected day.</p>
+</header>
+
+<div class="availability-toolbar">
+    <label class="field-label" for="availability-date">Date</label>
+    <input type="date" id="availability-date" class="text-input" value="{{ today }}">
+    <button type="button" id="all-available-btn" class="btn btn-secondary">All Available</button>
+    <button type="button" id="availability-submit-btn" class="btn btn-primary">Submit</button>
+</div>
+
+<div class="table-scroll">
+    <table class="data-table" id="availability-table">
+        <thead>
+            <tr>
+                <th>Member</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th>Note</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for member in members %}
+            <tr data-user-id="{{ member.id }}">
+                <td>{{ member.employee_name|default:member.username }}</td>
+                <td>{{ member.role }}</td>
+                <td>
+                    <select class="text-input availability-status">
+                        {% for value, label in status_choices %}
+                        <option value="{{ value }}"{% if availability|default_if_none:'' == value %} selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </td>
+                <td><input type="text" class="text-input availability-note" maxlength="255" placeholder="Optional note"></td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="4">No active team members found.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

@@ -128,6 +128,25 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'cr_process_automation.wsgi.application'
 
+# ASGI (Channels) - WebSockets for live updates (team availability, mail queue).
+# Plain HTTP keeps working through WSGI; run daphne (or another ASGI server) to
+# enable WebSocket features - the frontend falls back to polling otherwise.
+ASGI_APPLICATION = 'cr_process_automation.asgi.application'
+
+# One process -> in-memory layer. Set CHANNEL_REDIS_URL (and install
+# channels-redis) when running several ASGI worker processes.
+if os.getenv('CHANNEL_REDIS_URL'):
+    CHANNEL_LAYERS = {
+        'default': {
+            'BACKEND': 'channels_redis.core.RedisChannelLayer',
+            'CONFIG': {'hosts': [os.getenv('CHANNEL_REDIS_URL')]},
+        }
+    }
+else:
+    CHANNEL_LAYERS = {
+        'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}
+    }
+
 # DB_BACKEND / DJANGO_DB_BACKEND select the active database:
 #   sqlite     - local file-backed database; Docker is never contacted
 #   postgresql - Docker Compose master/replica stack (or explicit DB_* host)

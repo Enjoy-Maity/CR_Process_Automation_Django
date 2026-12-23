@@ -1,0 +1,42 @@
+{% extends 'dashboard/base_module.html' %}
+{% block module_content %}
+<header class="module-page-head">
+    <h2 class="module-page-title">Mail Center</h2>
+    <p class="module-page-desc">Compose, queue and dispatch Outlook mail through the client bridge.</p>
+</header>
+
+<div class="content-card">
+    <h3>Compose</h3>
+    <form id="mail-compose-form" class="stacked-form">
+        <label class="field-label" for="mail-to">To</label>
+        <input type="text" id="mail-to" name="to" class="text-input" placeholder="name@example.com">
+
+        <label class="field-label" for="mail-cc">Cc</label>
+        <input type="text" id="mail-cc" name="cc" class="text-input">
+
+        <label class="field-label" for="mail-subject">Subject</label>
+        <input type="text" id="mail-subject" name="subject" class="text-input" maxlength="500">
+
+        <label class="field-label" for="mail-body">Body</label>
+        <textarea id="mail-body" name="body" class="text-input" rows="6"></textarea>
+
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Queue Mail</button>
+        </div>
+    </form>
+</div>
+
+<div class="content-card">
+    <h3>Queue</h3>
+    <table class="data-table">
+        <thead><tr><th>#</th><th>Action</th><th>Subject</th><th>Status</th><th>Updated</th></tr></thead>
+        <tbody>
+            {% for job in jobs %}
+            <tr><td>{{ job.id }}</td><td>{{ job.action }}</td><td>{{ job.subject }}</td><td>{{ job.status }}</td><td>{{ job.updated_at }}</td></tr>
+            {% empty %}
+            <tr><td colspan="5">No mail jobs yet.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

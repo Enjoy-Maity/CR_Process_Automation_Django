@@ -996,4 +996,320 @@ class UserDeviceSession(models.Model):
 
     def __str__(self):
         return f"{self.user_id}:{self.device_label or self.fingerprint[:12]}"
+
+
+class TeamAvailability(models.Model):
+    """One availability status per team member per day.
+
+    Team members are the existing ``UserManagement`` accounts; a row is
+    upserted from the Team Availability page (Admin/Validator only) and the
+    change is broadcast to other open pages over Channels.
+    """
+
+    STATUS_AVAILABLE = "Available"
+    STATUS_ABSENT = "Absent"
+    STATUS_BUFFER = "Buffer"
+    STATUS_TRAINING = "Training"
+    STATUS_CHOICES = [
+        (STATUS_AVAILABLE, "Available"),
+        (STATUS_ABSENT, "Absent"),
+        (STATUS_BUFFER, "Buffer"),
+        (STATUS_TRAINING, "Training"),
+    ]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="team_availability",
+    )
+    date = models.DateField(db_index=True)
+    status = models.CharField(
+        max_length=16, choices=STATUS_CHOICES, default=STATUS_AVAILABLE
+    )
+    note = models.CharField(max_length=255, blank=True, default="")
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "team_availability"
+        constraints = [
+            UniqueConstraint(
+                fields=["user", "date"],
+                name="unique_team_availability_user_date",
+            )
+        ]
+        indexes = [
+            models.Index(fields=["date", "status"], name="team_avail_date_status_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.user_id} {self.date}: {self.status}"
+
+
+class MailRecipient(models.Model):
+    """To/Cc recipient directory per domain, circle and NOC.
+
+    Maintained by Admin/Validator on the Mail ID Database page and used to
+    prefill mail drafts.
+    """
+
+    domain = models.CharField(max_length=100)
+    circle = models.CharField(max_length=100)
+    noc = models.CharField(max_length=100, blank=True, default="")
+    to_emails = models.TextField(
+        help_text="Comma or newline separated To recipients."
+    )
+    cc_emails = models.TextField(
+        blank=True, default="", help_text="Comma or newline separated Cc recipients."
+    )
+    is_active = models.BooleanField(default=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "mail_recipients"
+        constraints = [
+            UniqueConstraint(
+                fields=["domain", "circle", "noc"],
+                name="unique_mail_recipient_scope",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.domain}/{self.circle}/{self.noc or '-'}"
+
+
+class MailJob(models.Model):
+    """One mail task, ported from the Outlook multichannel demo.
+
+    The first integrated channel is ``client``: the browser page hands the
+    payload to the Outlook COM bridge (extension/native host or the
+    ``127.0.0.1:8765`` helper fallback) and reports the result back to the
+    ``api/mail/jobs/<pk>/result/`` endpoint. Jobs are queued (pending) and
+    dispatched by the client page one at a time.
+    """
+
+    CHANNEL_CLIENT = "client"
+    CHANNEL_CHOICES = [(CHANNEL_CLIENT, "Client machine (Outlook COM bridge)")]
+
+    ACTION_CREATE = "create"
+    ACTION_SEND = "send"
+    ACTION_REPLY = "reply"
+    ACTION_CHOICES = [
+        (ACTION_CREATE, "Create draft"),
+        (ACTION_SEND, "Send"),
+        (ACTION_REPLY, "Reply"),
+    ]
+
+    STATUS_PENDING = "pending"
+    STATUS_PROCESSING = "processing"
+    STATUS_DONE = "done"
+    STATUS_FAILED = "failed"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, "Pending"),
+        (STATUS_PROCESSING, "Processing"),
+        (STATUS_DONE, "Done"),
+        (STATUS_FAILED, "Failed"),
+    ]
+
+    REPLY_MATCH_MESSAGE_ID = "message_id"
+    REPLY_MATCH_SUBJECT = "subject"
+    REPLY_MATCH_CHOICES = [
+        (REPLY_MATCH_MESSAGE_ID, "Message-ID (In-Reply-To)"),
+        (REPLY_MATCH_SUBJECT, "Subject + recency"),
+    ]
+
+    SUBJECT_MATCH_ENDSWITH = "endswith"
+    SUBJECT_MATCH_STARTSWITH = "startswith"
+    SUBJECT_MATCH_CONTAINS = "contains"
+    SUBJECT_MATCH_EXACT = "exact"
+    SUBJECT_MATCH_CHOICES = [
+        (SUBJECT_MATCH_ENDSWITH, "Ends with (default)"),
+        (SUBJECT_MATCH_STARTSWITH, "Starts with"),
+        (SUBJECT_MATCH_CONTAINS, "Contains"),
+        (SUBJECT_MATCH_EXACT, "Exact"),
+    ]
+
+    REPLY_MODE_REPLY = "reply"
+    REPLY_MODE_REPLY_ALL = "reply_all"
+    REPLY_MODE_CHOICES = [
+        (REPLY_MODE_REPLY, "Reply"),
+        (REPLY_MODE_REPLY_ALL, "Reply all"),
+    ]
+
+    RECIPIENT_KEEP = "keep"
+    RECIPIENT_REPLACE = "replace"
+    RECIPIENT_ADD = "add"
+    RECIPIENT_MODE_CHOICES = [
+        (RECIPIENT_KEEP, "Keep original recipients"),
+        (RECIPIENT_REPLACE, "Replace with To/Cc/Bcc fields"),
+        (RECIPIENT_ADD, "Add To/Cc/Bcc fields to original recipients"),
+    ]
+
+    REPLY_TARGET_CURRENT = "current"
+    REPLY_TARGET_SEARCH = "search"
+    REPLY_TARGET_CHOICES = [
+        (REPLY_TARGET_CURRENT, "Currently selected/open mail in Outlook"),
+        (REPLY_TARGET_SEARCH, "Search mailbox (Message-ID / subject + recency)"),
+    ]
+
+    channel = models.CharField(
+        max_length=16, choices=CHANNEL_CHOICES, default=CHANNEL_CLIENT
+    )
+    action = models.CharField(
+        max_length=16, choices=ACTION_CHOICES, default=ACTION_CREATE
+    )
+    to = models.TextField(blank=True, default="")
+    cc = models.TextField(blank=True, default="")
+    bcc = models.TextField(blank=True, default="")
+    subject = models.CharField(max_length=500, blank=True, default="")
+    body = models.TextField(blank=True, default="")
+    body_is_html = models.BooleanField(
+        default=False,
+        help_text="Treat the body as HTML (tables, formatting, inline images).",
+    )
+    in_reply_to = models.CharField(
+        max_length=500,
+        blank=True,
+        default="",
+        help_text="Internet Message-ID of the message being replied to.",
+    )
+    reply_match = models.CharField(
+        max_length=16,
+        choices=REPLY_MATCH_CHOICES,
+        default=REPLY_MATCH_MESSAGE_ID,
+        help_text="How to locate the original message for a reply.",
+    )
+    reply_within_days = models.PositiveIntegerField(
+        default=7,
+        help_text="Only consider original messages received within this many days.",
+    )
+    reply_mode = models.CharField(
+        max_length=16, choices=REPLY_MODE_CHOICES, default=REPLY_MODE_REPLY
+    )
+    recipient_mode = models.CharField(
+        max_length=16, choices=RECIPIENT_MODE_CHOICES, default=RECIPIENT_KEEP
+    )
+    reply_target = models.CharField(
+        max_length=16, choices=REPLY_TARGET_CHOICES, default=REPLY_TARGET_CURRENT
+    )
+    subject_match = models.CharField(
+        max_length=16,
+        choices=SUBJECT_MATCH_CHOICES,
+        default=SUBJECT_MATCH_ENDSWITH,
+        help_text="How the subject is compared for reply search (after RE:/FW: stripping).",
+    )
+    status = models.CharField(
+        max_length=16, choices=STATUS_CHOICES, default=STATUS_PENDING
+    )
+    retry_count = models.PositiveIntegerField(default=0)
+    error = models.TextField(blank=True, default="")
+    detail = models.TextField(blank=True, default="", help_text="Transport info or client response.")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="mail_jobs",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    processed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "mail_jobs"
+        ordering = ["-id"]
+        indexes = [
+            models.Index(fields=["status", "created_at"], name="mail_jobs_status_created_idx"),
+        ]
+
+    def __str__(self):
+        return f"#{self.pk} [{self.channel}/{self.action}] {self.subject or '(no subject)'}"
+
+    def payload(self, request=None) -> dict:
+        """The JSON handed to the Outlook COM bridge."""
+        attachments = []
+        for att in self.attachments.all():
+            url = None
+            if request is not None:
+                url = request.build_absolute_uri(
+                    f"/api/mail/jobs/{self.pk}/attachments/{att.pk}/"
+                )
+            attachments.append(
+                {
+                    "name": att.original_name,
+                    "size": att.file.size if att.file else 0,
+                    "url": url,
+                }
+            )
+        inline_images = []
+        for img in self.inline_images.all():
+            url = None
+            if request is not None:
+                url = request.build_absolute_uri(
+                    f"/api/mail/jobs/{self.pk}/inline-images/{img.pk}/"
+                )
+            inline_images.append(
+                {
+                    "content_id": img.content_id,
+                    "name": img.original_name,
+                    "content_type": img.content_type,
+                    "url": url,
+                }
+            )
+        return {
+            "job_id": self.pk,
+            "action": self.action,
+            "to": self.to,
+            "cc": self.cc,
+            "bcc": self.bcc,
+            "subject": self.subject,
+            "body": self.body,
+            "html": self.body_is_html,
+            "inline_images": inline_images,
+            "in_reply_to": self.in_reply_to,
+            "reply_match": self.reply_match,
+            "subject_match": self.subject_match,
+            "reply_within_days": self.reply_within_days,
+            "reply_mode": self.reply_mode,
+            "recipient_mode": self.recipient_mode,
+            "reply_target": self.reply_target,
+            "attachments": attachments,
+        }
+
+
+class MailAttachment(models.Model):
+    job = models.ForeignKey(MailJob, related_name="attachments", on_delete=models.CASCADE)
+    file = models.FileField(upload_to="mail/attachments/%Y/%m/%d/")
+    original_name = models.CharField(max_length=255)
+
+    def __str__(self):
+        return self.original_name
+
+
+class MailInlineImage(models.Model):
+    """An image referenced as cid:<content_id> inside an HTML body."""
+
+    job = models.ForeignKey(MailJob, related_name="inline_images", on_delete=models.CASCADE)
+    file = models.FileField(upload_to="mail/inline_images/%Y/%m/%d/")
+    original_name = models.CharField(max_length=255)
+    content_id = models.CharField(max_length=255)
+    content_type = models.CharField(max_length=100, blank=True, default="")
+
+    def __str__(self):
+        return f"{self.original_name} ({self.content_id})"
         

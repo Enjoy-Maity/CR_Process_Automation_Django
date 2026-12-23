@@ -17,16 +17,22 @@ from dashboard.templatetags.nav_filters import sidebar_sections
 ALL_SECTION_LABELS = [
     "Administration",
     "Validator Tasks",
+    "Team Management",
+    "Mail",
     "Night-SPOC Tasks",
     "Executor Tasks",
     "Analytics",
     "Miscellaneous",
 ]
 
-# Independent expectation table for all 19 NAV_SECTIONS entries.
+# Independent expectation table for all 23 NAV_SECTIONS entries.
 EXPECTED_MIN_ROLE_BY_KEY = {
     "admin_dashboard": "Admin",
     "cr_planning": "Validator",
+    "team_availability": "Validator",
+    "team_availability_analysis": "Validator",
+    "mail_center": "Validator",
+    "mail_id_database": "Validator",
     "night_spoc": "Night-SPOC",
     "cr_wise_status": "Night-SPOC",
     "cr_history": "Night-SPOC",
@@ -215,7 +221,7 @@ class RoleHierarchyTests(SimpleTestCase):
 
 class RegistryValidationTests(SimpleTestCase):
     def test_hardcoded_min_roles_match_registry_for_all_19_entries(self):
-        self.assertEqual(len(EXPECTED_MIN_ROLE_BY_KEY), 19)
+        self.assertEqual(len(EXPECTED_MIN_ROLE_BY_KEY), 23)
         self.assertEqual(
             set(EXPECTED_MIN_ROLE_BY_KEY), set(access.ENTRY_BY_KEY)
         )
@@ -272,6 +278,8 @@ class NavSectionsTests(SimpleTestCase):
             self._section_labels(make_user("Validator")),
             [
                 "Validator Tasks",
+                "Team Management",
+                "Mail",
                 "Night-SPOC Tasks",
                 "Executor Tasks",
                 "Analytics",
@@ -734,6 +742,8 @@ class NavigationRenderingTests(SimpleTestCase):
             "Admin": ALL_SECTION_LABELS,
             "Validator": [
                 "Validator Tasks",
+                "Team Management",
+                "Mail",
                 "Night-SPOC Tasks",
                 "Executor Tasks",
                 "Analytics",

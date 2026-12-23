@@ -5,6 +5,8 @@ from dashboard.CR_Wise_Status import views as CR_Wise_Status_views
 # from dashboard.vendor_dashboard import views as VendorDashboard_views
 # from dashboard.vendor_dashboard.views import vendor_dashboard_view, vendor_dashboard_data
 from dashboard.Night_Execution import views as NightExecution_views
+from dashboard.Team import views as Team_views
+from dashboard.Mail import views as Mail_views
 
 
 urlpatterns = [
@@ -112,4 +114,21 @@ urlpatterns = [
     path("api/user/update-niam-credentials/", views.update_niam_credentials, name="update_niam_credentials"),
     path("change-password/", views.change_password_view, name="change_password"),
     path("api/user/update-password/", views.update_password, name="update_password"),
+
+    # ── Team Management (Admin/Validator) ──────────────────────────────────
+    path('team/availability/', Team_views.team_availability_view, name='team_availability'),
+    path('team/availability/analysis/', Team_views.team_availability_analysis_view, name='team_availability_analysis'),
+    path('api/team/availability/bulk-update/', Team_views.team_availability_bulk_update, name='team_availability_bulk_update'),
+    path('api/team/availability/analysis/', Team_views.team_availability_analysis_data, name='team_availability_analysis_data'),
+
+    # ── Mail Center / Mail ID Database (Admin/Validator) ──────────────────
+    path('mail/', Mail_views.mail_center_view, name='mail_center'),
+    path('mail/recipients/', Mail_views.mail_id_database_view, name='mail_id_database'),
+    path('api/mail/jobs/', Mail_views.mail_jobs, name='mail_jobs'),
+    path('api/mail/jobs/<int:pk>/payload/', Mail_views.mail_job_payload, name='mail_job_payload'),
+    path('api/mail/jobs/<int:pk>/result/', Mail_views.mail_job_result, name='mail_job_result'),
+    path('api/mail/jobs/<int:pk>/attachments/<int:att_pk>/', Mail_views.mail_attachment, name='mail_attachment'),
+    path('api/mail/jobs/<int:pk>/inline-images/<int:img_pk>/', Mail_views.mail_inline_image, name='mail_inline_image'),
+    path('api/mail/recipients/', Mail_views.mail_recipients, name='mail_recipients'),
+    path('api/mail/recipients/<int:pk>/', Mail_views.mail_recipient_detail, name='mail_recipient_detail'),
 ]

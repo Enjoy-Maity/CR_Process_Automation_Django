@@ -63,6 +63,50 @@ NAV_SECTIONS = (
         ],
     },
     {
+        "key": "team_management",
+        "label": "Team Management",
+        "description": "Track who is available today and review team availability trends.",
+        "min_role": ROLE_VALIDATOR,
+        "entries": [
+            {
+                "key": "team_availability",
+                "label": "Team Availability",
+                "url_name": "team_availability",
+                "icon": "team",
+                "description": "Mark each team member Available, Absent, Buffer or Training for the day.",
+            },
+            {
+                "key": "team_availability_analysis",
+                "label": "Team Availability Analysis",
+                "url_name": "team_availability_analysis",
+                "icon": "chart",
+                "description": "Review availability trends for the day, month, 3, 6 and 12 months.",
+            },
+        ],
+    },
+    {
+        "key": "mail",
+        "label": "Mail",
+        "description": "Draft and queue Outlook mail and maintain the To/Cc recipient directory.",
+        "min_role": ROLE_VALIDATOR,
+        "entries": [
+            {
+                "key": "mail_center",
+                "label": "Mail Center",
+                "url_name": "mail_center",
+                "icon": "mail",
+                "description": "Compose draft, send or reply mails through the Outlook bridge queue.",
+            },
+            {
+                "key": "mail_id_database",
+                "label": "Mail ID Database",
+                "url_name": "mail_id_database",
+                "icon": "mail",
+                "description": "Maintain To/Cc recipient mail ids per domain, circle and NOC.",
+            },
+        ],
+    },
+    {
         "key": "night_spoc_tasks",
         "label": "Night-SPOC Tasks",
         "description": "Coordinate the night shift, monitor CR status and prepare NIAM work.",
