@@ -87,18 +87,18 @@ product at night rather than a dimmed copy.
 
 | Role           | Light       | Dark        |
 | -------------- | ----------- | ----------- |
-| App background | `#eef2f7` | `#0e1116` |
-| Surface        | `#ffffff` | `#151a21` |
-| Raised surface | `#fafcfe` | `#191f28` |
+| App background | `#f1f3f8` | `#14181f` |
+| Surface        | `#ffffff` | `#1b212b` |
+| Raised surface | `#f8fafc` | `#202732` |
 | Primary        | `#0082c6` | `#48a8fa` |
-| Text           | `#0c0c0c` | `#eef2f7` |
-| Muted          | `#5f6d7c` | `#97a3b2` |
-| Border         | `#d8e1eb` | `#333d4c` |
+| Text           | `#2e3440` | `#eceff4` |
+| Muted          | `#4c566a` | `#aab6c6` |
+| Border         | `#dbe1ea` | `#303a48` |
 
 Dark form fields use dedicated tokens so every control stays findable on the
-dark ground: fill `--field-bg: #1e2836`, border `--field-border: #64748b`
-(measured 3.13:1 on the fill, 3.48-3.97:1 on table/card/page surfaces - clears
-WCAG 1.4.11's 3:1), text `#eef2f7` (13.2:1), placeholder `#93a1b5` (5.7:1).
+dark ground: fill `--field-bg: #232c38`, border `--field-border: #9aa7bc`
+(measured 5.5-7.3:1 on field/card/raised/page surfaces - clears WCAG
+1.4.11's 3:1), text `#eceff4` (12.2:1), placeholder `#a3b0c3` (6.4:1).
 Borders are split by job: `--border` is a decorative divider, `--border-strong`
 outlines controls.
 | Success        | `#09844c` | `#4ade80` |

@@ -9,15 +9,15 @@
 :root {
     color-scheme: light;
 
-    /* Surfaces & structure: Snow Storm canvas with near-white Apple cards */
-    --bg: #eceff4;
+    /* Surfaces & structure: cool paper canvas with crisp white cards */
+    --bg: #f1f3f8;
     --surface: #ffffff;
-    --surface-2: #f7f9fc;
-    --surface-3: #eceff4;
-    --surface-hover: #e5e9f0;
+    --surface-2: #f8fafc;
+    --surface-3: #edf0f5;
+    --surface-hover: #e7ebf2;
     --surface-edit: #eef6fd;
     /* Border roles: --border is decorative; --border-strong outlines controls. */
-    --border: #d8dee9;
+    --border: #dbe1ea;
     --border-strong: #6a7a90;
 
     /* Typography colours: Polar Night ink hierarchy on light surfaces */
@@ -142,27 +142,27 @@
 :root[data-theme="dark"] {
     color-scheme: dark;
 
-    /* Polar Night surfaces with Ericsson Blue as the signal colour.
-       Border roles follow WCAG 1.4.11: --border is decorative, while
-       --border-strong outlines controls and clears 3:1 on every surface. */
-    --bg: #2e3440;
-    --surface: #3b4252;
-    --surface-2: #3f4756;
-    --surface-3: #434c5e;
-    --surface-hover: #434c5e;
-    --surface-edit: #334052;
-    --border: #4c566a;
-    --border-strong: #9aa7bc;
+    /* Deep charcoal surfaces: page < card < raised, with Ericsson Blue as
+       the signal colour. Border roles follow WCAG 1.4.11: --border is
+       decorative, --border-strong outlines controls and clears 3:1. */
+    --bg: #14181f;
+    --surface: #1b212b;
+    --surface-2: #202732;
+    --surface-3: #262f3c;
+    --surface-hover: #2b3543;
+    --surface-edit: #1c2735;
+    --border: #303a48;
+    --border-strong: #8d9bb0;
 
-    /* Form fields: inset Polar Night fill + visible control boundary */
-    --field-bg: #2e3440;
+    /* Form fields: raised fill + visible control boundary */
+    --field-bg: #232c38;
     --field-border: #9aa7bc;
     --field-placeholder: #a3b0c3;
     --field-hover-border: #b8c4d6;
 
     --text: #eceff4;
     --text-secondary: #d8dee9;
-    --muted: #c0cad9;
+    --muted: #aab6c6;
 
     --primary: #48a8fa;
     --primary-hover: #7dc0fc;
@@ -188,12 +188,12 @@
     --info-bg: #263a46;
     --info-border: #3d5a6b;
 
-    --disabled: #434c5e;
-    --disabled-fg: #c0cad9;
-    --overlay: rgba(20, 24, 32, 0.64);
+    --disabled: #262f3c;
+    --disabled-fg: #aab6c6;
+    --overlay: rgba(10, 13, 18, 0.7);
 
-    --header-from: #002561;
-    --header-to: #003f78;
+    --header-from: #10141b;
+    --header-to: #1a212b;
 
     --btn-primary-bg: #1174e6;
     --btn-primary-bg-hover: #0f6ddb;
