@@ -81,34 +81,14 @@
             <div class="header-right">
                 {% block header_bridge %}
                 {% if user.is_authenticated %}
-                <button type="button" id="header-bridge-toggle" class="header-bridge-toggle nav-icon-link"
-                        aria-expanded="false" aria-controls="header-bridge-panel" aria-label="Outlook bridge status">
+                <a href="{% url 'mail_bridge' %}" class="header-bridge-toggle nav-icon-link" aria-label="Outlook mail bridge" title="Outlook mail bridge">
                     <svg class="nav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
                         <path d="M9 8V2M15 8V2"/>
                         <path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>
                         <path d="M12 17v5"/>
                     </svg>
                     <span class="bridge-dot" data-bridge-dot></span>
-                </button>
-                <div id="header-bridge-panel" class="header-bridge-panel" hidden>
-                    <div class="header-bridge-body"
-                         data-client-bridge
-                         data-extension-url="{% url 'client_bridge_extension_zip' %}"
-                         data-package-url="{% url 'client_bridge_package_zip' %}">
-                        <div class="header-bridge-head">
-                            <strong>Outlook mail bridge</strong>
-                            <button type="button" class="btn header-bridge-recheck" data-bridge-recheck>Re-check</button>
-                        </div>
-                        <div data-bridge-status role="status" aria-live="polite">Checking the Outlook bridge...</div>
-                        <div class="header-bridge-downloads" data-bridge-downloads hidden>
-                            <a class="btn" data-bridge-extension-download href="#" download hidden>Download browser extension</a>
-                            <a class="btn" data-bridge-package-download href="#" download hidden>Download client package</a>
-                        </div>
-                        <p class="header-bridge-hint">
-                            The client package includes CLIENT_GUIDE.md for setup. Open via http://127.0.0.1 or http://localhost to detect the extension.
-                        </p>
-                    </div>
-                </div>
+                </a>
                 {% endif %}
                 {% endblock %}
                 {% include 'dashboard/theme_toggle.html' %}

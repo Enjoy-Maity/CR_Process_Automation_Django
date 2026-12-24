@@ -119,7 +119,8 @@ class ClientBridgeDownloadTests(TestCase):
     def test_header_bridge_control_rendered_for_every_role(self):
         resp = self.executor_client.get(reverse("cr_execution"))
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, 'id="header-bridge-toggle"')
-        self.assertContains(resp, 'id="header-bridge-panel"')
+        self.assertContains(resp, 'href="/mail-bridge/"')
+        self.assertContains(resp, 'class="header-bridge-toggle nav-icon-link"')
         self.assertContains(resp, "data-bridge-dot")
-        self.assertContains(resp, "data-client-bridge")
+        self.assertNotContains(resp, "header-bridge-panel")
+        self.assertNotContains(resp, 'id="header-bridge-toggle"')
