@@ -1,4 +1,4 @@
-"""Tests for the linear role hierarchy, navigation registry and access gates."""
+﻿"""Tests for the linear role hierarchy, navigation registry and access gates."""
 
 import copy
 import json
@@ -18,10 +18,10 @@ ALL_SECTION_LABELS = [
     "Administration",
     "Validator Tasks",
     "Team Management",
-    "Mail",
     "Night-SPOC Tasks",
-    "Analytics",
+    "Mail",
     "Executor Tasks",
+    "Analytics",
     "Miscellaneous",
 ]
 
@@ -231,6 +231,19 @@ class RegistryValidationTests(SimpleTestCase):
                 self.assertEqual(access.ENTRY_BY_KEY[key]["min_role"], min_role)
                 self.assertEqual(access.section_for_key(key)["min_role"], min_role)
 
+    def test_every_nav_entry_has_a_unique_icon_key(self):
+        entries = [
+            entry
+            for section in access.NAV_SECTIONS
+            for entry in section["entries"]
+        ]
+        self.assertEqual(len(entries), 23)
+        icons = [entry.get("icon") for entry in entries]
+        for icon in icons:
+            self.assertIsInstance(icon, str)
+            self.assertTrue(icon)
+        self.assertEqual(len(set(icons)), len(icons))
+
     def test_current_registry_passes_import_validation(self):
         access._validate_registry_roles()
 
@@ -279,10 +292,10 @@ class NavSectionsTests(SimpleTestCase):
             [
                 "Validator Tasks",
                 "Team Management",
-                "Mail",
                 "Night-SPOC Tasks",
-                "Analytics",
+                "Mail",
                 "Executor Tasks",
+                "Analytics",
                 "Miscellaneous",
             ],
         )
@@ -292,8 +305,8 @@ class NavSectionsTests(SimpleTestCase):
             self._section_labels(make_user("Night-SPOC")),
             [
                 "Night-SPOC Tasks",
-                "Analytics",
                 "Executor Tasks",
+                "Analytics",
                 "Miscellaneous",
             ],
         )
@@ -750,16 +763,16 @@ class NavigationRenderingTests(SimpleTestCase):
             "Validator": [
                 "Validator Tasks",
                 "Team Management",
-                "Mail",
                 "Night-SPOC Tasks",
-                "Analytics",
+                "Mail",
                 "Executor Tasks",
+                "Analytics",
                 "Miscellaneous",
             ],
             "Night-SPOC": [
                 "Night-SPOC Tasks",
-                "Analytics",
                 "Executor Tasks",
+                "Analytics",
                 "Miscellaneous",
             ],
             "Executor": ["Executor Tasks", "Miscellaneous"],
