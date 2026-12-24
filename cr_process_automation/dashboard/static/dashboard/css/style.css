@@ -24,6 +24,12 @@
     --text-secondary: #2b3b4c;
     --muted: #5f6d7c;
 
+    /* Form fields */
+    --field-bg: #ffffff;
+    --field-border: #aec2d6;
+    --field-placeholder: #5f6d7c;
+    --field-hover-border: #7d92a8;
+
     /* Brand & semantic accents */
     --primary: #0082c6;
     --primary-hover: #0069c2;
@@ -129,15 +135,23 @@
 :root[data-theme="dark"] {
     color-scheme: dark;
 
-    /* Graphite surfaces with Ericsson Blue as the signal colour */
+    /* Graphite surfaces with Ericsson Blue as the signal colour.
+       Border roles follow WCAG 1.4.11: --border is decorative, while
+       --border-strong outlines controls and clears 3:1 on every surface. */
     --bg: #0e1116;
     --surface: #151a21;
     --surface-2: #191f28;
     --surface-3: #1f2631;
     --surface-hover: #212a36;
-    --surface-edit: #1a2430;
-    --border: #2a3340;
-    --border-strong: #3d4a5c;
+    --surface-edit: #111a26;
+    --border: #333d4c;
+    --border-strong: #64748b;
+
+    /* Form fields: raised fill + visible boundary on the dark ground */
+    --field-bg: #1e2836;
+    --field-border: #64748b;
+    --field-placeholder: #93a1b5;
+    --field-hover-border: #8b98a8;
 
     --text: #eef2f7;
     --text-secondary: #c9d3de;
@@ -1209,14 +1223,27 @@ textarea,
 .niam-input {
     min-height: 36px;
     padding: 6px 10px;
-    border: 1px solid var(--border-strong);
+    border: 1px solid var(--field-border);
     border-radius: var(--radius-sm);
-    background-color: var(--surface);
+    background-color: var(--field-bg);
     color: var(--text);
     font-size: 13px;
     line-height: 1.4;
     transition: border-color var(--motion-fast), box-shadow var(--motion-fast),
         background-color var(--motion-fast);
+}
+
+input[type="text"]:hover:not(:disabled),
+input[type="password"]:hover:not(:disabled),
+input[type="email"]:hover:not(:disabled),
+input[type="number"]:hover:not(:disabled),
+input[type="search"]:hover:not(:disabled),
+input[type="tel"]:hover:not(:disabled),
+input[type="url"]:hover:not(:disabled),
+input[type="date"]:hover:not(:disabled),
+select:hover:not(:disabled),
+textarea:hover:not(:disabled) {
+    border-color: var(--field-hover-border);
 }
 
 select {
@@ -1231,8 +1258,8 @@ textarea {
 
 input::placeholder,
 textarea::placeholder {
-    color: var(--muted);
-    opacity: 0.85;
+    color: var(--field-placeholder);
+    opacity: 1;
 }
 
 input:focus,
@@ -2190,7 +2217,7 @@ input[readonly] {
 .region-cr-table td.editable-cell input,
 .region-cr-table td.editable-cell select,
 .region-cr-table td.editable-cell textarea {
-    background: var(--surface);
+    background: var(--field-bg);
     color: var(--text);
 }
 

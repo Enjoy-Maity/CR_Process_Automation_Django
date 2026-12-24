@@ -93,7 +93,14 @@ product at night rather than a dimmed copy.
 | Primary        | `#0082c6` | `#48a8fa` |
 | Text           | `#0c0c0c` | `#eef2f7` |
 | Muted          | `#5f6d7c` | `#97a3b2` |
-| Border         | `#d8e1eb` | `#2a3340` |
+| Border         | `#d8e1eb` | `#333d4c` |
+
+Dark form fields use dedicated tokens so every control stays findable on the
+dark ground: fill `--field-bg: #1e2836`, border `--field-border: #64748b`
+(measured 3.13:1 on the fill, 3.48-3.97:1 on table/card/page surfaces - clears
+WCAG 1.4.11's 3:1), text `#eef2f7` (13.2:1), placeholder `#93a1b5` (5.7:1).
+Borders are split by job: `--border` is a decorative divider, `--border-strong`
+outlines controls.
 | Success        | `#09844c` | `#4ade80` |
 | Warning        | `#ad5f04` | `#fbbf24` |
 | Danger         | `#cc2828` | `#f87171` |
