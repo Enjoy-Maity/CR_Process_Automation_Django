@@ -255,6 +255,13 @@ NAV_SECTIONS = (
         "min_role": ROLE_EXECUTOR,
         "entries": [
             {
+                "key": "mail_bridge",
+                "label": "Mail Bridge",
+                "url_name": "mail_bridge",
+                "icon": "plug",
+                "description": "Outlook mail bridge status and client downloads for every role.",
+            },
+            {
                 "key": "change_password",
                 "label": "Change Password",
                 "url_name": "change_password",

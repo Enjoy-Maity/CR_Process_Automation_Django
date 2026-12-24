@@ -126,6 +126,7 @@ urlpatterns = [
 
     # ── Mail (Mail Center page removed; mail job APIs stay for backend use) ──
     path('mail/recipients/', Mail_views.mail_id_database_view, name='mail_id_database'),
+    path('mail-bridge/', Mail_views.mail_bridge_view, name='mail_bridge'),
     path('mail/client-bridge/downloads/', Mail_bridge.client_bridge_downloads, name='client_bridge_downloads'),
     path('mail/client-bridge/extension.zip', Mail_bridge.client_bridge_extension_zip, name='client_bridge_extension_zip'),
     path('mail/client-bridge/client.zip', Mail_bridge.client_bridge_package_zip, name='client_bridge_package_zip'),

@@ -1,5 +1,5 @@
 {% extends 'dashboard/base_module.html' %}
-{% load static %}
+{% block header_bridge %}{% endblock %}
 {% block module_content %}
 <style>
 .mdb-page {
@@ -182,22 +182,6 @@
 }
 .mdb-error[hidden] { display: none !important; }
 .mdb-banner { margin-bottom: 10px; }
-.mdb-bridge-card .bridge-row {
-    display: flex; align-items: center; gap: 8px;
-    padding: 5px 0; font-size: 13px;
-}
-.mdb-bridge-card .bridge-dot {
-    width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto;
-    background: var(--muted);
-}
-.mdb-bridge-card .bridge-ok .bridge-dot { background: var(--success); }
-.mdb-bridge-card .bridge-missing .bridge-dot { background: var(--danger); }
-.mdb-bridge-card .bridge-label { font-weight: 700; min-width: 150px; }
-.mdb-bridge-card .bridge-detail { color: var(--muted); }
-.mdb-bridge-card .mdb-bridge-downloads {
-    display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px;
-}
-.mdb-bridge-card [hidden] { display: none !important; }
 </style>
 
 <div class="mdb-page" id="mdb-root" data-recipients-url="{% url 'mail_recipients' %}">
@@ -205,25 +189,6 @@
         <h2 class="module-page-title">Mail ID Database</h2>
         <p class="module-page-desc">To/Cc recipient mail ids per domain, circle and NOC.</p>
     </header>
-
-    <section class="mdb-card mdb-bridge-card"
-             data-client-bridge
-             data-extension-url="{% url 'client_bridge_extension_zip' %}"
-             data-package-url="{% url 'client_bridge_package_zip' %}"
-             data-status-url="{% url 'client_bridge_downloads' %}">
-        <div class="mdb-toolbar" style="margin-bottom: 6px;">
-            <h3 style="margin: 0; font-size: 15px;">Outlook mail bridge</h3>
-            <button type="button" class="mdb-btn" data-bridge-recheck>Re-check</button>
-        </div>
-        <div data-bridge-status role="status" aria-live="polite">Checking the Outlook bridge...</div>
-        <div class="mdb-bridge-downloads" data-bridge-downloads hidden>
-            <a class="mdb-btn" data-bridge-extension-download href="#" download hidden>Download browser extension</a>
-            <a class="mdb-btn" data-bridge-package-download href="#" download hidden>Download client package</a>
-        </div>
-        <p class="mdb-hint" style="margin:8px 0 0;">
-            The client package includes a step-by-step setup guide (CLIENT_GUIDE.md) for installing the helper and extension.
-        </p>
-    </section>
 
     <section class="mdb-card">
         <div class="mdb-toolbar">
@@ -591,5 +556,4 @@
     renderTable();
 })();
 </script>
-<script src="{% static 'dashboard/js/client_bridge.js' %}" defer></script>
 {% endblock %}

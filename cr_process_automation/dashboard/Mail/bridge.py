@@ -2,8 +2,8 @@
 
 The Outlook mail handling runs on the client PC: a browser extension relays
 jobs to a native host (or the background helper on ``127.0.0.1:8765``), which
-talks to Outlook over COM. These endpoints let the Mail ID Database page check
-what is installed and offer the client-side files for download.
+talks to Outlook over COM. These endpoints power the Mail Bridge page and the
+top-bar status control for every signed-in role.
 """
 
 from __future__ import annotations
@@ -80,7 +80,7 @@ def _zip_response(
 
 
 @login_required(login_url="login")
-@access.module_access_json("mail_id_database")
+@access.module_access_json("mail_bridge")
 def client_bridge_downloads(request):
     """Available client bridge downloads plus the helper health URL (JSON)."""
     base = _bridge_root()
@@ -101,7 +101,7 @@ def client_bridge_downloads(request):
 
 
 @login_required(login_url="login")
-@access.module_access_json("mail_id_database")
+@access.module_access_json("mail_bridge")
 def client_bridge_extension_zip(request):
     """The browser extension alone (load unpacked in Chrome/Edge)."""
     base = _bridge_root()
@@ -111,7 +111,7 @@ def client_bridge_extension_zip(request):
 
 
 @login_required(login_url="login")
-@access.module_access_json("mail_id_database")
+@access.module_access_json("mail_bridge")
 def client_bridge_package_zip(request):
     """Extension, native host + installers and the client setup guide."""
     base = _bridge_root()

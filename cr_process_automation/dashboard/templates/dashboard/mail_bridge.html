@@ -1,0 +1,100 @@
+{% extends 'dashboard/base_module.html' %}
+{% block module_content %}
+<style>
+.mdb-page {
+    --mdb-radius: 10px;
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+.mdb-page .module-page-desc {
+    color: var(--muted);
+    margin: 6px 0 0;
+}
+.mdb-card {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--mdb-radius);
+    padding: 14px;
+}
+.mdb-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+.mdb-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 7px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--btn-neutral-border);
+    background: var(--btn-neutral-bg);
+    color: var(--btn-neutral-fg);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+}
+.mdb-btn:hover:not(:disabled) { background: var(--btn-neutral-bg-hover); text-decoration: none; }
+.mdb-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.mdb-hint { font-size: 11px; color: var(--muted); font-weight: 400; }
+.mdb-bridge-card .bridge-row {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 5px 0; font-size: 13px;
+}
+.mdb-bridge-card .bridge-dot {
+    width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto;
+    background: var(--muted);
+}
+.mdb-bridge-card .bridge-ok .bridge-dot { background: var(--success); }
+.mdb-bridge-card .bridge-missing .bridge-dot { background: var(--danger); }
+.mdb-bridge-card .bridge-label { font-weight: 700; min-width: 150px; }
+.mdb-bridge-card .bridge-detail { color: var(--muted); }
+.mdb-bridge-card .mdb-bridge-downloads {
+    display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px;
+}
+.mdb-bridge-card [hidden] { display: none !important; }
+.mdb-intro-note {
+    margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.5;
+}
+</style>
+
+<div class="mdb-page">
+    <header class="module-page-head">
+        <h2 class="module-page-title">Mail Bridge</h2>
+        <p class="module-page-desc">Outlook mail bridge status and client downloads for every role.</p>
+    </header>
+
+    <p class="mdb-intro-note">
+        The Outlook mail bridge runs on your computer and connects this app to Outlook. Check its status here or from the
+        plug icon in the top bar on any page, and download the browser extension or full client package when needed.
+        Browser extension detection works when you open this app via <strong>http://127.0.0.1</strong> or <strong>http://localhost</strong>.
+    </p>
+
+    <section class="mdb-card mdb-bridge-card"
+             data-client-bridge
+             data-extension-url="{% url 'client_bridge_extension_zip' %}"
+             data-package-url="{% url 'client_bridge_package_zip' %}"
+             data-status-url="{% url 'client_bridge_downloads' %}">
+        <div class="mdb-toolbar" style="margin-bottom: 6px;">
+            <h3 style="margin: 0; font-size: 15px;">Outlook mail bridge</h3>
+            <button type="button" class="mdb-btn" data-bridge-recheck>Re-check</button>
+        </div>
+        <div data-bridge-status role="status" aria-live="polite">Checking the Outlook bridge...</div>
+        <div class="mdb-bridge-downloads" data-bridge-downloads hidden>
+            <a class="mdb-btn" data-bridge-extension-download href="#" download hidden>Download browser extension</a>
+            <a class="mdb-btn" data-bridge-package-download href="#" download hidden>Download client package</a>
+        </div>
+        <p class="mdb-hint" style="margin:8px 0 0;">
+            The client package includes a step-by-step setup guide (CLIENT_GUIDE.md) for installing the helper and extension.
+        </p>
+    </section>
+</div>
+{% endblock %}
