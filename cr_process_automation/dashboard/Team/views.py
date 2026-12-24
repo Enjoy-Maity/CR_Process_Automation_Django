@@ -51,6 +51,10 @@ MAX_FUTURE_DAYS = 1
 MAX_PAST_DAYS = 5 * 365
 MAX_HOLIDAY_UPLOAD_BYTES = 10 * 1024 * 1024
 
+# Fallback office selected on Team Availability when neither an explicit
+# ``office=`` query parameter nor the user's office_location is set.
+DEFAULT_OFFICE_LOCATION = "India - Noida"
+
 # Editable list of Ericsson office locations ("Country - City") always offered
 # in the Team Availability office filter, in addition to offices found in the DB.
 OFFICE_LOCATIONS = [
@@ -607,7 +611,10 @@ def _selected_office(request, user):
     if "office" in request.GET:
         raw = request.GET["office"].strip()
     else:
-        raw = (getattr(user, "office_location", "") or "").strip()
+        raw = (
+            (getattr(user, "office_location", "") or "").strip()
+            or DEFAULT_OFFICE_LOCATION
+        )
     if not raw:
         return ""
     # Canonicalise casing so the dropdown's <option selected> matches the

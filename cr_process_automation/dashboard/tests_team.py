@@ -892,6 +892,28 @@ class TeamAvailabilityPageTests(TeamAvailabilityBase):
         self.assertIn("DB Only Office", resp2.context["offices"])
         self.assertIn("Sweden - Stockholm", resp2.context["offices"])
 
+    def test_default_office_is_noida_unless_explicitly_cleared(self):
+        self.validator.office_location = ""
+        self.validator.save(using="default")
+        client = self.make_client_for(self.validator)
+        url = reverse("team_availability")
+
+        resp = client.get(url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context["selected_office"], "India - Noida")
+        self.assertContains(
+            resp, '<option value="India - Noida" selected>India - Noida</option>'
+        )
+
+        explicit_all = client.get(url, {"office": ""})
+        self.assertEqual(explicit_all.status_code, 200)
+        self.assertEqual(explicit_all.context["selected_office"], "")
+
+        self.validator.office_location = "India - Chennai"
+        self.validator.save(using="default")
+        user_office = client.get(url)
+        self.assertEqual(user_office.context["selected_office"], "India - Chennai")
+
 
 class TeamAvailabilityConsumerTests(TeamAvailabilityBase):
     def test_allowed_logic_for_roles_and_anonymous(self):
