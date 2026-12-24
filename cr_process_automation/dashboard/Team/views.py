@@ -7,6 +7,7 @@ to Admin/Validator through the shared navigation registry
 
 import json
 import logging
+import os
 import re
 from datetime import date, timedelta
 
@@ -21,6 +22,7 @@ from django.utils import timezone
 
 from dashboard import access
 from dashboard.models import HolidayCalendar, TeamAvailability, UserManagement
+from dashboard.utils import holiday_import
 from dashboard.utils.holiday_import import import_holiday_data
 from dashboard.utils.working_days import (
     holiday_map_for_range,
@@ -563,6 +565,88 @@ def team_holiday_upload(request):
             office=office,
             year=year,
             source=f"upload:{uploaded.name}",
+        )
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    return JsonResponse(summary)
+
+
+@login_required(login_url="login")
+@access.module_access_json("team_calendar")
+def team_holiday_sync(request):
+    """Download the Ericsson holiday calendar from ERIlink and import it."""
+    if request.method != "POST":
+        return JsonResponse({"error": "POST required"}, status=405)
+
+    payload = {}
+    if request.content_type == "application/json" or (
+        not request.POST and request.body
+    ):
+        try:
+            parsed = json.loads(request.body.decode("utf-8")) if request.body else {}
+        except (ValueError, UnicodeDecodeError):
+            return JsonResponse({"error": "Request body must be valid JSON"}, status=400)
+        if not isinstance(parsed, dict):
+            return JsonResponse({"error": "JSON body must be an object"}, status=400)
+        payload = parsed
+
+    raw_office = request.POST.get("office")
+    if raw_office is None:
+        raw_office = payload.get("office")
+    office = str(raw_office or "").strip() or (
+        getattr(request.user, "office_location", "") or ""
+    ).strip()
+    if not office:
+        return JsonResponse(
+            {"error": "office is required (set your office location or pass one)"},
+            status=400,
+        )
+
+    raw_year = request.POST.get("year")
+    if raw_year is None:
+        raw_year = payload.get("year")
+    if raw_year is None or (isinstance(raw_year, str) and not raw_year.strip()):
+        year = date.today().year
+    elif isinstance(raw_year, bool):
+        return JsonResponse(
+            {"error": "year must be a valid year between 1 and 9999"}, status=400
+        )
+    elif isinstance(raw_year, int):
+        year = raw_year
+    elif isinstance(raw_year, str) and raw_year.strip().isdigit():
+        year = int(raw_year.strip())
+    else:
+        return JsonResponse(
+            {"error": "year must be a valid year between 1 and 9999"}, status=400
+        )
+    if not 1 <= year <= 9999:
+        return JsonResponse(
+            {"error": "year must be a valid year between 1 and 9999"}, status=400
+        )
+
+    url = (os.getenv("ERICSSON_HOLIDAY_URL", "") or "").strip()
+    cookie = os.getenv("ERLINK_COOKIE", "") or ""
+    cookie_file = os.getenv("ERLINK_COOKIE_FILE", "") or ""
+    if not cookie and cookie_file and os.path.isfile(cookie_file):
+        cookie = holiday_import.cookie_header_from_file(cookie_file)
+    if not url or not cookie:
+        return JsonResponse(
+            {
+                "error": (
+                    "ERIlink download is not configured on the server. Set "
+                    "ERICSSON_HOLIDAY_URL and ERLINK_COOKIE (or "
+                    "ERLINK_COOKIE_FILE) environment variables."
+                )
+            },
+            status=400,
+        )
+
+    try:
+        data, filename = holiday_import.download_holiday_calendar(
+            url, cookie=cookie
+        )
+        summary = holiday_import.import_holiday_data(
+            data, filename, office=office, year=year, source=url
         )
     except ValueError as exc:
         return JsonResponse({"error": str(exc)}, status=400)
