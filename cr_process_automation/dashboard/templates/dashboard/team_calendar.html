@@ -121,8 +121,10 @@
         <strong style="font-size:13px;">Holiday calendar ({{ selected_office }})</strong>
         <input type="file" id="tc-holiday-file" accept=".xlsx,.xlsm,.csv" aria-label="Holiday calendar file">
         <button type="button" class="tc-btn" id="tc-upload-btn">Import holidays</button>
+        <button type="button" class="tc-btn" id="tc-sync-btn">Download from ERIlink</button>
         <span class="tc-result" id="tc-upload-result" role="status" aria-live="polite"></span>
-        <span style="color:var(--muted);font-size:12px;">Download the Ericsson calendar in ERIlink, then import it here.</span>
+        <span class="tc-result" id="tc-sync-result" role="status" aria-live="polite"></span>
+        <span style="color:var(--muted);font-size:12px;">ERIlink download requires ERICSSON_HOLIDAY_URL and ERLINK_COOKIE (or ERLINK_COOKIE_FILE) configured on the server.</span>
     </div>
     {% endif %}
 
@@ -206,6 +208,7 @@
     "use strict";
     var bulkUrl = "{% url 'team_availability_bulk_update' %}";
     var uploadUrl = "{% url 'team_holiday_upload' %}";
+    var syncUrl = "{% url 'team_holiday_sync' %}";
     var selectedDate = "{{ selected_date }}";
     var selectedOffice = "{{ selected_office|escapejs }}";
     var root = document.querySelector('.tc-page');
@@ -292,6 +295,33 @@
                 out.textContent = 'Import failed: ' + err.message;
                 out.className = 'tc-result err';
             }).then(function () { uploadBtn.disabled = false; });
+        });
+    }
+
+    var syncBtn = document.getElementById('tc-sync-btn');
+    if (syncBtn) {
+        syncBtn.addEventListener('click', function () {
+            var out = document.getElementById('tc-sync-result');
+            if (!selectedOffice) { out.textContent = 'Select an office first.'; out.className = 'tc-result err'; return; }
+            syncBtn.disabled = true;
+            out.textContent = 'Downloading from ERIlink...';
+            out.className = 'tc-result';
+            fetch(syncUrl, {
+                method: 'POST',
+                redirect: 'error',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken() },
+                body: JSON.stringify({ office: selectedOffice, year: Number(selectedDate.slice(0, 4)) })
+            }).then(function (resp) {
+                return resp.json().then(function (data) { return { ok: resp.ok, data: data }; });
+            }).then(function (result) {
+                if (!result.ok) throw new Error(result.data.error || 'Download failed');
+                out.textContent = 'Imported ' + result.data.parsed + ' (new ' + result.data.created + ', updated ' + result.data.updated + '). Reloading...';
+                out.className = 'tc-result ok';
+                window.setTimeout(function () { window.location.reload(); }, 900);
+            }).catch(function (err) {
+                out.textContent = 'Download failed: ' + err.message;
+                out.className = 'tc-result err';
+            }).then(function () { syncBtn.disabled = false; });
         });
     }
 })();

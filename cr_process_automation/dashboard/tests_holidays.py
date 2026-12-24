@@ -1,6 +1,8 @@
 """Tests for holiday import, weekend helpers and the Team Calendar page."""
 
 import io
+import json
+import os
 import tempfile
 import urllib.error
 from datetime import date, timedelta
@@ -383,3 +385,165 @@ class AvailabilityDateWindowTests(TestCase):
         while not is_weekend(far):
             far += timedelta(days=1)
         self.assertEqual(self._post(far).status_code, 400)
+
+
+class HolidaySyncTests(TestCase):
+    def setUp(self):
+        self.year = date.today().year
+        self.validator = _make_user("sync-val", "Validator")
+        self.validator.office_location = "India"
+        self.validator.save(using="default")
+        self.executor = _make_user("sync-exec", "Executor")
+        self.client.force_login(self.validator)
+        self.executor_client = Client()
+        self.executor_client.force_login(self.executor)
+        self.url = "https://erilink.internal/holidays"
+        self.env = {
+            "ERICSSON_HOLIDAY_URL": self.url,
+            "ERLINK_COOKIE": "session=abc",
+            "ERLINK_COOKIE_FILE": "",
+        }
+
+    def _post(self, client=None, payload=None):
+        if payload is None:
+            payload = {"office": "India", "year": self.year}
+        return (client or self.client).post(
+            reverse("team_holiday_sync"),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+
+    def test_sync_downloads_and_imports_for_office(self):
+        data = _xlsx_bytes(
+            [
+                ("Holiday", "Date"),
+                ("Republic Day", f"26-Jan-{self.year}"),
+                ("Founders Day", f"15-Mar-{self.year}"),
+            ]
+        )
+        with mock.patch.dict(os.environ, self.env), mock.patch(
+            "dashboard.utils.holiday_import.download_holiday_calendar",
+            return_value=(data, "holidays.xlsx"),
+        ) as downloader:
+            resp = self._post()
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["created"], 2)
+        downloader.assert_called_once_with(self.url, cookie="session=abc")
+        rows = HolidayCalendar.objects.using("default").filter(
+            office_location="India", year=self.year
+        )
+        self.assertEqual(rows.count(), 2)
+        self.assertTrue(
+            rows.filter(date=date(self.year, 1, 26), name="Republic Day").exists()
+        )
+        self.assertTrue(
+            rows.filter(date=date(self.year, 3, 15), name="Founders Day").exists()
+        )
+
+    def test_missing_env_url_returns_400(self):
+        env = dict(self.env, ERICSSON_HOLIDAY_URL="")
+        with mock.patch.dict(os.environ, env), mock.patch(
+            "dashboard.utils.holiday_import.download_holiday_calendar"
+        ) as downloader:
+            resp = self._post()
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("ERICSSON_HOLIDAY_URL", resp.json()["error"])
+        downloader.assert_not_called()
+
+    def test_missing_cookie_returns_400(self):
+        env = dict(self.env, ERLINK_COOKIE="", ERLINK_COOKIE_FILE="")
+        with mock.patch.dict(os.environ, env):
+            resp = self._post()
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("ERLINK_COOKIE", resp.json()["error"])
+
+    def test_cookie_file_used_when_env_cookie_missing(self):
+        data = _xlsx_bytes(
+            [("Holiday", "Date"), ("Republic Day", f"26-Jan-{self.year}")]
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cookie_path = Path(tmpdir) / "cookies.txt"
+            cookie_path.write_text(
+                ".erilink.internal\tTRUE\t/\tTRUE\t0\tJSESSIONID\txyz\n",
+                encoding="utf-8",
+            )
+            env = dict(
+                self.env, ERLINK_COOKIE="", ERLINK_COOKIE_FILE=str(cookie_path)
+            )
+            with mock.patch.dict(os.environ, env), mock.patch(
+                "dashboard.utils.holiday_import.download_holiday_calendar",
+                return_value=(data, "holidays.xlsx"),
+            ) as downloader:
+                resp = self._post()
+        self.assertEqual(resp.status_code, 200)
+        downloader.assert_called_once_with(
+            self.url, cookie="JSESSIONID=xyz"
+        )
+
+    def test_downloader_value_error_returns_400(self):
+        with mock.patch.dict(os.environ, self.env), mock.patch(
+            "dashboard.utils.holiday_import.download_holiday_calendar",
+            side_effect=ValueError("ERIlink refused the download"),
+        ):
+            resp = self._post()
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.json()["error"], "ERIlink refused the download")
+
+    def test_executor_forbidden_and_get_not_allowed(self):
+        with mock.patch.dict(os.environ, self.env):
+            resp = self._post(client=self.executor_client)
+            self.assertEqual(resp.status_code, 403)
+            self.assertEqual(
+                self.client.get(reverse("team_holiday_sync")).status_code, 405
+            )
+
+    def test_office_missing_and_user_has_no_office_returns_400(self):
+        self.validator.office_location = ""
+        self.validator.save(using="default")
+        with mock.patch.dict(os.environ, self.env):
+            resp = self._post(payload={"office": "", "year": self.year})
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("office", resp.json()["error"].lower())
+
+    def test_office_falls_back_to_user_office(self):
+        data = _xlsx_bytes(
+            [("Holiday", "Date"), ("Republic Day", f"26-Jan-{self.year}")]
+        )
+        with mock.patch.dict(os.environ, self.env), mock.patch(
+            "dashboard.utils.holiday_import.download_holiday_calendar",
+            return_value=(data, "holidays.xlsx"),
+        ):
+            resp = self._post(payload={"year": self.year})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["office"], "India")
+
+    def test_year_filter_excludes_other_years(self):
+        other_year = self.year - 1
+        data = _xlsx_bytes(
+            [
+                ("Holiday", "Date"),
+                ("Republic Day", f"26-Jan-{self.year}"),
+                ("Founders Day", f"15-Mar-{self.year}"),
+                ("Old Year Day", f"10-May-{other_year}"),
+            ]
+        )
+        with mock.patch.dict(os.environ, self.env), mock.patch(
+            "dashboard.utils.holiday_import.download_holiday_calendar",
+            return_value=(data, "holidays.xlsx"),
+        ):
+            resp = self._post()
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["created"], 2)
+        rows = HolidayCalendar.objects.using("default").filter(
+            office_location="India"
+        )
+        self.assertEqual(rows.count(), 2)
+        self.assertFalse(rows.filter(year=other_year).exists())
+
+    def test_invalid_year_returns_400(self):
+        with mock.patch.dict(os.environ, self.env):
+            for bad_year in ("not-a-year", 0, -5, True):
+                resp = self._post(
+                    payload={"office": "India", "year": bad_year}
+                )
+                self.assertEqual(resp.status_code, 400)
