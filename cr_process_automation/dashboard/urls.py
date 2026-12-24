@@ -7,6 +7,7 @@ from dashboard.CR_Wise_Status import views as CR_Wise_Status_views
 from dashboard.Night_Execution import views as NightExecution_views
 from dashboard.Team import views as Team_views
 from dashboard.Mail import views as Mail_views
+from dashboard.Mail import bridge as Mail_bridge
 
 
 urlpatterns = [
@@ -121,9 +122,11 @@ urlpatterns = [
     path('api/team/availability/bulk-update/', Team_views.team_availability_bulk_update, name='team_availability_bulk_update'),
     path('api/team/availability/analysis/', Team_views.team_availability_analysis_data, name='team_availability_analysis_data'),
 
-    # ── Mail Center / Mail ID Database (Admin/Validator) ──────────────────
-    path('mail/', Mail_views.mail_center_view, name='mail_center'),
+    # ── Mail (Mail Center page removed; mail job APIs stay for backend use) ──
     path('mail/recipients/', Mail_views.mail_id_database_view, name='mail_id_database'),
+    path('mail/client-bridge/downloads/', Mail_bridge.client_bridge_downloads, name='client_bridge_downloads'),
+    path('mail/client-bridge/extension.zip', Mail_bridge.client_bridge_extension_zip, name='client_bridge_extension_zip'),
+    path('mail/client-bridge/client.zip', Mail_bridge.client_bridge_package_zip, name='client_bridge_package_zip'),
     path('api/mail/jobs/', Mail_views.mail_jobs, name='mail_jobs'),
     path('api/mail/jobs/<int:pk>/payload/', Mail_views.mail_job_payload, name='mail_job_payload'),
     path('api/mail/jobs/<int:pk>/claim/', Mail_views.mail_job_claim, name='mail_job_claim'),

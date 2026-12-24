@@ -87,13 +87,13 @@ product at night rather than a dimmed copy.
 
 | Role           | Light       | Dark        |
 | -------------- | ----------- | ----------- |
-| App background | `#eef2f7` | `#000a14` |
-| Surface        | `#ffffff` | `#001b36` |
-| Raised surface | `#fafcfe` | `#00223f` |
+| App background | `#eef2f7` | `#0e1116` |
+| Surface        | `#ffffff` | `#151a21` |
+| Raised surface | `#fafcfe` | `#191f28` |
 | Primary        | `#0082c6` | `#48a8fa` |
-| Text           | `#0c0c0c` | `#e8f1fa` |
-| Muted          | `#5f6d7c` | `#9fb3cc` |
-| Border         | `#d8e1eb` | `#0f3a63` |
+| Text           | `#0c0c0c` | `#eef2f7` |
+| Muted          | `#5f6d7c` | `#97a3b2` |
+| Border         | `#d8e1eb` | `#2a3340` |
 | Success        | `#09844c` | `#4ade80` |
 | Warning        | `#ad5f04` | `#fbbf24` |
 | Danger         | `#cc2828` | `#f87171` |
@@ -301,13 +301,14 @@ so the table stays scannable while every value remains reachable.
 
 ### Mail UI
 
-- Compose (`/mail/`): a recipient datalist fed from the Mail ID Database, a
-  plain/HTML body toggle with a **sandboxed CSP preview** iframe, the
-  attachment list, reply options, and a live queue + bridge status panel
-  (`pending`/`processing`/`done`/`failed` per job).
 - Mail ID Database (`/mail/recipients/`): a CRUD table for
   domain/circle/noc scopes with To/Cc lists and an active flag; addresses are
-  shown normalized (casefolded).
+  shown normalized (casefolded). Above the table, the **Outlook mail bridge**
+  card checks for the browser extension and the `127.0.0.1:8765` background
+  helper and offers "Download browser extension" / "Download client package"
+  when either is missing (see `docs/MAIL_SERVICE.md`).
+- The Mail Center compose page was removed; the mail job APIs remain for
+  backend use.
 
 ### UI refresh
 

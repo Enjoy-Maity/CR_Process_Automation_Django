@@ -32,17 +32,25 @@ for a role is a **one-row change**.
 | Section (order) | `min_role` | Entries |
 | --- | --- | --- |
 | Administration | Admin | Admin Dashboard (`admin_dashboard`, `in_menu: False`, `staff_only: True`) |
-| Validator Tasks | Validator | CR Planning |
+| Validator Tasks | Validator | CR Planning, CR-Wise Status, CR History, Region CRs, NIAM Template Database, NIAM Credentials |
 | Team Management | Validator | Team Availability, Team Availability Analysis |
-| Mail | Validator | Mail Center, Mail ID Database |
-| Night-SPOC Tasks | Night-SPOC | Night-SPOC Dashboard (`night_spoc`), CR-Wise Status, CR History, Region CRs, NIAM Template Database, NIAM Credentials |
+| Mail | Validator | Mail Center (**API only, no page**), Mail ID Database |
+| Night-SPOC Tasks | Night-SPOC | Night-SPOC Dashboard (`night_spoc`) |
 | Executor Tasks | Executor | Night Execution, CR Execution, ITSM Tasks, NIAM Ticket Status |
 | Analytics | Night-SPOC | Analytics Workspace (`dashboard`), Vendor Wise Analysis, CR Success Rate, Team Performance, Automation CR Analysis |
 | Miscellaneous | Executor | Change Password (`in_menu: False`), Contact Us |
 
 Entry fields: `key`, `label`, `url_name`, `icon`, `description`, optional
-`in_menu` (default `True`) and `staff_only` (default `False`). Section-level
-`min_role` applies to every entry in it.
+`in_menu` (default `True`), `staff_only` (default `False`) and `api_only`
+(default `False`, hides the entry from every navigation surface while its key
+stays usable by `module_access_json`). Section-level `min_role` applies to
+every entry in it.
+
+**Ownership rule:** when the same page is reachable by several roles, it is
+listed once - in the highest-priority role's section, in this priority order:
+`Admin > Validator > Night-SPOC > Executor > Miscellaneous`. The sections in
+`NAV_SECTIONS` follow that order, and `nav_sections_for_user()` additionally
+de-duplicates entry keys as a safeguard.
 
 Helper API: `user_role()`, `role_rank()`, `role_at_least()`,
 `required_role_for()`, `allowed_module_keys()`, `modules_for_user()` (flat,

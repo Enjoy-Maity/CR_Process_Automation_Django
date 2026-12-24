@@ -17,13 +17,29 @@ Scope: the Outlook mail queue (Mail Center), the Mail ID Database, and the
 
 ## 2. Pages
 
-- **`/mail/` — Mail Center**: compose form (recipient datalist fed from
-  `MailRecipient`), plain/HTML body toggle with a **sandboxed CSP preview**
-  iframe, attachments, reply options, and a live queue + bridge status panel.
-- **`/mail/recipients/` — Mail ID Database**: CRUD for the recipient
-  directory (domain/circle/noc scope, To/Cc lists, active flag).
+- **`/mail/recipients/` - Mail ID Database**: CRUD for the recipient
+  directory (domain/circle/noc scope, To/Cc lists, active flag), Validator+
+  (`mail_id_database` registry key). It also hosts the **Outlook mail bridge
+  check**: the page detects the browser extension (postMessage handshake with
+  the content bridge) and the background helper (`GET
+  http://127.0.0.1:8765/health`), and when either is missing it offers the
+  client-side downloads below. Extension detection only works when the app is
+  opened via `127.0.0.1`/`localhost`.
 
-Both are Validator+ (`mail_center` / `mail_id_database` registry keys).
+The Mail Center page (`/mail/`) was removed: the mail job APIs are for
+backend integrations only and have no UI (`mail_center` stays an `api_only`
+registry entry so its API gate keeps working).
+
+### Client bridge downloads
+
+| Endpoint | Contract |
+| --- | --- |
+| `GET /mail/client-bridge/downloads/` | JSON: `extension`/`package` `{url, available}`, `helper_health_url`, `loopback_only`. |
+| `GET /mail/client-bridge/extension.zip` | The browser extension alone (`outlook_bridge/extension/`), zipped on demand. |
+| `GET /mail/client-bridge/client.zip` | Full client package (`outlook_bridge/`: extension, native host, installer scripts, background helper, README). |
+
+All three are Validator+ JSON-gated and return `404` JSON when
+`outlook_bridge/` is not deployed next to the Django project.
 
 ## 3. APIs
 

@@ -477,9 +477,8 @@ requesting user's own `TaskRun`. Every served path must resolve under
   `created_by`, timestamps), `MailAttachment`, `MailInlineImage`,
   `MailRecipient` (domain/circle/noc scope + to/cc emails, casefolded
   normalized, unique scope, active flag, `updated_by`).
-- Pages `/mail/` (compose with recipient datalist, plain/HTML toggle with
-  sandboxed CSP preview, attachments, reply options, live queue + bridge
-  status) and `/mail/recipients/` (Mail ID Database CRUD), both Validator+.
+- Page `/mail/recipients/` (Mail ID Database CRUD plus the Outlook mail bridge check with client downloads), Validator+. The `/mail/` compose page was removed; the mail job APIs remain for backend integrations.
+- Client bridge downloads: `/mail/client-bridge/downloads/` (JSON), `/mail/client-bridge/extension.zip` and `/mail/client-bridge/client.zip` (zips built on demand from `outlook_bridge/`).
 - APIs: `/api/mail/jobs/` (GET own list, Admin sees all, `?status=`; POST
   multipart create with data-URI inline extraction), `payload/`
   (attachments hydrated to `data_b64`), `claim/` (atomic

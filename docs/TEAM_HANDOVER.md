@@ -48,8 +48,7 @@ All routes are registered in `dashboard/urls.py`; the menu labels come from `das
 | `/niam-ticket-status/` | NIAM Ticket Status | Scaffold page for raised NIAM ticket status. |
 | `/team/availability/` | Team Availability | Mark each member Available/Absent/Buffer/Training for a day (Validator+); updates broadcast live to other open tabs. |
 | `/team/availability/analysis/` | Team Availability Analysis | Availability KPIs and per-member trends for Today/1M/3M/6M/1Y. |
-| `/mail/` | Mail Center | Compose draft/send/reply mail queued through the user's own Outlook client via the bridge (Validator+). |
-| `/mail/recipients/` | Mail ID Database | Maintain To/Cc recipient mail ids per domain, circle and NOC. |
+| `/mail/recipients/` | Mail ID Database | Maintain To/Cc recipient mail ids per domain, circle and NOC; also checks the Outlook mail bridge (extension + background helper) and offers client downloads. |
 | `/dashboard/` | — | Dashboard route also exists; the CR Planning page is `/planning/`. |
 | `/admin/` | — | Staff-only operations dashboard: region board, task health, live runs/locks, recent runs, and a per-user task-log viewer. Non-staff are redirected to `/home/`. |
 | `/admin/models/` | — | Django's model CRUD admin (users, tasks, runs, CR data). |
@@ -139,11 +138,10 @@ Defined in `dashboard/views.py`.
 
 ### Mail
 
-1. Open `/mail/`, compose (To/Cc/Bcc with a datalist fed from the Mail ID Database), choose a plain or HTML body (sandboxed preview), attach files, or fill the reply options.
-2. Submitting queues the job (`pending`). The page dispatches **one job at a time** to the Outlook bridge on the composer's machine — mail is sent by the user's own Outlook client, not the server.
-3. Watch the queue panel: `processing` while the bridge sends, then `done`/`failed`. A timed-out send is never retried (no double send); a job whose worker died is reclaimable after the 10-minute lease, and a late result is refused with 409.
-4. If the bridge is not installed/running the job stays `pending` — check the bridge status panel and install per [`outlook_bridge/README.md`](../outlook_bridge/README.md), or run the local helper fallback on `127.0.0.1:8765`.
-5. `/mail/recipients/` maintains the recipient directory (domain/circle/noc scope, To/Cc lists, active flag).
+1. `/mail/recipients/` maintains the recipient directory (domain/circle/noc scope, To/Cc lists, active flag) and hosts the **Outlook mail bridge check**: it reports whether the browser extension is installed and the background helper (`127.0.0.1:8765`) is running, with one-click downloads for the extension and the full client package.
+2. Mail jobs are created and driven through the **mail APIs** (backend integrations, no UI page): a worker claims a job (`pending` -> `processing`), the Outlook bridge on the client sends it, then reports the result (`done`/`failed`).
+3. A timed-out send is never retried (no double send); a job whose worker died is reclaimable after the 10-minute lease, and a late result is refused with 409.
+4. If the bridge is not installed/running the job stays `pending` - install per [`outlook_bridge/README.md`](../outlook_bridge/README.md), or run the local helper fallback on `127.0.0.1:8765`.
 
 ### Night Execution, Region CRs, CR History, CR-Wise Status
 
@@ -377,7 +375,7 @@ Configuration is read from the process environment or `cr_process_automation/das
 | Playwright task fails with `NotImplementedError` in `asyncio.create_subprocess_exec` | Running under daphne/ASGI on Windows: importing daphne switches the asyncio policy to the Selector loop, which cannot spawn subprocesses. Task threads now reset the policy to the Proactor loop automatically (`dashboard/utils/event_loop.py`); make sure the server was restarted after this fix.
 | Team availability not updating live | WebSockets need an ASGI server (daphne). Under WSGI alone the page polls every ~5 s — updates are delayed, not lost. |
 | Availability submit rejected | Status must be one of Available/Absent/Buffer/Training, the date `YYYY-MM-DD`, and at most 1 day ahead. |
-| Mail job stuck in `pending` | The Outlook bridge is not installed/running on the composer's machine. Check the bridge status panel on `/mail/` and `outlook_bridge/README.md`. |
+| Mail job stuck in `pending` | The Outlook bridge is not installed/running on the composer's machine. Check the bridge status card on `/mail/recipients/` and `outlook_bridge/README.md`. |
 | Mail job stuck in `processing` | The bridge died after claiming; the 10-minute stale lease lets the next dispatch reclaim it. A late result is refused (409) — the mail is never double-sent. |
 | Attachment rejected at compose | Caps are 25 MB per file, 50 MB per job, max 20 attachments + inline images; inline images must be png/jpeg/gif/webp (magic-byte checked). |
 

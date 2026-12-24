@@ -325,46 +325,6 @@ def _broadcast_job_after_commit(job, event_kind="job_updated") -> None:
 
 
 @login_required(login_url="login")
-@access.module_access("mail_center")
-def mail_center_view(request):
-    """Compose/dispatch page with the mail queue (Admin/Validator)."""
-    jobs = MailJob.objects.using("default").order_by("-id")
-    if not _is_admin(request.user):
-        jobs = jobs.filter(created_by=request.user)
-    recipients = (
-        MailRecipient.objects.using("default")
-        .filter(is_active=True)
-        .order_by("domain", "circle", "noc")
-    )
-    recipient_list = list(recipients[:500])
-    email_suggestions = sorted(
-        {
-            email.strip().lower()
-            for rec in recipient_list
-            for field in (rec.to_emails, rec.cc_emails)
-            for email in _EMAIL_SPLIT_RE.split(field or "")
-            if email.strip()
-        }
-    )
-    ctx = _page_context(request, "mail_center")
-    ctx.update(
-        {
-            "page_title": "Mail Center - CR Process Automation",
-            "jobs": jobs[:50],
-            "recipients": recipient_list,
-            "email_suggestions": email_suggestions,
-            "action_choices": MailJob.ACTION_CHOICES,
-            "reply_target_choices": MailJob.REPLY_TARGET_CHOICES,
-            "reply_match_choices": MailJob.REPLY_MATCH_CHOICES,
-            "subject_match_choices": MailJob.SUBJECT_MATCH_CHOICES,
-            "reply_mode_choices": MailJob.REPLY_MODE_CHOICES,
-            "recipient_mode_choices": MailJob.RECIPIENT_MODE_CHOICES,
-        }
-    )
-    return render(request, "dashboard/mail_center.html", ctx)
-
-
-@login_required(login_url="login")
 @access.module_access("mail_id_database")
 def mail_id_database_view(request):
     """CRUD page for domain/circle/NOC To-Cc recipient mappings."""

@@ -993,46 +993,17 @@ class MailPageAccessTests(MailTestCaseBase):
         self.executor_client.force_login(self.executor)
 
     def test_pages_render_200_for_validator_and_403_for_executor(self):
-        center_url = reverse("mail_center")
         db_url = reverse("mail_id_database")
-
-        center = self.validator_client.get(center_url)
-        self.assertEqual(center.status_code, 200)
-        self.assertContains(center, "Mail Center")
-        self.assertContains(center, 'id="mail-compose-form"')
-        self.assertContains(center, 'name="reply_target"')
-        self.assertContains(center, 'name="reply_match"')
-        self.assertContains(center, 'name="subject_match"')
-        self.assertContains(center, 'name="reply_within_days"')
-        self.assertContains(center, 'name="reply_mode"')
-        self.assertContains(center, 'name="recipient_mode"')
-        self.assertContains(center, "mail-recipient-datalist")
-        self.assertContains(center, "mail_bridge.js")
-        self.assertContains(center, "mail_center.js")
 
         db = self.validator_client.get(db_url)
         self.assertEqual(db.status_code, 200)
         self.assertContains(db, "Mail ID Database")
         self.assertContains(db, 'id="mdb-form"')
 
-        self.assertEqual(self.executor_client.get(center_url).status_code, 403)
         self.assertEqual(self.executor_client.get(db_url).status_code, 403)
 
         # Anonymous users are sent to login.
-        self.assertEqual(Client().get(center_url).status_code, 302)
+        self.assertEqual(Client().get(db_url).status_code, 302)
 
-    def test_mail_center_page_renders_existing_recipient_and_job_context(self):
-        MailRecipient.objects.using("default").create(
-            domain="RAN", circle="TN", noc="", to_emails="team@example.com"
-        )
-        MailJob.objects.using("default").create(
-            subject="Visible to owner", created_by=self.validator
-        )
-        MailJob.objects.using("default").create(
-            subject="Other user private subject", created_by=self.executor
-        )
-        resp = self.validator_client.get(reverse("mail_center"))
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "team@example.com")
-        self.assertContains(resp, "Visible to owner")
-        self.assertNotContains(resp, "Other user private subject")
+    def test_mail_center_page_is_removed_from_the_ui(self):
+        self.assertEqual(self.validator_client.get("/mail/").status_code, 404)

@@ -60,8 +60,9 @@ Related documents:
 | `/niam-ticket-status/` | `views.niam_ticket_status_view` | scaffold template | **NIAM Ticket Status**: scaffold page for raised-ticket status. |
 | `/team/availability/` | `Team_views.team_availability_view` | `dashboard/team_availability*.html` | **Team Availability**: daily per-member status entry (Validator+); also serves `?format=json&date=` as the polling list endpoint. |
 | `/team/availability/analysis/` | `Team_views.team_availability_analysis_view` | `dashboard/team_availability*.html` | **Team Availability Analysis**: Today/1M/3M/6M/1Y KPIs and per-member trends. |
-| `/mail/` | `Mail_views.mail_center_view` | Mail Center template | **Mail Center**: compose draft/send/reply mail queued through the user's Outlook client via `outlook_bridge/` (Validator+). |
-| `/mail/recipients/` | `Mail_views.mail_id_database_view` | Mail ID Database template | **Mail ID Database**: To/Cc recipient directory CRUD. |
+| `/mail/recipients/` | `Mail_views.mail_id_database_view` | Mail ID Database template | **Mail ID Database**: To/Cc recipient directory CRUD plus the Outlook bridge check (Validator+). |
+| `/mail/client-bridge/downloads/`, `/mail/client-bridge/extension.zip`, `/mail/client-bridge/client.zip` | `Mail_bridge.client_bridge_*` | served from `outlook_bridge/` | **Client bridge downloads**: JSON metadata and zipped extension/client package for the Outlook COM bridge (Validator+). |
+| `/mail/` | - | - | Removed from the UI; `mail_center` stays an API-only registry entry for the mail job APIs. |
 
 ### 2.2 APIs, downloads, auth dialogs and iframes
 

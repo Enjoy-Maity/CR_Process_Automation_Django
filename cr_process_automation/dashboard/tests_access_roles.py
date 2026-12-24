@@ -20,8 +20,8 @@ ALL_SECTION_LABELS = [
     "Team Management",
     "Mail",
     "Night-SPOC Tasks",
-    "Executor Tasks",
     "Analytics",
+    "Executor Tasks",
     "Miscellaneous",
 ]
 
@@ -34,11 +34,11 @@ EXPECTED_MIN_ROLE_BY_KEY = {
     "mail_center": "Validator",
     "mail_id_database": "Validator",
     "night_spoc": "Night-SPOC",
-    "cr_wise_status": "Night-SPOC",
-    "cr_history": "Night-SPOC",
-    "region_crs": "Night-SPOC",
-    "niam_template_db": "Night-SPOC",
-    "niam_credentials": "Night-SPOC",
+    "cr_wise_status": "Validator",
+    "cr_history": "Validator",
+    "region_crs": "Validator",
+    "niam_template_db": "Validator",
+    "niam_credentials": "Validator",
     "night_execution": "Executor",
     "cr_execution": "Executor",
     "itsm_tasks": "Executor",
@@ -82,18 +82,18 @@ GATED_PAGE_PATHS = {
 # - region-locks/*: region_locks.js shared lock UI for CR Planning / Region CRs / NIAM
 #   region management (Night-SPOC+ pages).
 GATED_API_CASES = [
-    ("fetch_cr_wise_status", "get", "/fetch-cr-wise-status/", "Night-SPOC", False),
-    ("fetch_region_cr_details_rc", "get", "/region-crs/fetch-region-cr-details/", "Night-SPOC", False),
-    ("fetch_region_cr_details_hist", "get", "/cr_history/fetch-region-cr-details/", "Night-SPOC", False),
-    ("save_region_cr_details", "post", "/region-crs/save-region-cr-details", "Night-SPOC", False),
-    ("fetch_cr_history", "get", "/fetch-cr-history/", "Night-SPOC", False),
-    ("download_cr_history", "get", "/download-cr-history/", "Night-SPOC", False),
+    ("fetch_cr_wise_status", "get", "/fetch-cr-wise-status/", "Validator", False),
+    ("fetch_region_cr_details_rc", "get", "/region-crs/fetch-region-cr-details/", "Validator", False),
+    ("fetch_region_cr_details_hist", "get", "/cr_history/fetch-region-cr-details/", "Validator", False),
+    ("save_region_cr_details", "post", "/region-crs/save-region-cr-details", "Validator", False),
+    ("fetch_cr_history", "get", "/fetch-cr-history/", "Validator", False),
+    ("download_cr_history", "get", "/download-cr-history/", "Validator", False),
     ("filter_region_crs", "get", "/filter-region-crs/", "Validator", False),
-    ("fetch_niam_template_data", "get", "/fetch-niam-template-data/", "Night-SPOC", False),
-    ("download_niam_template", "get", "/download-niam-template/", "Night-SPOC", False),
-    ("start_niam_fetch_crs", "post", "/api/niam/fetch-crs/", "Night-SPOC", False),
-    ("start_niam_ticket_generation", "post", "/api/niam/generate-ticket/", "Night-SPOC", False),
-    ("save_niam_template_changes", "post", "/api/niam/save-changes/", "Night-SPOC", False),
+    ("fetch_niam_template_data", "get", "/fetch-niam-template-data/", "Validator", False),
+    ("download_niam_template", "get", "/download-niam-template/", "Validator", False),
+    ("start_niam_fetch_crs", "post", "/api/niam/fetch-crs/", "Validator", False),
+    ("start_niam_ticket_generation", "post", "/api/niam/generate-ticket/", "Validator", False),
+    ("save_niam_template_changes", "post", "/api/niam/save-changes/", "Validator", False),
     ("fetch_vendor_wise_analysis", "get", "/fetch-vendor-wise-analysis/", "Night-SPOC", False),
     ("fetch_cr_success_rate_analysis", "get", "/fetch-cr-success-rate-analysis/", "Night-SPOC", False),
     ("fetch_team_performance_analysis", "get", "/fetch-team-performance-analysis/", "Night-SPOC", False),
@@ -102,7 +102,7 @@ GATED_API_CASES = [
     ("release_region_locks", "post", "/api/region-locks/release/", "Night-SPOC", False),
     ("region_lock_status", "get", "/api/region-locks/status/", "Night-SPOC", False),
     ("region_selection", "get", "/api/region-selection/", "Night-SPOC", False),
-    ("fetch_user_options", "get", "/fetch-user-options/", "Night-SPOC", False),
+    ("fetch_user_options", "get", "/fetch-user-options/", "Validator", False),
     ("admin_dashboard_data", "get", "/api/admin/dashboard-data/", "Admin", True),
     ("admin_user_logs", "get", "/api/admin/user-logs/", "Admin", True),
 ]
@@ -281,8 +281,8 @@ class NavSectionsTests(SimpleTestCase):
                 "Team Management",
                 "Mail",
                 "Night-SPOC Tasks",
-                "Executor Tasks",
                 "Analytics",
+                "Executor Tasks",
                 "Miscellaneous",
             ],
         )
@@ -292,8 +292,8 @@ class NavSectionsTests(SimpleTestCase):
             self._section_labels(make_user("Night-SPOC")),
             [
                 "Night-SPOC Tasks",
-                "Executor Tasks",
                 "Analytics",
+                "Executor Tasks",
                 "Miscellaneous",
             ],
         )
@@ -323,10 +323,15 @@ class NavSectionsTests(SimpleTestCase):
     def test_backward_compatible_flat_helpers(self):
         staff_admin = make_user("Admin", staff=True)
         modules = access.modules_for_user(staff_admin)
-        self.assertEqual(
-            {m["key"] for m in modules},
-            access.allowed_module_keys(staff_admin),
-        )
+        # api_only entries stay allowed for module_access but are not navigable.
+        navigable = {
+            key
+            for key in access.allowed_module_keys(staff_admin)
+            if not access.ENTRY_BY_KEY[key].get("api_only")
+        }
+        self.assertEqual({m["key"] for m in modules}, navigable)
+        self.assertIn("mail_center", access.allowed_module_keys(staff_admin))
+        self.assertNotIn("mail_center", {m["key"] for m in modules})
         self.assertIn("change_password", {m["key"] for m in modules})
 
         menu_items = access.menu_items_for_user(staff_admin)
@@ -364,6 +369,8 @@ class NavSectionsTests(SimpleTestCase):
     def test_every_registry_url_name_resolves(self):
         for section in access.NAV_SECTIONS:
             for entry in section["entries"]:
+                if entry.get("api_only") or not entry.get("url_name"):
+                    continue
                 with self.subTest(url_name=entry["url_name"]):
                     url = reverse(entry["url_name"])
                     self.assertTrue(url.startswith("/"))
@@ -745,14 +752,14 @@ class NavigationRenderingTests(SimpleTestCase):
                 "Team Management",
                 "Mail",
                 "Night-SPOC Tasks",
-                "Executor Tasks",
                 "Analytics",
+                "Executor Tasks",
                 "Miscellaneous",
             ],
             "Night-SPOC": [
                 "Night-SPOC Tasks",
-                "Executor Tasks",
                 "Analytics",
+                "Executor Tasks",
                 "Miscellaneous",
             ],
             "Executor": ["Executor Tasks", "Miscellaneous"],

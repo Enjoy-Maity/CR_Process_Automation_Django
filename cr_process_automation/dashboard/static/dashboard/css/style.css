@@ -129,48 +129,48 @@
 :root[data-theme="dark"] {
     color-scheme: dark;
 
-    /* Navy surfaces derived from Ericsson Dark Blue #002561 */
-    --bg: #000a14;
-    --surface: #001b36;
-    --surface-2: #00223f;
-    --surface-3: #00294c;
-    --surface-hover: #00294c;
-    --surface-edit: #062a4c;
-    --border: #0f3a63;
-    --border-strong: #1d568e;
+    /* Graphite surfaces with Ericsson Blue as the signal colour */
+    --bg: #0e1116;
+    --surface: #151a21;
+    --surface-2: #191f28;
+    --surface-3: #1f2631;
+    --surface-hover: #212a36;
+    --surface-edit: #1a2430;
+    --border: #2a3340;
+    --border-strong: #3d4a5c;
 
-    --text: #e8f1fa;
-    --text-secondary: #c3d6ea;
-    --muted: #9fb3cc;
+    --text: #eef2f7;
+    --text-secondary: #c9d3de;
+    --muted: #97a3b2;
 
     --primary: #48a8fa;
     --primary-hover: #7dc0fc;
     --primary-active: #2f9bf3;
     --primary-dark: #7dc0fc;
-    --primary-soft: #0a2c4e;
+    --primary-soft: #12283d;
     --on-primary: #ffffff;
     --selected: #48a8fa;
 
     --success: #4ade80;
-    --success-bg: #10331f;
-    --success-border: #2a6b4b;
+    --success-bg: #10291c;
+    --success-border: #29603f;
     --warning: #fbbf24;
-    --warning-bg: #362910;
-    --warning-border: #6e531c;
-    --warning-bg-hover: #4a3814;
+    --warning-bg: #2c2210;
+    --warning-border: #5f4a17;
+    --warning-bg-hover: #3a2c12;
     --danger: #f87171;
-    --danger-bg: #3b1d28;
-    --danger-border: #783244;
+    --danger-bg: #301318;
+    --danger-border: #65303a;
     --info: #48a8fa;
-    --info-bg: #0a2c4e;
-    --info-border: #1f5c94;
+    --info-bg: #122639;
+    --info-border: #225680;
 
-    --disabled: #0d2b4a;
-    --disabled-fg: #9fb3cc;
-    --overlay: rgba(0, 8, 18, 0.78);
+    --disabled: #222a34;
+    --disabled-fg: #97a3b2;
+    --overlay: rgba(3, 6, 10, 0.78);
 
-    --header-from: #001226;
-    --header-to: #001c38;
+    --header-from: #0b0f14;
+    --header-to: #151b23;
 
     --btn-primary-bg: #1174e6;
     --btn-primary-bg-hover: #2f8ff0;
@@ -178,14 +178,14 @@
     --btn-primary-border: #2f8ff0;
     --btn-primary-fg: #ffffff;
 
-    --btn-neutral-bg: #00213f;
-    --btn-neutral-bg-hover: #0a2c4e;
-    --btn-neutral-border: #1a5289;
+    --btn-neutral-bg: #191f28;
+    --btn-neutral-bg-hover: #12283d;
+    --btn-neutral-border: #3d4a5c;
     --btn-neutral-fg: #48a8fa;
 
-    --btn-caution-bg: #362910;
-    --btn-caution-bg-hover: #4a3814;
-    --btn-caution-border: #6e531c;
+    --btn-caution-bg: #2c2210;
+    --btn-caution-bg-hover: #3a2c12;
+    --btn-caution-border: #5f4a17;
     --btn-caution-fg: #fbbf24;
 
     --btn-positive-bg: #09844c;

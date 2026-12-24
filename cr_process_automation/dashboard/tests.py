@@ -399,7 +399,7 @@ class SelectedRegionTests(SimpleTestCase):
 
     def setUp(self):
         self.factory = RequestFactory()
-        self.user = SimpleNamespace(id=9101, is_authenticated=True, role="Night-SPOC")
+        self.user = SimpleNamespace(id=9101, is_authenticated=True, role="Validator")
 
     def _request(self, method, data=None, content_type=None):
         request = self.factory.generic(
@@ -504,7 +504,7 @@ class RegionReadOnlyEnforcementTests(SimpleTestCase):
 
     def setUp(self):
         self.factory = RequestFactory()
-        self.user = SimpleNamespace(id=9201, is_authenticated=True, role="Night-SPOC")
+        self.user = SimpleNamespace(id=9201, is_authenticated=True, role="Validator")
 
     def test_region_cr_save_rejects_unselected_row(self):
         request = self.factory.post(
@@ -571,7 +571,7 @@ class RegionReadOnlyEnforcementTests(SimpleTestCase):
             content_type="application/json",
         )
         request.user = SimpleNamespace(
-            id=9202, is_authenticated=True, role="Night-SPOC"
+            id=9202, is_authenticated=True, role="Validator"
         )
         request.session = {}
         active_row = SimpleNamespace(
@@ -624,7 +624,7 @@ class RegionReadOnlyEnforcementTests(SimpleTestCase):
             content_type="application/json",
         )
         request.user = SimpleNamespace(
-            id=9203, is_authenticated=True, role="Night-SPOC"
+            id=9203, is_authenticated=True, role="Validator"
         )
         request.session = {}
         active_row = SimpleNamespace(
@@ -677,7 +677,7 @@ class RegionReadOnlyEnforcementTests(SimpleTestCase):
             content_type="application/json",
         )
         request.user = SimpleNamespace(
-            id=9204, is_authenticated=True, role="Night-SPOC"
+            id=9204, is_authenticated=True, role="Validator"
         )
         request.session = {}
         active_row = SimpleNamespace(pk=11, region="north", circle="DL")
@@ -968,7 +968,7 @@ class CrHistoryDownloadTests(SimpleTestCase):
         request = RequestFactory().get(
             "/download-cr-history/", {"date": "2026-12-08"}
         )
-        request.user = SimpleNamespace(is_authenticated=True, username="tester", role="Night-SPOC")
+        request.user = SimpleNamespace(is_authenticated=True, username="tester", role="Validator")
         request.session = {"selected_regions": ["north"]}
 
         with patch.object(
@@ -1019,7 +1019,7 @@ class CrHistoryDownloadTests(SimpleTestCase):
         request = RequestFactory().get(
             "/download-cr-history/", {"range": "3m"}
         )
-        request.user = SimpleNamespace(is_authenticated=True, username="tester", role="Night-SPOC")
+        request.user = SimpleNamespace(is_authenticated=True, username="tester", role="Validator")
         request.session = {"selected_regions": ["north"]}
 
         with patch.object(
@@ -1702,7 +1702,7 @@ class NiamExcelFormattingTests(SimpleTestCase):
         request = RequestFactory().get(
             "/download-niam-template/", {"date": "2026-12-01"}
         )
-        request.user = SimpleNamespace(is_authenticated=True, username="tester", role="Night-SPOC")
+        request.user = SimpleNamespace(is_authenticated=True, username="tester", role="Validator")
         row = NIAMTicketGenerationTable(sno=1, request_type="NIAM")
 
         with patch("dashboard.views._niam_period_query", return_value=[row]):

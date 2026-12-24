@@ -50,7 +50,7 @@ NAV_SECTIONS = (
     {
         "key": "validator_tasks",
         "label": "Validator Tasks",
-        "description": "Plan nightly CR work, dates and regions before execution.",
+        "description": "Plan nightly CR work and review CR data before execution.",
         "min_role": ROLE_VALIDATOR,
         "entries": [
             {
@@ -59,65 +59,6 @@ NAV_SECTIONS = (
                 "url_name": "cr_planning",
                 "icon": "planning",
                 "description": "Pick the night date and regions, then run the planning tasks.",
-            },
-        ],
-    },
-    {
-        "key": "team_management",
-        "label": "Team Management",
-        "description": "Track who is available today and review team availability trends.",
-        "min_role": ROLE_VALIDATOR,
-        "entries": [
-            {
-                "key": "team_availability",
-                "label": "Team Availability",
-                "url_name": "team_availability",
-                "icon": "team",
-                "description": "Mark each team member Available, Absent, Buffer or Training for the day.",
-            },
-            {
-                "key": "team_availability_analysis",
-                "label": "Team Availability Analysis",
-                "url_name": "team_availability_analysis",
-                "icon": "chart",
-                "description": "Review availability trends for the day, month, 3, 6 and 12 months.",
-            },
-        ],
-    },
-    {
-        "key": "mail",
-        "label": "Mail",
-        "description": "Draft and queue Outlook mail and maintain the To/Cc recipient directory.",
-        "min_role": ROLE_VALIDATOR,
-        "entries": [
-            {
-                "key": "mail_center",
-                "label": "Mail Center",
-                "url_name": "mail_center",
-                "icon": "mail",
-                "description": "Compose draft, send or reply mails through the Outlook bridge queue.",
-            },
-            {
-                "key": "mail_id_database",
-                "label": "Mail ID Database",
-                "url_name": "mail_id_database",
-                "icon": "database",
-                "description": "Maintain To/Cc recipient mail ids per domain, circle and NOC.",
-            },
-        ],
-    },
-    {
-        "key": "night_spoc_tasks",
-        "label": "Night-SPOC Tasks",
-        "description": "Coordinate the night shift, monitor CR status and prepare NIAM work.",
-        "min_role": ROLE_NIGHT_SPOC,
-        "entries": [
-            {
-                "key": "night_spoc",
-                "label": "Night-SPOC Dashboard",
-                "url_name": "night_spoc",
-                "icon": "moon",
-                "description": "Coordination view for the night shift.",
             },
             {
                 "key": "cr_wise_status",
@@ -157,38 +98,64 @@ NAV_SECTIONS = (
         ],
     },
     {
-        "key": "executor_tasks",
-        "label": "Executor Tasks",
-        "description": "Work assigned CR and ticket tasks during the shift.",
-        "min_role": ROLE_EXECUTOR,
+        "key": "team_management",
+        "label": "Team Management",
+        "description": "Track who is available today and review team availability trends.",
+        "min_role": ROLE_VALIDATOR,
         "entries": [
             {
-                "key": "night_execution",
-                "label": "Night Execution",
-                "url_name": "night_execution",
-                "icon": "execution",
-                "description": "Work the CRs assigned to you during the night shift.",
+                "key": "team_availability",
+                "label": "Team Availability",
+                "url_name": "team_availability",
+                "icon": "team",
+                "description": "Mark each team member Available, Absent, Buffer or Training for the day.",
             },
             {
-                "key": "cr_execution",
-                "label": "CR Execution",
-                "url_name": "cr_execution",
-                "icon": "execution",
-                "description": "Run and track CR execution tasks.",
+                "key": "team_availability_analysis",
+                "label": "Team Availability Analysis",
+                "url_name": "team_availability_analysis",
+                "icon": "chart",
+                "description": "Review availability trends for the day, month, 3, 6 and 12 months.",
+            },
+        ],
+    },
+    {
+        "key": "mail",
+        "label": "Mail",
+        "description": "Maintain the To/Cc recipient directory used by the mail APIs.",
+        "min_role": ROLE_VALIDATOR,
+        "entries": [
+            {
+                # API-only: the Mail Center page was removed from the UI; the
+                # mail job APIs stay available to backend callers.
+                "key": "mail_center",
+                "label": "Mail Center",
+                "url_name": None,
+                "icon": "mail",
+                "description": "Mail job APIs for backend integrations (no page).",
+                "api_only": True,
             },
             {
-                "key": "itsm_tasks",
-                "label": "ITSM Tasks",
-                "url_name": "itsm_tasks",
-                "icon": "itsm",
-                "description": "Track ITSM tasks and follow-ups.",
+                "key": "mail_id_database",
+                "label": "Mail ID Database",
+                "url_name": "mail_id_database",
+                "icon": "database",
+                "description": "Maintain To/Cc recipient mail ids per domain, circle and NOC.",
             },
+        ],
+    },
+    {
+        "key": "night_spoc_tasks",
+        "label": "Night-SPOC Tasks",
+        "description": "Coordinate the night shift.",
+        "min_role": ROLE_NIGHT_SPOC,
+        "entries": [
             {
-                "key": "niam_ticket_status",
-                "label": "NIAM Ticket Status",
-                "url_name": "niam_ticket_status",
-                "icon": "ticket",
-                "description": "Check the status of raised NIAM tickets.",
+                "key": "night_spoc",
+                "label": "Night-SPOC Dashboard",
+                "url_name": "night_spoc",
+                "icon": "moon",
+                "description": "Coordination view for the night shift.",
             },
         ],
     },
@@ -232,6 +199,42 @@ NAV_SECTIONS = (
                 "url_name": "automation_cr_analysis",
                 "icon": "chart",
                 "description": "Analyse automation coverage and CR outcomes.",
+            },
+        ],
+    },
+    {
+        "key": "executor_tasks",
+        "label": "Executor Tasks",
+        "description": "Work assigned CR and ticket tasks during the shift.",
+        "min_role": ROLE_EXECUTOR,
+        "entries": [
+            {
+                "key": "night_execution",
+                "label": "Night Execution",
+                "url_name": "night_execution",
+                "icon": "execution",
+                "description": "Work the CRs assigned to you during the night shift.",
+            },
+            {
+                "key": "cr_execution",
+                "label": "CR Execution",
+                "url_name": "cr_execution",
+                "icon": "execution",
+                "description": "Run and track CR execution tasks.",
+            },
+            {
+                "key": "itsm_tasks",
+                "label": "ITSM Tasks",
+                "url_name": "itsm_tasks",
+                "icon": "itsm",
+                "description": "Track ITSM tasks and follow-ups.",
+            },
+            {
+                "key": "niam_ticket_status",
+                "label": "NIAM Ticket Status",
+                "url_name": "niam_ticket_status",
+                "icon": "ticket",
+                "description": "Check the status of raised NIAM tickets.",
             },
         ],
     },
@@ -343,13 +346,16 @@ def allowed_module_keys(user) -> set:
 
 
 def modules_for_user(user) -> list:
-    """Flat list of allowed entry dicts, in registry order (backwards compatible)."""
+    """Flat list of allowed entry dicts, in registry order (backwards compatible).
+
+    ``api_only`` entries (no page) are excluded from navigable lists.
+    """
     allowed = allowed_module_keys(user)
     return [
         ENTRY_BY_KEY[entry["key"]]
         for section in NAV_SECTIONS
         for entry in section["entries"]
-        if entry["key"] in allowed
+        if entry["key"] in allowed and not entry.get("api_only", False)
     ]
 
 
@@ -363,15 +369,24 @@ def menu_items_for_user(user) -> list:
 
 
 def nav_sections_for_user(user) -> list:
-    """Sections containing only entries *user* may open, omitting empty sections."""
+    """Sections containing only entries *user* may open, omitting empty sections.
+
+    Sections are emitted in priority order (Admin > Validator > Night-SPOC >
+    Executor > Miscellaneous as laid out in ``NAV_SECTIONS``) and each entry is
+    rendered exactly once: if the same page were listed under several roles,
+    the first (highest-priority) section wins.
+    """
     allowed = allowed_module_keys(user)
+    seen: set = set()
     sections = []
     for section in NAV_SECTIONS:
-        entries = [
-            ENTRY_BY_KEY[entry["key"]]
-            for entry in section["entries"]
-            if entry["key"] in allowed
-        ]
+        entries = []
+        for entry in section["entries"]:
+            key = entry["key"]
+            if key not in allowed or entry.get("api_only", False) or key in seen:
+                continue
+            seen.add(key)
+            entries.append(ENTRY_BY_KEY[key])
         if entries:
             item = dict(section)
             item["entries"] = entries
