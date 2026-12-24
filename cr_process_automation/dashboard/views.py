@@ -614,20 +614,20 @@ def cr_planning_view(request):
     return render(request, "dashboard/home.html", _common_context(request))
 
 
-# People shown on the Contact Us page. Phone numbers are placeholders until
-# the real ones are supplied.
+# People shown on the Contact Us page. Only email is published today; add a
+# "phone" value here when a real number should be displayed.
 CONTACT_PEOPLE = (
     {
         "name": "Enjoy Maity",
         "initials": "EM",
         "email": "enjoy.maity@ericsson.com",
-        "phone": "+91 XXXXX XXXXX",
+        "focus": "Automation lead - access, task failures, change requests",
     },
     {
         "name": "Karan Loomba",
         "initials": "KL",
         "email": "karan.k.loomba@ericsson.com",
-        "phone": "+91 XXXXX XXXXX",
+        "focus": "Tool support - login, data and NIAM issues",
     },
 )
 

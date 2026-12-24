@@ -1,10 +1,54 @@
 {% extends 'dashboard/base_module.html' %}
 {% block module_content %}
+<style>
+.contact-page .contact-focus {
+    margin: 2px 0 0;
+    color: var(--muted);
+    font-size: 12.5px;
+}
+.contact-page .contact-guidance {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 14px;
+    margin-top: 18px;
+}
+.contact-page .contact-guidance-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+}
+.contact-page .contact-guidance-card h3 {
+    margin: 0 0 8px;
+    font-size: 15px;
+}
+.contact-page .contact-guidance-card ul {
+    margin: 0;
+    padding-left: 18px;
+    color: var(--text-secondary);
+    font-size: 13px;
+    line-height: 1.6;
+}
+.contact-page .contact-guidance-card code {
+    font-family: var(--font-data);
+    font-size: 12px;
+    background: var(--surface-3);
+    border-radius: 4px;
+    padding: 1px 5px;
+}
+</style>
+
 <div class="contact-page">
     <div class="page-head compact-page-head">
         <h2 class="module-page-title compact-module-title">Contact Us</h2>
         <p class="contact-intro">
             Reach the PS-CORE automation team for access, issues or change requests.
+        </p>
+        <p class="contact-intro">
+            This tool automates the nightly CR process: planning, hygiene checks, plan downloads,
+            MOP approvals, NIAM ticketing and team availability. If something fails, looks wrong or
+            needs a new capability, write to us - include the details below so we can act without
+            going back and forth.
         </p>
     </div>
 
@@ -14,19 +58,66 @@
             <div class="contact-avatar" aria-hidden="true">{{ person.initials }}</div>
             <div class="contact-person-body">
                 <h3 class="contact-name">{{ person.name }}</h3>
+                {% if person.focus %}<p class="contact-focus">{{ person.focus }}</p>{% endif %}
                 <dl class="contact-details">
                     <div class="contact-detail">
                         <dt>Email</dt>
                         <dd><a href="mailto:{{ person.email }}">{{ person.email }}</a></dd>
                     </div>
+                    {% if person.phone %}
                     <div class="contact-detail">
                         <dt>Phone</dt>
                         <dd>{{ person.phone }}</dd>
                     </div>
+                    {% endif %}
                 </dl>
             </div>
         </article>
         {% endfor %}
+    </div>
+
+    <div class="contact-guidance">
+        <section class="contact-guidance-card">
+            <h3>What to include in a request</h3>
+            <ul>
+                <li>The task name and the night date (e.g. <code>CR Hygiene Checks</code>, 24-Dec-2026).</li>
+                <li>The regions you selected.</li>
+                <li>The exact error text from the <strong>Task Log Events</strong> panel - copy the line starting with your username.</li>
+                <li>A screenshot of the page if the problem is visual.</li>
+            </ul>
+        </section>
+        <section class="contact-guidance-card">
+            <h3>Before you write</h3>
+            <ul>
+                <li>Try the troubleshooting table in <code>docs/TEAM_HANDOVER.md</code> - most region-lock and download issues are explained there.</li>
+                <li>A region checkbox that is greyed out is locked by another user; it frees up after about two minutes or when they close the page.</li>
+                <li>After a deployment, restart the browser tab before reporting a stale page.</li>
+            </ul>
+        </section>
+        <section class="contact-guidance-card">
+            <h3>Access &amp; accounts</h3>
+            <ul>
+                <li>New account or role change: ask your manager to raise it with the PS-CORE team; roles are Admin, Validator, Night-SPOC and Executor.</li>
+                <li>Forgot your password: use <strong>Change Password</strong> from the sidebar if you are signed in.</li>
+                <li>NIAM login problems: update your OLM ID and password on the <strong>NIAM Credentials</strong> page first.</li>
+            </ul>
+        </section>
+        <section class="contact-guidance-card">
+            <h3>What happens next</h3>
+            <ul>
+                <li>We triage your mail, reproduce the issue with the details you sent, and reply with a fix, a workaround or a question.</li>
+                <li>Code fixes are deployed by the PS-CORE team - after a deployment, restart the server and hard-refresh the browser tab (<code>Ctrl+F5</code>).</li>
+                <li>Nothing is changed in your data without telling you: the reply names what was fixed and how to verify it.</li>
+            </ul>
+        </section>
+        <section class="contact-guidance-card">
+            <h3>During the night shift</h3>
+            <ul>
+                <li>Check the <strong>Night-SPOC Dashboard</strong> first - it shows what is running right now.</li>
+                <li>A running task cannot be started twice; wait for its status badge to change before retrying.</li>
+                <li>If a task fails, copy the failure lines plus the run key (shown in the Task Log Events panel) into your mail.</li>
+            </ul>
+        </section>
     </div>
 </div>
 {% endblock %}
