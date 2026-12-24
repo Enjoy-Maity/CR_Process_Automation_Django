@@ -6,7 +6,10 @@ One ordered registry (``NAV_SECTIONS``) drives every surface:
   (Admin is a superset of all lower roles);
 * unknown or blank roles are treated as Executor;
 * ``staff_only`` entries additionally require ``user.is_staff`` (``is_superuser``
-  does not bypass the hierarchy).
+  does not bypass the hierarchy);
+* sections are displayed in priority order (independent of ``min_role``):
+  Admin > Validator > Team Management > Night-SPOC > Mail > Executor >
+  Analytics > Miscellaneous.
 
 Adding or removing a page for a role is a one-row change in ``NAV_SECTIONS``.
 """
@@ -120,6 +123,21 @@ NAV_SECTIONS = (
         ],
     },
     {
+        "key": "night_spoc_tasks",
+        "label": "Night-SPOC Tasks",
+        "description": "Coordinate the night shift.",
+        "min_role": ROLE_NIGHT_SPOC,
+        "entries": [
+            {
+                "key": "night_spoc",
+                "label": "Night-SPOC Dashboard",
+                "url_name": "night_spoc",
+                "icon": "moon",
+                "description": "Coordination view for the night shift.",
+            },
+        ],
+    },
+    {
         "key": "mail",
         "label": "Mail",
         "description": "Maintain the To/Cc recipient directory used by the mail APIs.",
@@ -145,64 +163,6 @@ NAV_SECTIONS = (
         ],
     },
     {
-        "key": "night_spoc_tasks",
-        "label": "Night-SPOC Tasks",
-        "description": "Coordinate the night shift.",
-        "min_role": ROLE_NIGHT_SPOC,
-        "entries": [
-            {
-                "key": "night_spoc",
-                "label": "Night-SPOC Dashboard",
-                "url_name": "night_spoc",
-                "icon": "moon",
-                "description": "Coordination view for the night shift.",
-            },
-        ],
-    },
-    {
-        "key": "analytics",
-        "label": "Analytics",
-        "description": "Explore vendor, success rate, team and automation analytics.",
-        "min_role": ROLE_NIGHT_SPOC,
-        "entries": [
-            {
-                "key": "dashboard",
-                "label": "Analytics Workspace",
-                "url_name": "dashboard",
-                "icon": "dashboard",
-                "description": "Open the analytics workspace and its analysis modules.",
-            },
-            {
-                "key": "vendor_wise_analysis",
-                "label": "Vendor Wise Analysis",
-                "url_name": "vendor_wise_analysis",
-                "icon": "chart",
-                "description": "Review vendor-wise CR distribution and trends.",
-            },
-            {
-                "key": "cr_success_rate_analysis",
-                "label": "CR Success Rate",
-                "url_name": "cr_success_rate_analysis",
-                "icon": "chart",
-                "description": "Review Successful, Cancelled and Rollback CR outcomes.",
-            },
-            {
-                "key": "team_performance_analysis",
-                "label": "Team Performance",
-                "url_name": "team_performance_analysis",
-                "icon": "team",
-                "description": "Compare team and engineer execution performance.",
-            },
-            {
-                "key": "automation_cr_analysis",
-                "label": "Automation CR Analysis",
-                "url_name": "automation_cr_analysis",
-                "icon": "chart",
-                "description": "Analyse automation coverage and CR outcomes.",
-            },
-        ],
-    },
-    {
         "key": "executor_tasks",
         "label": "Executor Tasks",
         "description": "Work assigned CR and ticket tasks during the shift.",
@@ -212,7 +172,7 @@ NAV_SECTIONS = (
                 "key": "night_execution",
                 "label": "Night Execution",
                 "url_name": "night_execution",
-                "icon": "execution",
+                "icon": "play",
                 "description": "Work the CRs assigned to you during the night shift.",
             },
             {
@@ -239,6 +199,49 @@ NAV_SECTIONS = (
         ],
     },
     {
+        "key": "analytics",
+        "label": "Analytics",
+        "description": "Explore vendor, success rate, team and automation analytics.",
+        "min_role": ROLE_NIGHT_SPOC,
+        "entries": [
+            {
+                "key": "dashboard",
+                "label": "Analytics Workspace",
+                "url_name": "dashboard",
+                "icon": "dashboard",
+                "description": "Open the analytics workspace and its analysis modules.",
+            },
+            {
+                "key": "vendor_wise_analysis",
+                "label": "Vendor Wise Analysis",
+                "url_name": "vendor_wise_analysis",
+                "icon": "vendor",
+                "description": "Review vendor-wise CR distribution and trends.",
+            },
+            {
+                "key": "cr_success_rate_analysis",
+                "label": "CR Success Rate",
+                "url_name": "cr_success_rate_analysis",
+                "icon": "target",
+                "description": "Review Successful, Cancelled and Rollback CR outcomes.",
+            },
+            {
+                "key": "team_performance_analysis",
+                "label": "Team Performance",
+                "url_name": "team_performance_analysis",
+                "icon": "gauge",
+                "description": "Compare team and engineer execution performance.",
+            },
+            {
+                "key": "automation_cr_analysis",
+                "label": "Automation CR Analysis",
+                "url_name": "automation_cr_analysis",
+                "icon": "robot",
+                "description": "Analyse automation coverage and CR outcomes.",
+            },
+        ],
+    },
+    {
         "key": "miscellaneous",
         "label": "Miscellaneous",
         "description": "Account settings and support contacts.",
@@ -256,7 +259,7 @@ NAV_SECTIONS = (
                 "key": "contact_us",
                 "label": "Contact Us",
                 "url_name": "contact_us",
-                "icon": "mail",
+                "icon": "support",
                 "description": "Reach the PS-CORE automation team.",
             },
         ],
@@ -371,8 +374,9 @@ def menu_items_for_user(user) -> list:
 def nav_sections_for_user(user) -> list:
     """Sections containing only entries *user* may open, omitting empty sections.
 
-    Sections are emitted in priority order (Admin > Validator > Night-SPOC >
-    Executor > Miscellaneous as laid out in ``NAV_SECTIONS``) and each entry is
+    Sections are emitted in priority order (Admin > Validator > Team Management >
+    Night-SPOC > Mail > Executor > Analytics > Miscellaneous as laid out in
+    ``NAV_SECTIONS``) and each entry is
     rendered exactly once: if the same page were listed under several roles,
     the first (highest-priority) section wins.
     """
