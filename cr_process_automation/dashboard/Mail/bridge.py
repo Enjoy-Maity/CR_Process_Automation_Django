@@ -27,6 +27,19 @@ def _bridge_root() -> Path:
     return Path(settings.BASE_DIR).parent / "outlook_bridge"
 
 
+# What the client actually needs - developer-only files (README, host manifest
+# template, generated launcher) are left out of the download package.
+PACKAGE_ALLOWLIST = (
+    "CLIENT_GUIDE.md",
+    "extension",
+    "native_host/native_host.py",
+    "native_host/install.ps1",
+    "native_host/uninstall.ps1",
+    "native_host/Install-OutlookBridge.cmd",
+    "native_host/Uninstall-OutlookBridge.cmd",
+)
+
+
 def _collect_files(root: Path) -> list:
     if not root.exists():
         return []
@@ -37,9 +50,21 @@ def _collect_files(root: Path) -> list:
     )
 
 
-def _zip_response(base: Path, subdir: str | None, filename: str) -> HttpResponse:
-    root = base / subdir if subdir else base
-    files = _collect_files(root)
+def _collect_package_files(base: Path) -> list:
+    """Allowlisted files for the client package (whole dirs expanded)."""
+    files = []
+    for item in PACKAGE_ALLOWLIST:
+        target = base / item
+        if target.is_file():
+            files.append(target)
+        elif target.is_dir():
+            files.extend(_collect_files(target))
+    return sorted(files)
+
+
+def _zip_response(
+    base: Path, files: list, filename: str
+) -> HttpResponse:
     if not files:
         return JsonResponse(
             {"error": "The client bridge files are not available on this server."},
@@ -67,7 +92,7 @@ def client_bridge_downloads(request):
             },
             "package": {
                 "url": reverse("client_bridge_package_zip"),
-                "available": bool(_collect_files(base)),
+                "available": bool(_collect_package_files(base)),
             },
             "helper_health_url": HELPER_HEALTH_URL,
             "loopback_only": True,
@@ -79,11 +104,17 @@ def client_bridge_downloads(request):
 @access.module_access_json("mail_id_database")
 def client_bridge_extension_zip(request):
     """The browser extension alone (load unpacked in Chrome/Edge)."""
-    return _zip_response(_bridge_root(), "extension", "outlook-bridge-extension.zip")
+    base = _bridge_root()
+    return _zip_response(
+        base, _collect_files(base / "extension"), "outlook-bridge-extension.zip"
+    )
 
 
 @login_required(login_url="login")
 @access.module_access_json("mail_id_database")
 def client_bridge_package_zip(request):
-    """Extension + native host + background helper + README/installer."""
-    return _zip_response(_bridge_root(), None, "outlook-bridge-client.zip")
+    """Extension, native host + installers and the client setup guide."""
+    base = _bridge_root()
+    return _zip_response(
+        base, _collect_package_files(base), "outlook-bridge-client.zip"
+    )

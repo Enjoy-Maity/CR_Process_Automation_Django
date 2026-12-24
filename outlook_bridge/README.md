@@ -13,8 +13,9 @@ is **not** imported by the Django server.
 
 | Path | Purpose |
 | --- | --- |
+| `CLIENT_GUIDE.md` | Plain-language setup guide for non-technical users (shipped in the client download). |
 | `extension/` | Chrome/Edge MV3 extension (`manifest.json`, `background.js`, `content_bridge.js`, `icons/`). Name/description updated for CR Process Automation; pinned `key` unchanged. |
-| `native_host/` | `native_host.py` (all Outlook COM logic), `install.ps1` / `uninstall.ps1`, host manifest template `com.example.outlook_draft_helper.json`, and a portable `run_host.bat`. |
+| `native_host/` | `native_host.py` (all Outlook COM logic), `install.ps1` / `uninstall.ps1` (plus double-clickable `Install-OutlookBridge.cmd` / `Uninstall-OutlookBridge.cmd`), host manifest template `com.example.outlook_draft_helper.json`, and a portable `run_host.bat`. |
 | `local_helper/` | `helper.py`: loopback HTTP service on `127.0.0.1:8765` reusing `../native_host/native_host.py`. |
 
 ## Architecture and routing rules

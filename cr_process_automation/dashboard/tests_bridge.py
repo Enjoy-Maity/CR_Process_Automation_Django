@@ -69,8 +69,16 @@ class ClientBridgeDownloadTests(TestCase):
         names = self._zip_names(resp)
         self.assertIn("native_host/native_host.py", names)
         self.assertIn("native_host/install.ps1", names)
-        self.assertIn("local_helper/helper.py", names)
-        self.assertIn("README.md", names)
+        self.assertIn("native_host/Install-OutlookBridge.cmd", names)
+        self.assertIn("CLIENT_GUIDE.md", names)
+        self.assertIn("extension/manifest.json", names)
+        # Developer-only files are pruned from the client package.
+        self.assertNotIn("README.md", names)
+        self.assertNotIn("native_host/run_host.bat", names)
+        self.assertNotIn(
+            "native_host/com.example.outlook_draft_helper.json", names
+        )
+        self.assertFalse(any("__pycache__" in name for name in names))
 
     def test_extension_zip_forbidden_for_executor(self):
         resp = self.executor_client.get(reverse("client_bridge_extension_zip"))
