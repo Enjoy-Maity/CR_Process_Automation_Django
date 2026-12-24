@@ -1,4 +1,4 @@
-{% extends 'dashboard/base_module.html' %}
+﻿{% extends 'dashboard/base_module.html' %}
 {% block module_content %}
 <style>
 .mdb-page {
@@ -81,8 +81,7 @@
     <section class="mdb-card mdb-bridge-card"
              data-client-bridge
              data-extension-url="{% url 'client_bridge_extension_zip' %}"
-             data-package-url="{% url 'client_bridge_package_zip' %}"
-             data-status-url="{% url 'client_bridge_downloads' %}">
+             data-package-url="{% url 'client_bridge_package_zip' %}">
         <div class="mdb-toolbar" style="margin-bottom: 6px;">
             <h3 style="margin: 0; font-size: 15px;">Outlook mail bridge</h3>
             <button type="button" class="mdb-btn" data-bridge-recheck>Re-check</button>

@@ -101,8 +101,9 @@ class ClientBridgeDownloadTests(TestCase):
         resp = self.validator_client.get(reverse("mail_id_database"))
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'id="mdb-form"')
-        self.assertNotContains(resp, "data-client-bridge")
+        # The page-level bridge card is gone; the header control remains.
         self.assertNotContains(resp, "mdb-bridge-card")
+        self.assertNotContains(resp, "data-bridge-downloads href")
 
     def test_mail_bridge_page_available_to_every_role(self):
         for role, client in (

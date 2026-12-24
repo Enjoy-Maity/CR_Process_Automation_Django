@@ -142,6 +142,7 @@
   }
 
   let detectionPromise = null;
+  let detectionGeneration = 0;
 
   function detectOnce() {
     // Header and page containers may refresh together: share one detection.
@@ -156,12 +157,15 @@
   }
 
   function updateDots(status) {
-    const state =
-      status.extension && status.helper
-        ? "bridge-ok"
-        : status.extension || status.helper
+    // On non-loopback origins the extension cannot be detected at all, so it
+    // must not turn the dot amber - only the helper state is known there.
+    const state = status.helper
+      ? isLoopback && !status.extension
         ? "bridge-warn"
-        : "bridge-missing";
+        : "bridge-ok"
+      : status.extension
+      ? "bridge-warn"
+      : "bridge-missing";
     document.querySelectorAll("[data-bridge-dot]").forEach((dot) => {
       dot.classList.remove("bridge-ok", "bridge-warn", "bridge-missing");
       dot.classList.add(state);
@@ -177,15 +181,18 @@
   }
 
   async function refresh(container) {
-    const containers = container
-      ? [container]
-      : Array.from(document.querySelectorAll("[data-client-bridge]"));
+    const generation = ++detectionGeneration;
+    const containers = Array.from(
+      document.querySelectorAll("[data-client-bridge]")
+    );
+    if (container && !containers.includes(container)) containers.push(container);
     if (!containers.length) return;
     containers.forEach((item) => {
       const out = item.querySelector("[data-bridge-status]") || item;
       out.textContent = "Checking the Outlook bridge...";
     });
     const status = await detectOnce();
+    if (generation !== detectionGeneration) return; // a newer refresh won
     updateDots(status);
     containers.forEach((item) => render(item, status, {}));
   }
