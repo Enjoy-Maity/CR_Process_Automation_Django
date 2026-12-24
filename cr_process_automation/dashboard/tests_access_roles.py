@@ -1,4 +1,4 @@
-﻿"""Tests for the linear role hierarchy, navigation registry and access gates."""
+"""Tests for the linear role hierarchy, navigation registry and access gates."""
 
 import copy
 import json
@@ -51,6 +51,7 @@ EXPECTED_MIN_ROLE_BY_KEY = {
     "automation_cr_analysis": "Night-SPOC",
     "change_password": "Executor",
     "contact_us": "Executor",
+    "mail_bridge": "Executor",
 }
 
 # Module key -> canonical page path (all routes without path parameters).
@@ -73,6 +74,7 @@ GATED_PAGE_PATHS = {
     "niam_credentials": "/niam-credentials/",
     "change_password": "/change-password/",
     "contact_us": "/contact-us/",
+    "mail_bridge": "/mail-bridge/",
 }
 
 # (label, http_method, path, min_role, staff_required)
@@ -222,7 +224,7 @@ class RoleHierarchyTests(SimpleTestCase):
 
 class RegistryValidationTests(SimpleTestCase):
     def test_hardcoded_min_roles_match_registry_for_all_19_entries(self):
-        self.assertEqual(len(EXPECTED_MIN_ROLE_BY_KEY), 24)
+        self.assertEqual(len(EXPECTED_MIN_ROLE_BY_KEY), 25)
         self.assertEqual(
             set(EXPECTED_MIN_ROLE_BY_KEY), set(access.ENTRY_BY_KEY)
         )
@@ -379,7 +381,7 @@ class NavSectionsTests(SimpleTestCase):
         by_label = {s["label"]: s for s in sections}
         self.assertNotIn("Administration", by_label)
         misc_keys = {e["key"] for e in by_label["Miscellaneous"]["entries"]}
-        self.assertEqual(misc_keys, {"contact_us"})
+        self.assertEqual(misc_keys, {"mail_bridge", "contact_us"})
         self.assertNotIn("change_password", misc_keys)
 
     def test_every_registry_url_name_resolves(self):
@@ -497,7 +499,7 @@ class PageUrlAccessTests(SimpleTestCase):
             return resolve(path).func(request)
 
     def test_registry_paths_match_reverse(self):
-        self.assertEqual(len(GATED_PAGE_PATHS), 18)
+        self.assertEqual(len(GATED_PAGE_PATHS), 19)
         for key, path in GATED_PAGE_PATHS.items():
             with self.subTest(key=key):
                 url_name = access.ENTRY_BY_KEY[key]["url_name"]

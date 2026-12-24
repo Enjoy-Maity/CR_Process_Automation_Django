@@ -3970,4 +3970,137 @@ textarea:focus-visible,
 
 .sidebar-rail-tooltip.is-visible {
     opacity: 1;
+
+
+.header-bridge-toggle {
+    position: relative;
+    cursor: pointer;
+}
+
+.header-bridge-toggle .bridge-dot {
+    position: absolute;
+    right: 3px;
+    bottom: 3px;
+    width: 12px;
+    height: 12px;
+    box-sizing: border-box;
+    border-radius: 50%;
+    border: 2px solid #003f78;
+    background: #94a3b8;
+    pointer-events: none;
+}
+
+.header-bridge-toggle .bridge-dot.bridge-ok,
+.header-bridge-toggle.bridge-ok .bridge-dot {
+    background: #22c55e;
+}
+
+.header-bridge-toggle .bridge-dot.bridge-warn,
+.header-bridge-toggle.bridge-warn .bridge-dot {
+    background: #f59e0b;
+}
+
+.header-bridge-toggle .bridge-dot.bridge-missing,
+.header-bridge-toggle.bridge-missing .bridge-dot {
+    background: #ef4444;
+}
+
+.header-bridge-panel {
+    position: fixed;
+    top: 68px;
+    right: 20px;
+    min-width: 320px;
+    max-width: min(400px, calc(100vw - 32px));
+    padding: 14px 16px;
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
+    z-index: var(--z-tooltip);
+    font-size: 13px;
+}
+
+.header-bridge-panel[hidden],
+.header-bridge-panel [hidden] {
+    display: none !important;
+}
+
+.header-bridge-panel .header-bridge-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.header-bridge-panel .header-bridge-head strong {
+    font-size: 14px;
+}
+
+.header-bridge-panel .header-bridge-recheck {
+    min-height: 30px;
+    padding: 4px 10px;
+    font-size: 12px;
+}
+
+.header-bridge-panel .bridge-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 5px 0;
+    font-size: 13px;
+}
+
+.header-bridge-panel .bridge-row .bridge-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    flex: 0 0 auto;
+    background: var(--muted);
+}
+
+.header-bridge-panel .bridge-row.bridge-ok .bridge-dot { background: var(--success); }
+.header-bridge-panel .bridge-row.bridge-missing .bridge-dot { background: var(--danger); }
+
+.header-bridge-panel .bridge-label {
+    font-weight: 700;
+    min-width: 140px;
+}
+
+.header-bridge-panel .bridge-detail {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.header-bridge-panel .header-bridge-downloads {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.header-bridge-panel .header-bridge-downloads .btn {
+    width: 100%;
+    min-height: 34px;
+    padding: 7px 10px;
+    font-size: 12.5px;
+    white-space: normal;
+}
+
+.header-bridge-panel .header-bridge-hint {
+    margin: 10px 0 0;
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.45;
+}
+
+@media (max-width: 640px) {
+    .header-bridge-panel {
+        left: 12px;
+        right: 12px;
+        min-width: 0;
+        max-width: none;
+    }
 }

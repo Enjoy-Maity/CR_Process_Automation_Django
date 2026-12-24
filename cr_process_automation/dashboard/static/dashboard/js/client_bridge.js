@@ -141,22 +141,96 @@
     }
   }
 
+  let detectionPromise = null;
+  let detectionGeneration = 0;
+
+  function detectOnce() {
+    // Header and page containers may refresh together: share one detection.
+    if (!detectionPromise) {
+      detectionPromise = Promise.all([detectExtension(), detectHelper()])
+        .then(([extension, helper]) => ({ extension, helper }))
+        .finally(() => {
+          detectionPromise = null;
+        });
+    }
+    return detectionPromise;
+  }
+
+  function updateDots(status) {
+    // On non-loopback origins the extension cannot be detected at all, so it
+    // must not turn the dot amber - only the helper state is known there.
+    const state = status.helper
+      ? isLoopback && !status.extension
+        ? "bridge-warn"
+        : "bridge-ok"
+      : status.extension
+      ? "bridge-warn"
+      : "bridge-missing";
+    document.querySelectorAll("[data-bridge-dot]").forEach((dot) => {
+      dot.classList.remove("bridge-ok", "bridge-warn", "bridge-missing");
+      dot.classList.add(state);
+      dot.setAttribute(
+        "title",
+        state === "bridge-ok"
+          ? "Outlook bridge ready"
+          : state === "bridge-warn"
+          ? "Outlook bridge partially available"
+          : "Outlook bridge not available"
+      );
+    });
+  }
+
   async function refresh(container) {
-    const out = container.querySelector("[data-bridge-status]") || container;
-    out.textContent = "Checking the Outlook bridge...";
-    const [extension, helper] = await Promise.all([
-      detectExtension(),
-      detectHelper(),
-    ]);
-    render(container, { extension, helper }, {});
+    const generation = ++detectionGeneration;
+    const containers = Array.from(
+      document.querySelectorAll("[data-client-bridge]")
+    );
+    if (container && !containers.includes(container)) containers.push(container);
+    if (!containers.length) return;
+    containers.forEach((item) => {
+      const out = item.querySelector("[data-bridge-status]") || item;
+      out.textContent = "Checking the Outlook bridge...";
+    });
+    const status = await detectOnce();
+    if (generation !== detectionGeneration) return; // a newer refresh won
+    updateDots(status);
+    containers.forEach((item) => render(item, status, {}));
+  }
+
+  function wireHeaderPanel() {
+    const toggle = document.getElementById("header-bridge-toggle");
+    const panel = document.getElementById("header-bridge-panel");
+    if (!toggle || !panel) return;
+
+    const close = (restoreFocus) => {
+      panel.hidden = true;
+      toggle.setAttribute("aria-expanded", "false");
+      if (restoreFocus) toggle.focus();
+    };
+
+    toggle.addEventListener("click", () => {
+      const opening = panel.hidden;
+      panel.hidden = !opening;
+      toggle.setAttribute("aria-expanded", opening ? "true" : "false");
+      if (opening) refresh(panel.querySelector("[data-client-bridge]") || panel);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !panel.hidden) close(true);
+    });
+    document.addEventListener("click", (event) => {
+      if (panel.hidden) return;
+      if (panel.contains(event.target) || toggle.contains(event.target)) return;
+      close(false);
+    });
   }
 
   function init() {
     document.querySelectorAll("[data-client-bridge]").forEach((container) => {
-      refresh(container);
       const button = container.querySelector("[data-bridge-recheck]");
       if (button) button.addEventListener("click", () => refresh(container));
     });
+    wireHeaderPanel();
+    refresh();
   }
 
   if (document.readyState === "loading") {
@@ -165,5 +239,5 @@
     init();
   }
 
-  window.ClientBridge = { detectExtension, detectHelper, refresh };
+  window.ClientBridge = { detectExtension, detectHelper, refresh, refreshAll: () => refresh() };
 })();

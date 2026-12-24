@@ -37,9 +37,10 @@ class ClientBridgeDownloadTests(TestCase):
         self.assertEqual(resp.status_code, 302)
         self.assertIn("/login/", resp["Location"])
 
-    def test_downloads_json_forbidden_for_executor(self):
+    def test_downloads_json_available_for_executor(self):
         resp = self.executor_client.get(reverse("client_bridge_downloads"))
-        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("extension", resp.json())
 
     def test_downloads_json_lists_available_files(self):
         resp = self.validator_client.get(reverse("client_bridge_downloads"))
@@ -80,9 +81,10 @@ class ClientBridgeDownloadTests(TestCase):
         )
         self.assertFalse(any("__pycache__" in name for name in names))
 
-    def test_extension_zip_forbidden_for_executor(self):
+    def test_extension_zip_available_for_executor(self):
         resp = self.executor_client.get(reverse("client_bridge_extension_zip"))
-        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp["Content-Type"], "application/zip")
 
     def test_missing_bridge_files_return_404_json(self):
         with tempfile.TemporaryDirectory() as tmp, override_settings(
@@ -95,9 +97,29 @@ class ClientBridgeDownloadTests(TestCase):
             self.assertFalse(meta["extension"]["available"])
             self.assertFalse(meta["package"]["available"])
 
-    def test_mail_id_database_page_shows_bridge_widget(self):
+    def test_mail_id_database_page_no_longer_shows_bridge_widget(self):
         resp = self.validator_client.get(reverse("mail_id_database"))
         self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'id="mdb-form"')
+        # The page-level bridge card is gone; the header control remains.
+        self.assertNotContains(resp, "mdb-bridge-card")
+        self.assertNotContains(resp, "data-bridge-downloads href")
+
+    def test_mail_bridge_page_available_to_every_role(self):
+        for role, client in (
+            ("Executor", self.executor_client),
+            ("Validator", self.validator_client),
+        ):
+            with self.subTest(role=role):
+                resp = client.get(reverse("mail_bridge"))
+                self.assertEqual(resp.status_code, 200)
+                self.assertContains(resp, "data-client-bridge")
+                self.assertContains(resp, "CLIENT_GUIDE")
+
+    def test_header_bridge_control_rendered_for_every_role(self):
+        resp = self.executor_client.get(reverse("cr_execution"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'id="header-bridge-toggle"')
+        self.assertContains(resp, 'id="header-bridge-panel"')
+        self.assertContains(resp, "data-bridge-dot")
         self.assertContains(resp, "data-client-bridge")
-        self.assertContains(resp, "client_bridge.js")
-        self.assertContains(resp, "Outlook mail bridge")

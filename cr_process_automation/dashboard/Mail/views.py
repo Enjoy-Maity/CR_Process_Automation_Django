@@ -341,6 +341,15 @@ def mail_id_database_view(request):
 
 
 @login_required(login_url="login")
+@access.module_access("mail_bridge")
+def mail_bridge_view(request):
+    """Outlook mail bridge status and client downloads page for all roles."""
+    ctx = _page_context(request, "mail_bridge")
+    ctx["page_title"] = "Mail Bridge - CR Process Automation"
+    return render(request, "dashboard/mail_bridge.html", ctx)
+
+
+@login_required(login_url="login")
 @access.module_access_json("mail_center")
 def mail_jobs(request):
     """List (GET) or create (POST multipart) mail jobs."""
