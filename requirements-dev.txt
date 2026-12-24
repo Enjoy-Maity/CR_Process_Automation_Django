@@ -1,0 +1,5 @@
+# Audits installed Python dependencies for known CVEs/PYSEC vulnerabilities (used by scripts/security_check.py).
+pip-audit>=2.7
+
+# Static application security testing (SAST) for Python source files under cr_process_automation/dashboard.
+bandit>=1.7
