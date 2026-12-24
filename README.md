@@ -84,6 +84,19 @@ python wsgi_app.py --host 127.0.0.1 --port 9000 --threads 8   # behind nginx
 python wsgi_app.py --server waitress                           # force a server
 ```
 
+ASGI launcher (HTTP + WebSockets via Channels) - `asgi_app.py`, options via
+`ASGI_*` env vars (Daphne by default, Uvicorn as fallback):
+
+```bash
+python asgi_app.py --help
+python asgi_app.py --migrate --collectstatic --host 0.0.0.0 --port 9001
+python asgi_app.py --server daphne                             # force a server
+```
+
+Use `wsgi_app.py` for plain HTTP deployments and `asgi_app.py` when live
+updates (team availability, mail queue) must work over WebSockets; without an
+ASGI server those pages fall back to polling.
+
 > **Keep a single worker.** The dashboard keeps per-user task state in memory
 > and runs automation in background threads, so run **one process with many
 > threads** (`WSGI_WORKERS=1`, the default). Multiple worker *processes* would
