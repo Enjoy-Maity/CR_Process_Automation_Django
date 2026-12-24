@@ -71,6 +71,11 @@ the process environment. Common variables:
 | `DJANGO_CSRF_TRUSTED_ORIGINS` | *(empty)* | e.g. `https://cr-app.internal` when behind TLS |
 | `DJANGO_BEHIND_PROXY` | `False` | trust `X-Forwarded-Proto`/`X-Forwarded-Host` from nginx |
 | `DJANGO_SECURE_COOKIES` | `False` | mark session/CSRF cookies `Secure` (HTTPS only) |
+| `DJANGO_HSTS_SECONDS` | `0` | HSTS max-age; set e.g. `31536000` behind real TLS |
+| `DJANGO_SSL_REDIRECT` | `False` | redirect all requests to HTTPS |
+| `DJANGO_ENABLE_CSP` | `True` | Content-Security-Policy middleware (Django 6+) |
+| `DJANGO_MAX_UPLOAD_BYTES` | `54525952` (52 MB) | request body cap for multipart uploads |
+| `DJANGO_MAX_UPLOAD_FILES` | `40` | max files per multipart request |
 | `USER_IDLE_TIMEOUT_SECONDS` | `1800` (30 min) | logout after this period of real inactivity; polling does not extend it |
 | `DJANGO_DOWNLOAD_DIR` | `~/Automation/PS_Core_Automation/Task_Wise_Automation` | root folder for generated task output files |
 | `DB_*` / master-replica settings | local docker | PostgreSQL connection settings |

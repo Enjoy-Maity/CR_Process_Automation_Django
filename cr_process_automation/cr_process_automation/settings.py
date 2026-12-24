@@ -17,6 +17,13 @@ try:
 except ImportError:  # pragma: no cover - static serving falls back to Django
     _HAS_WHITENOISE = False
 
+# Content Security Policy middleware exists from Django 6.0 onwards.
+try:
+    from django.middleware.csp import ContentSecurityPolicyMiddleware  # noqa: F401
+    _HAS_CSP = True
+except ImportError:  # pragma: no cover - older Django
+    _HAS_CSP = False
+
 
 def env_bool(name, default='False'):
     val = os.getenv(name, default).strip().lower()
@@ -107,6 +114,50 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'dashboard.middleware.CustomExceptionMiddleware',
 ]
+
+# ── Security headers ─────────────────────────────────────────────────────
+# CSP must sit high in the stack (right after SecurityMiddleware).
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = 'same-origin'
+
+if _HAS_CSP and env_bool('DJANGO_ENABLE_CSP', 'True'):
+    MIDDLEWARE.insert(1, 'django.middleware.csp.ContentSecurityPolicyMiddleware')
+    # The app relies on inline scripts/styles, same-origin iframes, the
+    # loopback Outlook helper (HTTP) and WebSockets for live updates.
+    SECURE_CSP = {
+        'default-src': ["'self'"],
+        'script-src': ["'self'", "'unsafe-inline'"],
+        'style-src': ["'self'", "'unsafe-inline'"],
+        'img-src': ["'self'", 'data:', 'blob:'],
+        'font-src': ["'self'", 'data:'],
+        'connect-src': [
+            "'self'", 'ws:', 'wss:',
+            'http://127.0.0.1:8765', 'http://localhost:8765',
+        ],
+        'frame-src': ["'self'"],
+        'frame-ancestors': ["'self'"],
+        'form-action': ["'self'"],
+        'base-uri': ["'self'"],
+        'object-src': ["'none'"],
+        'media-src': ["'self'"],
+    }
+
+# HSTS / HTTPS redirect are opt-in because the app may be served over plain HTTP
+# on an intranet. Enable them (with real TLS) in production:
+#   DJANGO_HSTS_SECONDS=31536000 DJANGO_SSL_REDIRECT=True
+SECURE_HSTS_SECONDS = int(os.getenv('DJANGO_HSTS_SECONDS', '0'))
+if SECURE_HSTS_SECONDS:
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool('DJANGO_HSTS_INCLUDE_SUBDOMAINS', 'False')
+    SECURE_HSTS_PRELOAD = env_bool('DJANGO_HSTS_PRELOAD', 'False')
+if env_bool('DJANGO_SSL_REDIRECT', 'False'):
+    SECURE_SSL_REDIRECT = True
+
+# Uploads: the mail API accepts multipart attachments and inline images, so the
+# request body limits are raised above Django's 2.5 MB default.
+DATA_UPLOAD_MAX_MEMORY_SIZE = int(
+    os.getenv('DJANGO_MAX_UPLOAD_BYTES', str(52 * 1024 * 1024))
+)
+DATA_UPLOAD_MAX_NUMBER_FILES = int(os.getenv('DJANGO_MAX_UPLOAD_FILES', '40'))
 
 ROOT_URLCONF = 'cr_process_automation.urls'
 
