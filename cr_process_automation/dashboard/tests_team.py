@@ -844,6 +844,19 @@ class TeamAvailabilityPageTests(TeamAvailabilityBase):
                         content,
                     )
 
+    def test_extreme_calendar_dates_do_not_crash(self):
+        client = self.make_client_for(self.validator)
+        url = reverse("team_availability")
+        for params in (
+            {"month": "0001-01"},
+            {"month": "9999-12"},
+            {"date": "0001-01-01"},
+            {"date": "9999-12-31"},
+        ):
+            with self.subTest(params=params):
+                resp = client.get(url, params)
+                self.assertEqual(resp.status_code, 200)
+
     def test_office_dropdown_includes_constant_locations_without_db_rows(self):
         HolidayCalendar.objects.using("default").all().delete()
         self.validator.office_location = ""

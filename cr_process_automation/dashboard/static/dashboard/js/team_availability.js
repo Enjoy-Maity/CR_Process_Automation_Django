@@ -105,7 +105,8 @@
                 } else {
                     setStatus((err && err.message) ? err.message : (label + " failed. Please try again."), false);
                 }
-            }).then(function () {
+                // Keep the button disabled after success (the page reloads);
+                // only a failure re-enables it for a retry.
                 btn.disabled = false;
             });
         }

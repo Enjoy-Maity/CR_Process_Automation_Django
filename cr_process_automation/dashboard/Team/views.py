@@ -142,13 +142,24 @@ def _page_context(request, selected_option):
     }
 
 
+MIN_CALENDAR_YEAR = 1900
+MAX_CALENDAR_YEAR = 2100
+
+
+def _in_calendar_range(day: date) -> bool:
+    """Keep month arithmetic (prev/next) far away from date.min/date.max."""
+    return MIN_CALENDAR_YEAR <= day.year <= MAX_CALENDAR_YEAR
+
+
 def _parse_requested_date(request, default_day):
     raw = (request.GET.get("date") or "").strip()
     if raw and DAY_FORMAT_RE.fullmatch(raw):
         try:
-            return date.fromisoformat(raw)
+            parsed = date.fromisoformat(raw)
         except ValueError:
-            pass
+            parsed = None
+        if parsed and _in_calendar_range(parsed):
+            return parsed
     return default_day
 
 
@@ -565,9 +576,11 @@ def _parse_month(request, today):
     raw = (request.GET.get("month") or "").strip()
     if MONTH_FORMAT_RE.fullmatch(raw):
         try:
-            return date.fromisoformat(raw + "-01")
+            parsed = date.fromisoformat(raw + "-01")
         except ValueError:
-            pass
+            parsed = None
+        if parsed and _in_calendar_range(parsed):
+            return parsed
     return today.replace(day=1)
 
 
@@ -592,8 +605,17 @@ def _office_choices(user):
 
 def _selected_office(request, user):
     if "office" in request.GET:
-        return request.GET["office"].strip()
-    return (getattr(user, "office_location", "") or "").strip()
+        raw = request.GET["office"].strip()
+    else:
+        raw = (getattr(user, "office_location", "") or "").strip()
+    if not raw:
+        return ""
+    # Canonicalise casing so the dropdown's <option selected> matches the
+    # case-insensitive holiday filter (e.g. "india - gurugram" -> "India - Gurugram").
+    for office in _office_choices(user):
+        if office.lower() == raw.lower():
+            return office
+    return raw
 
 
 @login_required(login_url="login")
