@@ -1,0 +1,385 @@
+"""Tests for holiday import, weekend helpers and the Team Calendar page."""
+
+import io
+import tempfile
+import urllib.error
+from datetime import date, timedelta
+from pathlib import Path
+from unittest import mock
+
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import Client, SimpleTestCase, TestCase
+from django.urls import reverse
+from django.utils import timezone
+
+from dashboard.models import HolidayCalendar, UserManagement
+from dashboard.utils.holiday_import import (
+    download_holiday_calendar,
+    import_holiday_data,
+    parse_rows,
+)
+from dashboard.utils.working_days import (
+    is_weekend,
+    month_grid,
+    non_working_reason,
+)
+
+
+def _make_user(username, role):
+    return UserManagement.objects.db_manager("default").create_user(
+        username=username,
+        password="test-pass-123",
+        role=role,
+        email=f"{username}@example.com",
+    )
+
+
+def _xlsx_bytes(rows):
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    sheet = workbook.active
+    for row in rows:
+        sheet.append(row)
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+class WorkingDaysTests(SimpleTestCase):
+    def test_weekends_are_saturday_and_sunday(self):
+        # 2026-01-03 is a Saturday, 2026-01-04 a Sunday, 2026-01-05 a Monday.
+        self.assertTrue(is_weekend(date(2026, 1, 3)))
+        self.assertTrue(is_weekend(date(2026, 1, 4)))
+        self.assertFalse(is_weekend(date(2026, 1, 5)))
+
+    def test_month_grid_is_six_monday_first_weeks(self):
+        grid = month_grid(date(2026, 1, 15))
+        self.assertEqual(len(grid), 42)
+        self.assertEqual(grid[0]["day"].weekday(), 0)  # Monday
+        in_month = [cell["day"] for cell in grid if cell["in_month"]]
+        self.assertEqual(in_month[0], date(2026, 1, 1))
+        self.assertEqual(in_month[-1], date(2026, 1, 31))
+
+    def test_non_working_reason_prefers_weekend_then_holiday(self):
+        saturday = date(2026, 1, 3)
+        monday = date(2026, 1, 26)
+        holiday_map = {monday: "Republic Day", saturday: "Some Holiday"}
+        self.assertEqual(non_working_reason(saturday, holiday_map), "Weekend")
+        self.assertEqual(non_working_reason(monday, holiday_map), "Republic Day")
+        self.assertIsNone(non_working_reason(date(2026, 1, 27), holiday_map))
+
+
+class HolidayParserTests(SimpleTestCase):
+    def test_parse_rows_skips_headers_and_dedupes(self):
+        rows = [
+            ("Holiday", "Date"),
+            ("Republic Day", "26-Jan-2026"),
+            ("Founders Day", "26-Jan-2026"),
+            ("Independence Day", "15/08/2026"),
+            (None, None),
+            ("Random text", "not a date"),
+        ]
+        pairs = parse_rows(rows, default_year=2026)
+        self.assertEqual(
+            pairs,
+            [
+                (date(2026, 1, 26), "Founders Day"),
+                (date(2026, 8, 15), "Independence Day"),
+            ],
+        )
+
+    def test_parse_rows_uses_default_year_for_yearless_dates(self):
+        pairs = parse_rows([("New Year", "1-Jan")], default_year=2026)
+        self.assertEqual(pairs, [(date(2026, 1, 1), "New Year")])
+
+    def test_office_is_required(self):
+        with self.assertRaises(ValueError):
+            import_holiday_data(b"", "x.csv", office="")
+
+    def test_legacy_xls_rejected(self):
+        with self.assertRaises(ValueError):
+            import_holiday_data(b"junk", "old.xls", office="India")
+
+
+class HolidayImportTests(TestCase):
+    def setUp(self):
+        self.data = _xlsx_bytes(
+            [
+                ("Holiday", "Date"),
+                ("Republic Day", "26-Jan-2026"),
+                ("Holi", "3-Mar-2026"),
+            ]
+        )
+
+    def test_import_creates_then_updates_rows(self):
+        summary = import_holiday_data(
+            self.data, "holidays.xlsx", office="India", year=2026
+        )
+        self.assertEqual(summary["parsed"], 2)
+        self.assertEqual(summary["created"], 2)
+        self.assertEqual(summary["updated"], 0)
+        self.assertEqual(
+            HolidayCalendar.objects.using("default").filter(
+                office_location="India"
+            ).count(),
+            2,
+        )
+
+        renamed = _xlsx_bytes([("Holiday", "Date"), ("Holi festival", "3-Mar-2026")])
+        summary = import_holiday_data(
+            renamed, "holidays.xlsx", office="India", year=2026
+        )
+        self.assertEqual(summary["created"], 0)
+        self.assertEqual(summary["updated"], 1)
+        row = HolidayCalendar.objects.using("default").get(
+            date=date(2026, 3, 3), office_location="India"
+        )
+        self.assertEqual(row.name, "Holi festival")
+
+    def test_same_date_for_two_offices_is_allowed(self):
+        import_holiday_data(self.data, "h.xlsx", office="India", year=2026)
+        import_holiday_data(self.data, "h.xlsx", office="Sweden", year=2026)
+        self.assertEqual(
+            HolidayCalendar.objects.using("default").filter(
+                date=date(2026, 1, 26)
+            ).count(),
+            2,
+        )
+
+    def test_year_filter_and_dry_run(self):
+        summary = import_holiday_data(
+            self.data, "h.xlsx", office="India", year=2025, dry_run=True
+        )
+        self.assertEqual(summary["parsed"], 0)
+        self.assertEqual(HolidayCalendar.objects.using("default").count(), 0)
+
+        summary = import_holiday_data(
+            self.data, "h.xlsx", office="India", year=2026, dry_run=True
+        )
+        self.assertEqual(summary["parsed"], 2)
+        self.assertEqual(HolidayCalendar.objects.using("default").count(), 0)
+
+
+class SyncHolidaysCommandTests(TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp()
+        self.path = Path(self.tmpdir) / "holidays.xlsx"
+        self.path.write_bytes(
+            _xlsx_bytes([("Holiday", "Date"), ("Republic Day", "26-Jan-2026")])
+        )
+
+    def test_imports_from_file(self):
+        call_command(
+            "sync_holidays", file=str(self.path), office="India", year=2026
+        )
+        self.assertTrue(
+            HolidayCalendar.objects.using("default")
+            .filter(date=date(2026, 1, 26), office_location="India")
+            .exists()
+        )
+
+    def test_dry_run_writes_nothing(self):
+        call_command(
+            "sync_holidays",
+            file=str(self.path),
+            office="India",
+            year=2026,
+            dry_run=True,
+        )
+        self.assertEqual(HolidayCalendar.objects.using("default").count(), 0)
+
+    def test_requires_a_source(self):
+        with self.assertRaises(CommandError):
+            call_command("sync_holidays", office="India", url="")
+
+    def test_url_source_uses_downloader(self):
+        data = self.path.read_bytes()
+        with mock.patch(
+            "dashboard.utils.holiday_import.download_holiday_calendar",
+            return_value=(data, "holidays.xlsx"),
+        ) as downloader:
+            call_command(
+                "sync_holidays",
+                url="https://example.invalid/calendar",
+                cookie="session=abc",
+                office="India",
+                year=2026,
+            )
+        downloader.assert_called_once()
+        self.assertEqual(
+            HolidayCalendar.objects.using("default").count(),
+            1,
+        )
+
+
+class HolidayDownloadTests(SimpleTestCase):
+    def _response(self, payload):
+        response = mock.MagicMock()
+        response.read.return_value = payload
+        response.headers = {"Content-Disposition": 'attachment; filename="Holidays.xlsx"'}
+        response.__enter__.return_value = response
+        return response
+
+    def test_download_returns_bytes_and_filename(self):
+        with mock.patch(
+            "urllib.request.urlopen", return_value=self._response(b"payload")
+        ) as urlopen:
+            data, filename = download_holiday_calendar(
+                "https://erilink.internal/calendar", cookie="session=abc"
+            )
+        self.assertEqual(data, b"payload")
+        self.assertEqual(filename, "Holidays.xlsx")
+        request = urlopen.call_args[0][0]
+        self.assertEqual(request.get_header("Cookie"), "session=abc")
+
+    def test_download_explains_login_requirement_on_403(self):
+        error = urllib.error.HTTPError(
+            "https://erilink.internal/calendar", 403, "Forbidden", {}, None
+        )
+        with mock.patch("urllib.request.urlopen", side_effect=error):
+            with self.assertRaises(ValueError) as ctx:
+                download_holiday_calendar("https://erilink.internal/calendar")
+        self.assertIn("cookie", str(ctx.exception).lower())
+
+
+class TeamCalendarPageTests(TestCase):
+    def setUp(self):
+        HolidayCalendar.objects.using("default").create(
+            date=date(2026, 1, 26),
+            name="Republic Day",
+            office_location="India",
+            year=2026,
+        )
+        self.validator = _make_user("cal-val", "Validator")
+        self.validator.office_location = "India"
+        self.validator.save(using="default")
+        self.executor = _make_user("cal-exec", "Executor")
+        self.validator_client = Client()
+        self.validator_client.force_login(self.validator)
+        self.executor_client = Client()
+        self.executor_client.force_login(self.executor)
+
+    def test_page_renders_month_weekends_and_holidays(self):
+        resp = self.validator_client.get(
+            reverse("team_calendar"), {"month": "2026-01", "date": "2026-01-26"}
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "January 2026")
+        self.assertContains(resp, "Weekend")
+        self.assertContains(resp, "Republic Day")
+
+    def test_weekend_day_shows_reason_chip(self):
+        resp = self.validator_client.get(
+            reverse("team_calendar"), {"month": "2026-01", "date": "2026-01-03"}
+        )
+        self.assertContains(resp, "tc-reason-chip weekend")
+        self.assertContains(resp, "All Available")
+
+    def test_executor_forbidden_and_anonymous_redirected(self):
+        self.assertEqual(
+            self.executor_client.get(reverse("team_calendar")).status_code, 403
+        )
+        resp = Client().get(reverse("team_calendar"))
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("/login/", resp["Location"])
+
+
+class HolidayUploadTests(TestCase):
+    def setUp(self):
+        self.validator = _make_user("up-val", "Validator")
+        self.executor = _make_user("up-exec", "Executor")
+        self.validator_client = Client()
+        self.validator_client.force_login(self.validator)
+        self.executor_client = Client()
+        self.executor_client.force_login(self.executor)
+        self.data = _xlsx_bytes(
+            [("Holiday", "Date"), ("Republic Day", "26-Jan-2026")]
+        )
+
+    def _post(self, client, data=None, office="India"):
+        upload = SimpleUploadedFile(
+            "holidays.xlsx",
+            data if data is not None else self.data,
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        return client.post(
+            reverse("team_holiday_upload"),
+            {"holiday_file": upload, "office": office, "year": "2026"},
+        )
+
+    def test_validator_upload_imports(self):
+        resp = self._post(self.validator_client)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["created"], 1)
+        self.assertTrue(
+            HolidayCalendar.objects.using("default")
+            .filter(date=date(2026, 1, 26), office_location="India")
+            .exists()
+        )
+
+    def test_executor_upload_forbidden(self):
+        self.assertEqual(self._post(self.executor_client).status_code, 403)
+
+    def test_missing_file_and_bad_file_rejected(self):
+        resp = self.validator_client.post(reverse("team_holiday_upload"), {})
+        self.assertEqual(resp.status_code, 400)
+
+        resp = self._post(self.validator_client, data=b"\x00\x01not a workbook")
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(HolidayCalendar.objects.using("default").count(), 0)
+
+    def test_office_required(self):
+        resp = self._post(self.validator_client, office="")
+        self.assertEqual(resp.status_code, 400)
+
+
+class AvailabilityDateWindowTests(TestCase):
+    def setUp(self):
+        self.validator = _make_user("win-val", "Validator")
+        self.member = _make_user("win-member", "Executor")
+        self.client.force_login(self.validator)
+
+    def _post(self, day):
+        return self.client.post(
+            reverse("team_availability_bulk_update"),
+            data={
+                "date": day.isoformat(),
+                "entries": [{"user_id": self.member.id, "status": "Available"}],
+            },
+            content_type="application/json",
+        )
+
+    def test_holiday_and_weekend_future_dates_allowed(self):
+        today = timezone.localdate()
+        # Find a Saturday at least 10 days ahead.
+        saturday = today + timedelta(days=10)
+        while not is_weekend(saturday):
+            saturday += timedelta(days=1)
+        self.assertEqual(self._post(saturday).status_code, 200)
+
+        holiday = today + timedelta(days=20)
+        while is_weekend(holiday):
+            holiday += timedelta(days=1)
+        HolidayCalendar.objects.using("default").create(
+            date=holiday, name="Founders Day", office_location="India", year=holiday.year
+        )
+        self.assertEqual(self._post(holiday).status_code, 200)
+
+    def test_plain_future_weekday_rejected(self):
+        today = timezone.localdate()
+        weekday = today + timedelta(days=14)
+        while is_weekend(weekday):
+            weekday += timedelta(days=1)
+        resp = self._post(weekday)
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("outside the allowed window", resp.json()["error"])
+
+    def test_far_future_weekend_rejected(self):
+        today = timezone.localdate()
+        far = date(today.year + 2, 1, 1)
+        while not is_weekend(far):
+            far += timedelta(days=1)
+        self.assertEqual(self._post(far).status_code, 400)

@@ -120,6 +120,13 @@ NAV_SECTIONS = (
                 "icon": "chart",
                 "description": "Review availability trends for the day, month, 3, 6 and 12 months.",
             },
+            {
+                "key": "team_calendar",
+                "label": "Team Calendar",
+                "url_name": "team_calendar",
+                "icon": "calendar",
+                "description": "Month calendar of holidays and weekends with per-day availability editing.",
+            },
         ],
     },
     {

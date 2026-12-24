@@ -81,3 +81,27 @@ Channels consumer `TeamAvailabilityConsumer`
 - The unique `(user, date)` constraint makes the bulk update idempotent —
   re-submitting the same day is an upsert, never a duplicate.
 - Broadcast failures are logged and swallowed; they never fail the request.
+
+## 7. Holiday calendar & Team Calendar
+
+- **`HolidayCalendar`** (`holiday_calendar` table, migration
+  `0017_holiday_calendar_and_office`): `date`, `name`, `office_location`,
+  `year`, `source`, unique per `(date, office_location)`. Users have an
+  `office_location` profile field that selects their calendar.
+- **Weekends are derived, never stored**: Saturday/Sunday are non-working days
+  on every week (`utils/working_days.is_weekend`).
+- **Importing the Ericsson calendar** (Excel/CSV, tolerant row parser):
+  - `python manage.py sync_holidays --file Holidays.xlsx --office India`
+  - `python manage.py sync_holidays --url "<ERIlink URL>" --cookie "<session>" --office India`
+    (or `--cookie-file cookies.txt`, or the `ERICSSON_HOLIDAY_URL` /
+    `ERLINK_COOKIE` env vars; `--year` defaults to the current year,
+    `--dry-run` parses without writing).
+  - Or upload the file on **Team Calendar** (`/team/calendar/`, Admin/Validator):
+    `POST /api/team/holidays/upload/` with `holiday_file`, `office`, `year`.
+- **Team Calendar page** (`team_calendar` access key, Validator+): month grid
+  (Monday first) marking imported holidays and every weekend, an office filter,
+  and a day panel to edit each member's Available/Absent/Buffer/Training status
+  for the selected day (same bulk-upsert endpoint as Team Availability).
+- **Availability date window** (`api/team/availability/bulk-update/`): past 5
+  years always; the future only 1 day ahead - **except weekends and imported
+  holidays, which may be planned until the end of the next year**.

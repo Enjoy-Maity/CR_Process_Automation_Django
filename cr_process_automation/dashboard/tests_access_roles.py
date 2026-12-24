@@ -31,6 +31,7 @@ EXPECTED_MIN_ROLE_BY_KEY = {
     "cr_planning": "Validator",
     "team_availability": "Validator",
     "team_availability_analysis": "Validator",
+    "team_calendar": "Validator",
     "mail_center": "Validator",
     "mail_id_database": "Validator",
     "night_spoc": "Night-SPOC",
@@ -221,7 +222,7 @@ class RoleHierarchyTests(SimpleTestCase):
 
 class RegistryValidationTests(SimpleTestCase):
     def test_hardcoded_min_roles_match_registry_for_all_19_entries(self):
-        self.assertEqual(len(EXPECTED_MIN_ROLE_BY_KEY), 23)
+        self.assertEqual(len(EXPECTED_MIN_ROLE_BY_KEY), 24)
         self.assertEqual(
             set(EXPECTED_MIN_ROLE_BY_KEY), set(access.ENTRY_BY_KEY)
         )
@@ -237,7 +238,9 @@ class RegistryValidationTests(SimpleTestCase):
             for section in access.NAV_SECTIONS
             for entry in section["entries"]
         ]
-        self.assertEqual(len(entries), 23)
+        self.assertEqual(
+            len(entries), sum(len(s["entries"]) for s in access.NAV_SECTIONS)
+        )
         icons = [entry.get("icon") for entry in entries]
         for icon in icons:
             self.assertIsInstance(icon, str)

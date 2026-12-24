@@ -48,6 +48,7 @@ All routes are registered in `dashboard/urls.py`; the menu labels come from `das
 | `/niam-ticket-status/` | NIAM Ticket Status | Scaffold page for raised NIAM ticket status. |
 | `/team/availability/` | Team Availability | Mark each member Available/Absent/Buffer/Training for a day (Validator+); updates broadcast live to other open tabs. |
 | `/team/availability/analysis/` | Team Availability Analysis | Availability KPIs and per-member trends for Today/1M/3M/6M/1Y. |
+| `/team/calendar/` | Team Calendar | Month grid of imported Ericsson holidays and weekends; click a day to edit member availability. Also imports the holiday Excel/CSV per office. |
 | `/mail/recipients/` | Mail ID Database | Maintain To/Cc recipient mail ids per domain, circle and NOC; also checks the Outlook mail bridge (extension + background helper) and offers client downloads. |
 | `/dashboard/` | — | Dashboard route also exists; the CR Planning page is `/planning/`. |
 | `/admin/` | — | Staff-only operations dashboard: region board, task health, live runs/locks, recent runs, and a per-user task-log viewer. Non-staff are redirected to `/home/`. |
@@ -63,6 +64,7 @@ Useful API routes:
 - `/api/niam/fetch-crs/`, `/api/niam/generate-ticket/`, `/api/niam/save-changes/`
 - `/api/user/update-niam-credentials/`
 - `/api/team/availability/bulk-update/` (save a whole day), `/api/team/availability/analysis/?range=day|1m|3m|6m|1y`
+- `/api/team/holidays/upload/` (import the holiday calendar xlsx/csv for an office)
 - `/api/mail/jobs/` (list/create), `/api/mail/jobs/<pk>/claim/`, `/api/mail/jobs/<pk>/result/`, `/api/mail/jobs/<pk>/payload/`
 - `/api/mail/recipients/` (Mail ID Database CRUD)
 - WebSocket: `ws/team/availability/<YYYY-MM-DD>/` (Admin/Validator only)

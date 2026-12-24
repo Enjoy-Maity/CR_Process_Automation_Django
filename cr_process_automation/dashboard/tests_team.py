@@ -320,12 +320,16 @@ class TeamAvailabilityBulkUpdateTests(TeamAvailabilityBase):
 
     def test_date_format_and_reasonable_range_enforced_on_api(self):
         today = timezone.localdate()
+        # A plain weekday beyond tomorrow: weekends are now allowed ahead.
+        plain_future = today + timedelta(days=2)
+        while plain_future.weekday() >= 5:
+            plain_future += timedelta(days=1)
         for bad_date in (
             today.strftime("%Y%m%d"),  # compact YYYYMMDD accepted by fromisoformat
             f"{today.isocalendar()[0]}-W{today.isocalendar()[1]:02d}-1",
             "2026-1-5",
             "23/12/2026",
-            (today + timedelta(days=2)).isoformat(),
+            plain_future.isoformat(),
             (today - timedelta(days=5 * 365 + 1)).isoformat(),
         ):
             with self.subTest(date=bad_date):

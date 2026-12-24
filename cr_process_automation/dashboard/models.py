@@ -328,6 +328,13 @@ class UserManagement(AbstractUser):
     role = models.CharField(max_length=20, choices=ROLE_CHOICES, default=ROLE_ADMIN)
     niam_olm_id = models.CharField(("NIAM OLM ID"), max_length=100, null=True, blank=True)
     niam_password = models.CharField(("NIAM Password"), max_length=255, null=True, blank=True)
+    office_location = models.CharField(
+        "Office location",
+        max_length=100,
+        blank=True,
+        default="",
+        help_text="Ericsson office used to select the holiday calendar.",
+    )
 
     def __str__(self):
         return f"{self.username} ({self.role})"
@@ -1312,4 +1319,33 @@ class MailInlineImage(models.Model):
 
     def __str__(self):
         return f"{self.original_name} ({self.content_id})"
+
+
+class HolidayCalendar(models.Model):
+    """One public holiday for an Ericsson office on a given date.
+
+    Imported from the Ericsson holiday calendar (Excel/CSV) and rendered in
+    the Team Management calendar. Weekends are derived, not stored.
+    """
+
+    date = models.DateField(db_index=True)
+    name = models.CharField(max_length=200)
+    office_location = models.CharField(max_length=100, db_index=True)
+    year = models.IntegerField(db_index=True)
+    source = models.CharField(max_length=255, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "holiday_calendar"
+        ordering = ["date", "office_location"]
+        constraints = [
+            UniqueConstraint(
+                fields=["date", "office_location"],
+                name="unique_holiday_date_office",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.date} {self.name} ({self.office_location})"
         

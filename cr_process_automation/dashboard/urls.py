@@ -119,8 +119,10 @@ urlpatterns = [
     # ── Team Management (Admin/Validator) ──────────────────────────────────
     path('team/availability/', Team_views.team_availability_view, name='team_availability'),
     path('team/availability/analysis/', Team_views.team_availability_analysis_view, name='team_availability_analysis'),
+    path('team/calendar/', Team_views.team_calendar_view, name='team_calendar'),
     path('api/team/availability/bulk-update/', Team_views.team_availability_bulk_update, name='team_availability_bulk_update'),
     path('api/team/availability/analysis/', Team_views.team_availability_analysis_data, name='team_availability_analysis_data'),
+    path('api/team/holidays/upload/', Team_views.team_holiday_upload, name='team_holiday_upload'),
 
     # ── Mail (Mail Center page removed; mail job APIs stay for backend use) ──
     path('mail/recipients/', Mail_views.mail_id_database_view, name='mail_id_database'),

@@ -20,7 +20,14 @@ from django.shortcuts import render
 from django.utils import timezone
 
 from dashboard import access
-from dashboard.models import TeamAvailability, UserManagement
+from dashboard.models import HolidayCalendar, TeamAvailability, UserManagement
+from dashboard.utils.holiday_import import import_holiday_data
+from dashboard.utils.working_days import (
+    holiday_map_for_range,
+    is_weekend,
+    month_grid,
+    non_working_reason,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -34,9 +41,11 @@ ANALYSIS_RANGE_DAYS = {
 }
 
 DAY_FORMAT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+MONTH_FORMAT_RE = re.compile(r"^\d{4}-\d{2}$")
 MAX_BIGINT = 9223372036854775807  # 2**63 - 1 (PostgreSQL bigint / Django BigAutoField)
 MAX_FUTURE_DAYS = 1
 MAX_PAST_DAYS = 5 * 365
+MAX_HOLIDAY_UPLOAD_BYTES = 10 * 1024 * 1024
 
 
 def _page_context(request, selected_option):
@@ -58,6 +67,25 @@ def _parse_requested_date(request, default_day):
         except ValueError:
             pass
     return default_day
+
+
+def _availability_date_allowed(day, today) -> bool:
+    """Past 5 years always; future only 1 day ahead or on weekends/holidays.
+
+    Weekends and imported holidays may be planned ahead until the end of the
+    next year (they are the days the team calendar is meant to edit).
+    """
+    if today - timedelta(days=MAX_PAST_DAYS) <= day <= today + timedelta(
+        days=MAX_FUTURE_DAYS
+    ):
+        return True
+    if day > today and day.year <= today.year + 1:
+        if is_weekend(day):
+            return True
+        return (
+            HolidayCalendar.objects.using("default").filter(date=day).exists()
+        )
+    return False
 
 
 def _broadcast_availability(day_iso, entries, username, client_nonce=None):
@@ -193,14 +221,13 @@ def team_availability_bulk_update(request):
         return JsonResponse({"error": f"Invalid date: {raw_date!r}"}, status=400)
 
     today = timezone.localdate()
-    if day > today + timedelta(days=MAX_FUTURE_DAYS) or day < today - timedelta(
-        days=MAX_PAST_DAYS
-    ):
+    if not _availability_date_allowed(day, today):
         return JsonResponse(
             {
                 "error": (
-                    "date is outside the allowed window (at most 1 day in the "
-                    "future or 5 years in the past)"
+                    "date is outside the allowed window (past: 5 years; "
+                    "future: 1 day, or weekends/holidays up to the end of "
+                    "next year)"
                 )
             },
             status=400,
@@ -409,3 +436,134 @@ def team_availability_analysis_data(request):
             "members": members,
         }
     )
+
+# -- Team Calendar (holidays, weekends, per-day availability) --------------
+
+def _parse_month(request, today):
+    raw = (request.GET.get("month") or "").strip()
+    if MONTH_FORMAT_RE.fullmatch(raw):
+        try:
+            return date.fromisoformat(raw + "-01")
+        except ValueError:
+            pass
+    return today.replace(day=1)
+
+
+def _office_choices(user):
+    offices = set(
+        HolidayCalendar.objects.using("default")
+        .values_list("office_location", flat=True)
+        .distinct()
+    )
+    offices |= set(
+        UserManagement.objects.using("default")
+        .exclude(office_location="")
+        .values_list("office_location", flat=True)
+        .distinct()
+    )
+    own_office = (getattr(user, "office_location", "") or "").strip()
+    if own_office:
+        offices.add(own_office)
+    return sorted(office for office in offices if office)
+
+
+def _selected_office(request, user):
+    return (request.GET.get("office") or "").strip() or (
+        getattr(user, "office_location", "") or ""
+    ).strip()
+
+
+@login_required(login_url="login")
+@access.module_access("team_calendar")
+def team_calendar_view(request):
+    """Month calendar of holidays/weekends with per-day availability editing."""
+    today = timezone.localdate()
+    month_start = _parse_month(request, today)
+    office = _selected_office(request, request.user)
+
+    grid = month_grid(month_start)
+    holiday_map = holiday_map_for_range(office, grid[0]["day"], grid[-1]["day"])
+    for cell in grid:
+        cell["reason"] = non_working_reason(cell["day"], holiday_map)
+        cell["is_today"] = cell["day"] == today
+
+    selected_day = _parse_requested_date(request, today)
+    availability = {}
+    notes = {}
+    for row in TeamAvailability.objects.using("default").filter(date=selected_day):
+        availability[row.user_id] = row.status
+        notes[row.user_id] = row.note
+    members = list(
+        UserManagement.objects.using("default")
+        .filter(is_active=True)
+        .order_by("employee_name", "username")
+    )
+    member_rows = [
+        {
+            "member": member,
+            "status": availability.get(member.id, TeamAvailability.STATUS_AVAILABLE),
+            "note": notes.get(member.id, ""),
+        }
+        for member in members
+    ]
+
+    weeks = [grid[index:index + 7] for index in range(0, 42, 7)]
+    prev_month = month_start - timedelta(days=1)
+    next_month = month_start + timedelta(days=32)
+
+    ctx = _page_context(request, "team_calendar")
+    ctx.update(
+        {
+            "today": today.isoformat(),
+            "month_label": month_start.strftime("%B %Y"),
+            "month_value": month_start.strftime("%Y-%m"),
+            "prev_month": prev_month.strftime("%Y-%m"),
+            "next_month": next_month.strftime("%Y-%m"),
+            "weeks": weeks,
+            "weekday_labels": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+            "selected_date": selected_day.isoformat(),
+            "selected_reason": non_working_reason(selected_day, holiday_map),
+            "member_rows": member_rows,
+            "status_choices": TeamAvailability.STATUS_CHOICES,
+            "offices": _office_choices(request.user),
+            "selected_office": office,
+            "holidays_in_view": sorted(holiday_map.items()),
+        }
+    )
+    return render(request, "dashboard/team_calendar.html", ctx)
+
+
+@login_required(login_url="login")
+@access.module_access_json("team_calendar")
+def team_holiday_upload(request):
+    """Import an uploaded Ericsson holiday calendar (xlsx/csv) for an office."""
+    if request.method != "POST":
+        return JsonResponse({"error": "POST required"}, status=405)
+    uploaded = request.FILES.get("holiday_file")
+    if uploaded is None:
+        return JsonResponse({"error": "holiday_file is required"}, status=400)
+    if uploaded.size > MAX_HOLIDAY_UPLOAD_BYTES:
+        return JsonResponse(
+            {"error": "holiday_file is larger than 10 MB"}, status=400
+        )
+    office = (request.POST.get("office") or "").strip() or (
+        getattr(request.user, "office_location", "") or ""
+    ).strip()
+    if not office:
+        return JsonResponse(
+            {"error": "office is required (set your office location or pass one)"},
+            status=400,
+        )
+    raw_year = (request.POST.get("year") or "").strip()
+    year = int(raw_year) if raw_year.isdigit() else date.today().year
+    try:
+        summary = import_holiday_data(
+            uploaded.read(),
+            uploaded.name,
+            office=office,
+            year=year,
+            source=f"upload:{uploaded.name}",
+        )
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    return JsonResponse(summary)

@@ -76,6 +76,8 @@ the process environment. Common variables:
 | `DJANGO_ENABLE_CSP` | `True` | Content-Security-Policy middleware (Django 6+) |
 | `DJANGO_MAX_UPLOAD_BYTES` | `54525952` (52 MB) | request body cap for multipart uploads |
 | `DJANGO_MAX_UPLOAD_FILES` | `40` | max files per multipart request |
+| `ERICSSON_HOLIDAY_URL` | *(empty)* | ERIlink URL of the Ericsson holiday calendar (used by `sync_holidays`) |
+| `ERLINK_COOKIE` | *(empty)* | Cookie header from a logged-in ERIlink session for the download |
 | `USER_IDLE_TIMEOUT_SECONDS` | `1800` (30 min) | logout after this period of real inactivity; polling does not extend it |
 | `DJANGO_DOWNLOAD_DIR` | `~/Automation/PS_Core_Automation/Task_Wise_Automation` | root folder for generated task output files |
 | `DB_*` / master-replica settings | local docker | PostgreSQL connection settings |

@@ -1,0 +1,299 @@
+{% extends 'dashboard/base_module.html' %}
+{% block module_content %}
+<style>
+.tc-page { display: flex; flex-direction: column; gap: 14px; }
+.tc-toolbar {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 10px 12px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+.tc-month-label { font-size: 16px; font-weight: 700; margin: 0 4px; min-width: 140px; text-align: center; }
+.tc-nav-btn, .tc-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-height: 32px; padding: 5px 12px; border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong); background: var(--surface);
+    color: var(--primary-text); font-size: 13px; font-weight: 600; text-decoration: none;
+    cursor: pointer;
+}
+.tc-nav-btn:hover, .tc-btn:hover { background: var(--surface-hover); text-decoration: none; }
+.tc-btn-primary { background: var(--btn-primary-bg); border-color: var(--btn-primary-border); color: var(--btn-primary-fg); }
+.tc-btn-primary:hover { background: var(--btn-primary-bg-hover); }
+.tc-toolbar form { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+.tc-select, .tc-input {
+    min-height: 32px; padding: 4px 8px; border: 1px solid var(--field-border);
+    border-radius: var(--radius-sm); background: var(--field-bg); color: var(--text); font-size: 13px;
+}
+.tc-upload { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tc-upload input[type="file"] { max-width: 230px; font-size: 12px; color: var(--muted); }
+.tc-layout { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 14px; }
+@media (max-width: 1100px) { .tc-layout { grid-template-columns: 1fr; } }
+.tc-calendar-card, .tc-day-card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 12px; min-width: 0;
+}
+.tc-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.tc-table th {
+    padding: 6px 4px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase;
+    color: var(--muted); border-bottom: 1px solid var(--border);
+}
+.tc-table td { padding: 3px; vertical-align: top; }
+.tc-cell {
+    display: flex; flex-direction: column; gap: 3px; min-height: 66px;
+    padding: 6px; border: 1px solid var(--border); border-radius: 7px;
+    background: var(--surface-2); color: var(--text); text-decoration: none;
+    transition: background-color var(--motion-fast), border-color var(--motion-fast);
+}
+.tc-cell:hover { background: var(--surface-hover); border-color: var(--border-strong); text-decoration: none; }
+.tc-cell.is-out { opacity: .45; }
+.tc-cell.is-weekend { background: var(--surface-3); }
+.tc-cell.is-holiday { background: var(--primary-soft); border-color: var(--info-border); }
+.tc-cell.is-today .tc-day-num { background: var(--primary); color: var(--on-primary); }
+.tc-cell.is-selected { outline: 2px solid var(--primary); outline-offset: 1px; }
+.tc-day-num {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 22px; height: 22px; border-radius: 50%; font-size: 12px; font-weight: 700;
+}
+.tc-badge {
+    display: inline-block; max-width: 100%; padding: 1px 6px; border-radius: 999px;
+    font-size: 10px; font-weight: 600; line-height: 1.5;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tc-badge-weekend { background: var(--disabled); color: var(--disabled-fg); }
+.tc-badge-holiday { background: var(--info-bg); color: var(--info); border: 1px solid var(--info-border); }
+.tc-day-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.tc-day-head h3 { margin: 0; font-size: 15px; }
+.tc-reason-chip {
+    padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
+    background: var(--info-bg); color: var(--info); border: 1px solid var(--info-border);
+}
+.tc-reason-chip.weekend { background: var(--disabled); color: var(--disabled-fg); border-color: var(--border); }
+.tc-members { max-height: 430px; overflow-y: auto; scrollbar-width: thin; }
+.tc-segmented { display: inline-flex; flex-wrap: nowrap; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+.tc-segment { position: relative; margin: 0; border-right: 1px solid var(--border); cursor: pointer; }
+.tc-segment:last-child { border-right: 0; }
+.tc-segment input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.tc-segment span {
+    display: inline-block; padding: 5px 9px; font-size: 11.5px; font-weight: 600;
+    color: var(--muted); background: var(--surface); transition: background-color var(--motion-fast), color var(--motion-fast);
+    user-select: none;
+}
+.tc-segment:hover span { background: var(--surface-3); color: var(--text); }
+.tc-segment input:focus-visible + span { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.tc-segment input:checked + span { font-weight: 700; }
+.tc-segment-available input:checked + span { background: var(--success-bg); color: var(--success); box-shadow: inset 0 0 0 1px var(--success-border); }
+.tc-segment-absent input:checked + span { background: var(--danger-bg); color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger-border); }
+.tc-segment-buffer input:checked + span { background: var(--warning-bg); color: var(--warning); box-shadow: inset 0 0 0 1px var(--warning-border); }
+.tc-segment-training input:checked + span { background: var(--info-bg); color: var(--info); box-shadow: inset 0 0 0 1px var(--info-border); }
+.tc-member-row td { padding: 5px 6px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
+.tc-actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+.tc-result { font-size: 12.5px; font-weight: 600; }
+.tc-result.ok { color: var(--success); }
+.tc-result.err { color: var(--danger); }
+.tc-holiday-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+</style>
+
+<div class="tc-page">
+    <header class="module-page-head">
+        <h2 class="module-page-title">Team Calendar</h2>
+        <p class="module-page-desc">Holidays and weekends with per-day availability editing.</p>
+    </header>
+
+    <div class="tc-toolbar">
+        <a class="tc-nav-btn" href="?month={{ prev_month }}&date={{ selected_date }}&office={{ selected_office }}" aria-label="Previous month">&lsaquo;</a>
+        <p class="tc-month-label">{{ month_label }}</p>
+        <a class="tc-nav-btn" href="?month={{ next_month }}&date={{ selected_date }}&office={{ selected_office }}" aria-label="Next month">&rsaquo;</a>
+        <form method="get" action="">
+            <input type="hidden" name="month" value="{{ month_value }}">
+            <input type="hidden" name="date" value="{{ selected_date }}">
+            <label for="tc-office" class="tc-muted">Office</label>
+            <select id="tc-office" name="office" class="tc-select" onchange="this.form.submit()">
+                <option value="">All offices</option>
+                {% for office in offices %}
+                <option value="{{ office }}"{% if office == selected_office %} selected{% endif %}>{{ office }}</option>
+                {% endfor %}
+            </select>
+            <noscript><button type="submit" class="tc-btn">Apply</button></noscript>
+        </form>
+    </div>
+
+    {% if selected_office %}
+    <div class="tc-toolbar tc-upload">
+        <strong style="font-size:13px;">Holiday calendar ({{ selected_office }})</strong>
+        <input type="file" id="tc-holiday-file" accept=".xlsx,.xlsm,.csv" aria-label="Holiday calendar file">
+        <button type="button" class="tc-btn" id="tc-upload-btn">Import holidays</button>
+        <span class="tc-result" id="tc-upload-result" role="status" aria-live="polite"></span>
+        <span style="color:var(--muted);font-size:12px;">Download the Ericsson calendar in ERIlink, then import it here.</span>
+    </div>
+    {% endif %}
+
+    <div class="tc-layout">
+        <section class="tc-calendar-card" aria-label="Month calendar">
+            <table class="tc-table">
+                <thead>
+                    <tr>{% for label in weekday_labels %}<th scope="col">{{ label }}</th>{% endfor %}</tr>
+                </thead>
+                <tbody>
+                    {% for week in weeks %}
+                    <tr>
+                        {% for cell in week %}
+                        <td>
+                            <a class="tc-cell{% if not cell.in_month %} is-out{% endif %}{% if cell.reason == 'Weekend' %} is-weekend{% elif cell.reason %} is-holiday{% endif %}{% if cell.is_today %} is-today{% endif %}{% if cell.day|date:'Y-m-d' == selected_date %} is-selected{% endif %}"
+                               href="?month={{ month_value }}&date={{ cell.day|date:'Y-m-d' }}&office={{ selected_office }}"
+                               aria-label="{{ cell.day|date:'j F Y' }}{% if cell.reason %} - {{ cell.reason }}{% endif %}">
+                                <span class="tc-day-num">{{ cell.day|date:'j' }}</span>
+                                {% if cell.reason == 'Weekend' %}
+                                <span class="tc-badge tc-badge-weekend">Weekend</span>
+                                {% elif cell.reason %}
+                                <span class="tc-badge tc-badge-holiday" title="{{ cell.reason }}">{{ cell.reason }}</span>
+                                {% endif %}
+                            </a>
+                        </td>
+                        {% endfor %}
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            {% if holidays_in_view %}
+            <div class="tc-holiday-chips">
+                {% for day, name in holidays_in_view %}
+                <span class="tc-badge tc-badge-holiday">{{ day|date:'d M' }} · {{ name }}</span>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </section>
+
+        <section class="tc-day-card" aria-label="Availability for the selected day">
+            <div class="tc-day-head">
+                <h3>{{ selected_date }}</h3>
+                {% if selected_reason == 'Weekend' %}
+                <span class="tc-reason-chip weekend">Weekend</span>
+                {% elif selected_reason %}
+                <span class="tc-reason-chip">{{ selected_reason }}</span>
+                {% endif %}
+            </div>
+            <div class="tc-members">
+                <table style="width:100%;border-collapse:collapse;">
+                    <tbody>
+                        {% for row in member_rows %}
+                        <tr class="tc-member-row" data-user-id="{{ row.member.id }}">
+                            <td>{{ row.member.employee_name|default:row.member.username }}</td>
+                            <td>
+                                <div class="tc-segmented">
+                                    {% for value, label in status_choices %}
+                                    <label class="tc-segment tc-segment-{{ value|lower }}">
+                                        <input type="radio" name="status_{{ row.member.id }}" value="{{ value }}"{% if row.status == value %} checked{% endif %}>
+                                        <span>{{ label }}</span>
+                                    </label>
+                                    {% endfor %}
+                                </div>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <div class="tc-actions">
+                <button type="button" class="tc-btn" id="tc-all-available">All Available</button>
+                <button type="button" class="tc-btn tc-btn-primary" id="tc-submit">Submit</button>
+                <span class="tc-result" id="tc-submit-result" role="status" aria-live="polite"></span>
+            </div>
+        </section>
+    </div>
+</div>
+
+<script>
+(function () {
+    "use strict";
+    var bulkUrl = "{% url 'team_availability_bulk_update' %}";
+    var uploadUrl = "{% url 'team_holiday_upload' %}";
+    var selectedDate = "{{ selected_date }}";
+    var selectedOffice = "{{ selected_office|escapejs }}";
+    var root = document.querySelector('.tc-page');
+
+    function csrfToken() {
+        var match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+        return match ? decodeURIComponent(match[1]) : '';
+    }
+
+    function statuses() {
+        var out = {};
+        root.querySelectorAll('.tc-member-row').forEach(function (row) {
+            var checked = row.querySelector('input[type="radio"]:checked');
+            out[row.dataset.userId] = checked ? checked.value : 'Available';
+        });
+        return out;
+    }
+
+    var allBtn = document.getElementById('tc-all-available');
+    if (allBtn) {
+        allBtn.addEventListener('click', function () {
+            root.querySelectorAll('.tc-member-row').forEach(function (row) {
+                var input = row.querySelector('input[type="radio"][value="Available"]');
+                if (input) input.checked = true;
+            });
+        });
+    }
+
+    var submitBtn = document.getElementById('tc-submit');
+    var submitResult = document.getElementById('tc-submit-result');
+    if (submitBtn) {
+        submitBtn.addEventListener('click', function () {
+            var map = statuses();
+            var entries = Object.keys(map).map(function (uid) {
+                return { user_id: uid, status: map[uid], note: '' };
+            });
+            submitBtn.disabled = true;
+            submitResult.textContent = 'Saving...';
+            submitResult.className = 'tc-result';
+            fetch(bulkUrl, {
+                method: 'POST',
+                redirect: 'error',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken() },
+                body: JSON.stringify({ date: selectedDate, entries: entries })
+            }).then(function (resp) {
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                return resp.json();
+            }).then(function (data) {
+                submitResult.textContent = 'Saved ' + data.updated + ' member(s) for ' + data.date + '.';
+                submitResult.className = 'tc-result ok';
+            }).catch(function (err) {
+                submitResult.textContent = 'Not saved: ' + err.message;
+                submitResult.className = 'tc-result err';
+            }).then(function () { submitBtn.disabled = false; });
+        });
+    }
+
+    var uploadBtn = document.getElementById('tc-upload-btn');
+    if (uploadBtn) {
+        uploadBtn.addEventListener('click', function () {
+            var fileInput = document.getElementById('tc-holiday-file');
+            var out = document.getElementById('tc-upload-result');
+            if (!fileInput.files.length) { out.textContent = 'Choose a file first.'; out.className = 'tc-result err'; return; }
+            if (!selectedOffice) { out.textContent = 'Select an office first.'; out.className = 'tc-result err'; return; }
+            var form = new FormData();
+            form.append('holiday_file', fileInput.files[0]);
+            form.append('office', selectedOffice);
+            uploadBtn.disabled = true;
+            out.textContent = 'Importing...';
+            out.className = 'tc-result';
+            fetch(uploadUrl, {
+                method: 'POST',
+                redirect: 'error',
+                headers: { 'X-CSRFToken': csrfToken() },
+                body: form
+            }).then(function (resp) {
+                return resp.json().then(function (data) { return { ok: resp.ok, data: data }; });
+            }).then(function (result) {
+                if (!result.ok) throw new Error(result.data.error || 'Import failed');
+                out.textContent = 'Imported ' + result.data.parsed + ' (new ' + result.data.created + ', updated ' + result.data.updated + '). Reloading...';
+                out.className = 'tc-result ok';
+                window.setTimeout(function () { window.location.reload(); }, 900);
+            }).catch(function (err) {
+                out.textContent = 'Import failed: ' + err.message;
+                out.className = 'tc-result err';
+            }).then(function () { uploadBtn.disabled = false; });
+        });
+    }
+})();
+</script>
+{% endblock %}
