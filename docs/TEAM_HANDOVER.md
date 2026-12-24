@@ -34,7 +34,7 @@ All routes are registered in `dashboard/urls.py`; the menu labels come from `das
 | `/login/`, `/` | Login | Log in to the app. |
 | `/home/` | Home | Role-based launcher showing the modules available to your role. |
 | `/planning/` | CR Planning | Select a **night date** and one or more regions; run tasks 1–5, watch status/logs, and download shared artefacts. |
-| `/contact-us/` | Contact Us | Team contact cards for Enjoy Maity and Karan Loomba (email links, phone placeholders). |
+| `/contact-us/` | Contact Us | Team contact cards for Enjoy Maity and Karan Loomba (email + focus; no phone) with guidance for requests, access and night-shift issues. |
 | `/night-execution/` | Night Execution | Select the **execution date**, fetch CRs assigned to the logged-in user, and start per-CR buttons: Automation Template, Activity HC, Activity CLI, CR Implementation Task, CR Closure. |
 | `/night-spoc/` | Night-SPOC Dashboard | Coordination view for the night shift. |
 | `/region-crs/` | Region CRs | Fetch/save CR rows by **execution date** and region. Save permission is limited to Admin, Validator, and Night-SPOC roles, except rows missing region/circle, which any logged-in user can edit until both values are saved. Clicking a region tab selects that region and makes its rows editable. |

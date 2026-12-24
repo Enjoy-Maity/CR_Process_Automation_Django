@@ -94,6 +94,9 @@ product at night rather than a dimmed copy.
 | Text           | `#2e3440` | `#eceff4` |
 | Muted          | `#4c566a` | `#aab6c6` |
 | Border         | `#dbe1ea` | `#303a48` |
+| Success        | `#09844c` | `#4ade80` |
+| Warning        | `#ad5f04` | `#fbbf24` |
+| Danger         | `#cc2828` | `#f87171` |
 
 Dark form fields use dedicated tokens so every control stays findable on the
 dark ground: fill `--field-bg: #232c38`, border `--field-border: #9aa7bc`
@@ -101,9 +104,6 @@ dark ground: fill `--field-bg: #232c38`, border `--field-border: #9aa7bc`
 1.4.11's 3:1), text `#eceff4` (12.2:1), placeholder `#a3b0c3` (6.4:1).
 Borders are split by job: `--border` is a decorative divider, `--border-strong`
 outlines controls.
-| Success        | `#09844c` | `#4ade80` |
-| Warning        | `#ad5f04` | `#fbbf24` |
-| Danger         | `#cc2828` | `#f87171` |
 
 The command bar is a calm Ericsson Dark Blue band (a tight dark-blue gradient)
 in both themes, with ghost icon controls; only the current page gets a filled
@@ -235,9 +235,13 @@ The region tabs (`North`/`West`/`East`/`South`) drive that selection from this p
 - The theme maps Django's admin variable contract (`--primary`,
   `--header-bg`, `--body-bg`, `--link-fg`, `--button-bg`, message colours,
   …) onto the same palette as the rest of the app. The header keeps the app's
-  teal gradient, modules become rounded surface cards, and tables, forms,
-  buttons, messages, the nav sidebar, popups and the login page follow the
-  same tokens.
+  Ericsson Dark Blue treatment, modules become rounded surface cards, and
+  tables, forms, buttons, messages, the nav sidebar, popups and the login page
+  follow the same tokens.
+- Section caption bars are quiet surface strips (not saturated blue blocks),
+  the logout control is neutral like the app header, and the dark admin theme
+  uses the same charcoal surfaces as the app, so `/admin/models/` feels like
+  the same product in both themes.
 - The admin's colour mode is bridged to `localStorage["cr-theme"]`:
   opening `/admin/models/` applies the app's saved light/dark choice, and
   using the admin's own theme toggle writes the result back. With neither
@@ -283,11 +287,14 @@ so the table stays scannable while every value remains reachable.
   stacked, scrollable sections of cards — no dropdowns. Each card shows the
   entry label, icon and description for a module the signed-in role may open.
 - The module sidebar is grouped by the same sections in registry order, with a
-  per-entry icon and label. It is collapsible via the chevron toggle: collapsed
-  it becomes an icon-only rail (still navigable, thin custom scrollbar), the
-  chevron flips to point outward, and the state persists in
-  `localStorage["cr-sidebar-collapsed"]`. On narrow viewports (< 980 px) the
-  expanded sidebar is a drawer and the collapsed state is a compact bar.
+  per-entry icon inside a rounded icon tile and the entry label. It is
+  collapsible via the chevron toggle: collapsed it becomes an icon-only rail
+  (still navigable, thin custom scrollbar), the chevron flips to point
+  outward, and the state persists in `localStorage["cr-sidebar-collapsed"]`.
+  In the rail, hovering or focusing an icon shows the entry label in a
+  JS-positioned, body-level tooltip (so it is not clipped by the sidebar's
+  scroll container). On narrow viewports (< 980 px) the expanded sidebar is a
+  drawer and the collapsed state is a compact bar.
 - Unknown or blank roles are treated as Executor (fail closed), and the
   header keeps the staff-only Admin anchor. A denied page renders
   `dashboard/403.html` with the required role and the user's own navigation

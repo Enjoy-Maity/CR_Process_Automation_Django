@@ -36,7 +36,7 @@ registry entry so its API gate keeps working).
 | --- | --- |
 | `GET /mail/client-bridge/downloads/` | JSON: `extension`/`package` `{url, available}`, `helper_health_url`, `loopback_only`. |
 | `GET /mail/client-bridge/extension.zip` | The browser extension alone (`outlook_bridge/extension/`), zipped on demand. |
-| `GET /mail/client-bridge/client.zip` | Full client package (`outlook_bridge/`: extension, native host, installer scripts, background helper, README). |
+| `GET /mail/client-bridge/client.zip` | Client package: allowlisted files only (`PACKAGE_ALLOWLIST` in `dashboard/Mail/bridge.py`) - `CLIENT_GUIDE.md`, the extension, `native_host.py`, `install.ps1`/`uninstall.ps1` and the double-click `Install-OutlookBridge.cmd`/`Uninstall-OutlookBridge.cmd`; developer files (README, host manifest template, `run_host.bat`) are excluded. |
 
 All three are Validator+ JSON-gated and return `404` JSON when
 `outlook_bridge/` is not deployed next to the Django project.
