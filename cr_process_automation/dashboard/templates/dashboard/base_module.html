@@ -33,7 +33,7 @@
                         <div class="option-list">
                             {% for item in section.entries %}
                             <a href="{% url item.url_name %}" class="option-btn {% if selected_option == item.key %}active{% endif %}"{% if selected_option == item.key %} aria-current="page"{% endif %}>
-                                <span class="option-icon" aria-hidden="true">{% include 'dashboard/_module_icon.html' with icon=item.icon %}</span>
+                                <span class="option-icon" aria-hidden="true" data-tooltip="{{ item.label }}">{% include 'dashboard/_module_icon.html' with icon=item.icon %}</span>
                                 <span class="option-label">{{ item.label }}</span>
                             </a>
                             {% endfor %}
@@ -94,6 +94,60 @@
         toggle.addEventListener('click', function () {
             apply(!layout.classList.contains('sidebar-collapsed'), true);
         });
+    })();
+
+    // Icon-only rail: show the entry label in a body-level tooltip so it is
+    // not clipped by the sidebar's scroll container.
+    (function () {
+        var layout = document.getElementById('module-layout');
+        if (!layout) return;
+        var tip = null;
+
+        function ensureTip() {
+            if (!tip) {
+                tip = document.createElement('div');
+                tip.className = 'sidebar-rail-tooltip';
+                tip.setAttribute('role', 'tooltip');
+                document.body.appendChild(tip);
+            }
+            return tip;
+        }
+
+        function show(anchor, label) {
+            if (!layout.classList.contains('sidebar-collapsed') || window.innerWidth <= 980) return;
+            var node = ensureTip();
+            node.textContent = label;
+            var rect = anchor.getBoundingClientRect();
+            node.style.top = (rect.top + rect.height / 2) + 'px';
+            node.style.left = (rect.right + 10) + 'px';
+            node.style.transform = 'translateY(-50%)';
+            node.classList.add('is-visible');
+        }
+
+        function hide() {
+            if (tip) tip.classList.remove('is-visible');
+        }
+
+        function entryIcon(target) {
+            var anchor = target && target.closest ? target.closest('.option-btn') : null;
+            if (!anchor) return null;
+            var icon = anchor.querySelector('.option-icon[data-tooltip]');
+            return icon ? { anchor: anchor, label: icon.getAttribute('data-tooltip') } : null;
+        }
+
+        layout.addEventListener('mouseover', function (event) {
+            var hit = entryIcon(event.target);
+            if (hit) show(hit.anchor, hit.label);
+        });
+        layout.addEventListener('mouseout', function (event) {
+            if (entryIcon(event.target)) hide();
+        });
+        layout.addEventListener('focusin', function (event) {
+            var hit = entryIcon(event.target);
+            if (hit) show(hit.anchor, hit.label);
+        });
+        layout.addEventListener('focusout', hide);
+        window.addEventListener('scroll', hide, true);
     })();
 </script>
 {% endblock %}
