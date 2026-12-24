@@ -10,48 +10,48 @@
 
 :root,
 html[data-theme="light"] {
-    --app-bg: #f3f6fa;
+    --app-bg: #eceff4;
     --app-surface: #ffffff;
-    --app-surface-2: #f8fafc;
-    --app-surface-3: #eef4fb;
+    --app-surface-2: #f7f9fc;
+    --app-surface-3: #eceff4;
     --app-primary: #0082c6;
     --app-primary-dark: #0069c2;
-    --app-link: #0082c6;
-    --app-header-from: #0082c6;
-    --app-header-to: #002561;
-    --app-text: #152438;
-    --app-text-secondary: #33465e;
-    --app-muted: #526277;
-    --app-border: #d7e0eb;
-    --app-border-strong: #b8c7d9;
-    --app-success: #137a4b;
-    --app-success-bg: #e8f7ef;
-    --app-warning: #9a5206;
-    --app-warning-bg: #fef5e7;
-    --app-danger: #c0243b;
-    --app-danger-bg: #fdecef;
-    --app-info-bg: #e8f3fd;
+    --app-link: #0069c2;
+    --app-header-from: #002561;
+    --app-header-to: #003f78;
+    --app-text: #2e3440;
+    --app-text-secondary: #3b4252;
+    --app-muted: #4c566a;
+    --app-border: #d8dee9;
+    --app-border-strong: #6a7a90;
+    --app-success: #3e6b45;
+    --app-success-bg: #edf5e8;
+    --app-warning: #8a5b12;
+    --app-warning-bg: #fcf4e3;
+    --app-danger: #a62f3f;
+    --app-danger-bg: #fbecee;
+    --app-info-bg: #e7eff7;
     --app-on-primary: #ffffff;
-    --app-shadow: 0 4px 14px rgba(15, 35, 60, 0.07);
-    --app-shadow-sm: 0 1px 2px rgba(15, 35, 60, 0.05);
-    --app-radius: 10px;
-    --app-focus: #1174e6;
+    --app-shadow: 0 4px 14px rgba(46, 52, 64, 0.07);
+    --app-shadow-sm: 0 1px 2px rgba(46, 52, 64, 0.05);
+    --app-radius: 8px;
+    --app-focus: #0082c6;
 
     /* Django admin variable contract. */
-    --primary: var(--app-primary);
+    --primary: #0072b4;
     --secondary: var(--app-primary-dark);
-    --accent: #e7f2fc;
+    --accent: #e6f2fa;
     --primary-fg: #ffffff;
 
     --body-fg: var(--app-text);
     --body-bg: var(--app-bg);
     --body-quiet-color: var(--app-muted);
     --body-medium-color: var(--app-text-secondary);
-    --body-loud-color: #0d1a28;
+    --body-loud-color: #2e3440;
 
     --header-color: #ffffff;
     --header-branding-color: #ffffff;
-    --header-bg: var(--app-primary);
+    --header-bg: var(--app-header-from);
     --header-link-color: #ffffff;
 
     --breadcrumbs-fg: var(--app-muted);
@@ -73,24 +73,24 @@ html[data-theme="light"] {
     --message-error-bg: var(--app-danger-bg);
 
     --darkened-bg: var(--app-surface-3);
-    --selected-bg: #e7f2fc;
-    --selected-row: #e7f2fc;
+    --selected-bg: #e6f2fa;
+    --selected-row: #e6f2fa;
 
     --button-fg: #ffffff;
-    --button-bg: var(--app-primary);
+    --button-bg: var(--primary);
     --button-hover-bg: var(--app-primary-dark);
     --default-button-bg: #0069c2;
     --default-button-hover-bg: #005499;
     --close-button-bg: #475569;
     --close-button-hover-bg: #334155;
     --delete-button-bg: var(--app-danger);
-    --delete-button-hover-bg: #a31d32;
+    --delete-button-hover-bg: #8f2433;
 
     --object-tools-fg: #ffffff;
-    --object-tools-bg: #33465e;
-    --object-tools-hover-bg: #152438;
+    --object-tools-bg: #3b4252;
+    --object-tools-hover-bg: #2e3440;
 
-    --font-family-primary: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-family-primary: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
     --font-family-monospace: "Cascadia Code", "Consolas", "SFMono-Regular", monospace;
 
     color-scheme: light;
@@ -99,46 +99,46 @@ html[data-theme="light"] {
 /* ── Dark theme ────────────────────────────────────────────────────── */
 
 html[data-theme="dark"] {
-    --app-bg: #0c1522;
-    --app-surface: #122033;
-    --app-surface-2: #17283d;
-    --app-surface-3: #1e334d;
-    --app-primary: #0082c6;
+    --app-bg: #2e3440;
+    --app-surface: #3b4252;
+    --app-surface-2: #3f4756;
+    --app-surface-3: #434c5e;
+    --app-primary: #48a8fa;
     --app-primary-dark: #0069c2;
-    --app-link: #48a8fa;
-    --app-header-from: #00152c;
-    --app-header-to: #002561;
-    --app-text: #e8eff8;
-    --app-text-secondary: #c6d4e6;
-    --app-muted: #9fb3cc;
-    --app-border: #29405c;
-    --app-border-strong: #3b5678;
-    --app-success: #4ade80;
-    --app-success-bg: #17362a;
-    --app-warning: #fbbf24;
-    --app-warning-bg: #362910;
-    --app-danger: #f87171;
-    --app-danger-bg: #3b1d28;
-    --app-info-bg: #0a2c4e;
+    --app-link: #8cc6fd;
+    --app-header-from: #002561;
+    --app-header-to: #003f78;
+    --app-text: #eceff4;
+    --app-text-secondary: #d8dee9;
+    --app-muted: #c0cad9;
+    --app-border: #4c566a;
+    --app-border-strong: #9aa7bc;
+    --app-success: #a3be8c;
+    --app-success-bg: #2d3a2f;
+    --app-warning: #ebcb8b;
+    --app-warning-bg: #3a3226;
+    --app-danger: #ff99a3;
+    --app-danger-bg: #3b2a31;
+    --app-info-bg: #263a46;
     --app-on-primary: #ffffff;
-    --app-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
-    --app-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --app-shadow: 0 8px 24px rgba(20, 24, 32, 0.38);
+    --app-shadow-sm: 0 1px 2px rgba(20, 24, 32, 0.3);
     --app-focus: #48a8fa;
 
-    --primary: #0082c6;
-    --secondary: #0069c2;
-    --accent: #0a2c4e;
+    --primary: #1174e6;
+    --secondary: var(--app-primary-dark);
+    --accent: #21394f;
     --primary-fg: #ffffff;
 
     --body-fg: var(--app-text);
     --body-bg: var(--app-bg);
     --body-quiet-color: var(--app-muted);
     --body-medium-color: var(--app-text-secondary);
-    --body-loud-color: #ffffff;
+    --body-loud-color: #eceff4;
 
     --header-color: #ffffff;
     --header-branding-color: #ffffff;
-    --header-bg: #17283d;
+    --header-bg: var(--app-header-from);
     --header-link-color: #ffffff;
 
     --breadcrumbs-fg: var(--app-muted);
@@ -146,8 +146,8 @@ html[data-theme="dark"] {
     --breadcrumbs-bg: var(--app-surface);
 
     --link-fg: var(--app-link);
-    --link-hover-color: #85c2f7;
-    --link-selected-fg: #85c2f7;
+    --link-hover-color: #b3d8fe;
+    --link-selected-fg: var(--app-link);
 
     --hairline-color: var(--app-border);
     --border-color: var(--app-border);
@@ -160,22 +160,22 @@ html[data-theme="dark"] {
     --message-error-bg: var(--app-danger-bg);
 
     --darkened-bg: var(--app-surface-3);
-    --selected-bg: #0a2c4e;
-    --selected-row: #1a2f49;
+    --selected-bg: #21394f;
+    --selected-row: #21394f;
 
     --button-fg: #ffffff;
-    --button-bg: #0082c6;
-    --button-hover-bg: #0069c2;
+    --button-bg: var(--primary);
+    --button-hover-bg: #0f6ddb;
     --default-button-bg: #0069c2;
     --default-button-hover-bg: #005499;
-    --close-button-bg: #2a3f59;
-    --close-button-hover-bg: #3b5678;
-    --delete-button-bg: #c0243b;
-    --delete-button-hover-bg: #a31d32;
+    --close-button-bg: #434c5e;
+    --close-button-hover-bg: #4c566a;
+    --delete-button-bg: #a63d49;
+    --delete-button-hover-bg: #92343f;
 
-    --object-tools-fg: #e8eff8;
-    --object-tools-bg: #1e334d;
-    --object-tools-hover-bg: #29405c;
+    --object-tools-fg: #ffffff;
+    --object-tools-bg: #4c566a;
+    --object-tools-hover-bg: #2e3440;
 
     color-scheme: dark;
 }
@@ -184,46 +184,46 @@ html[data-theme="dark"] {
 @media (prefers-color-scheme: dark) {
     html[data-theme="auto"],
     html:not([data-theme]) {
-        --app-bg: #0c1522;
-        --app-surface: #122033;
-        --app-surface-2: #17283d;
-        --app-surface-3: #1e334d;
-        --app-primary: #0082c6;
+        --app-bg: #2e3440;
+        --app-surface: #3b4252;
+        --app-surface-2: #3f4756;
+        --app-surface-3: #434c5e;
+        --app-primary: #48a8fa;
         --app-primary-dark: #0069c2;
-        --app-link: #48a8fa;
-        --app-header-from: #00152c;
-        --app-header-to: #002561;
-        --app-text: #e8eff8;
-        --app-text-secondary: #c6d4e6;
-        --app-muted: #9fb3cc;
-        --app-border: #29405c;
-        --app-border-strong: #3b5678;
-        --app-success: #4ade80;
-        --app-success-bg: #17362a;
-        --app-warning: #fbbf24;
-        --app-warning-bg: #362910;
-        --app-danger: #f87171;
-        --app-danger-bg: #3b1d28;
-        --app-info-bg: #0a2c4e;
+        --app-link: #8cc6fd;
+        --app-header-from: #002561;
+        --app-header-to: #003f78;
+        --app-text: #eceff4;
+        --app-text-secondary: #d8dee9;
+        --app-muted: #c0cad9;
+        --app-border: #4c566a;
+        --app-border-strong: #9aa7bc;
+        --app-success: #a3be8c;
+        --app-success-bg: #2d3a2f;
+        --app-warning: #ebcb8b;
+        --app-warning-bg: #3a3226;
+        --app-danger: #ff99a3;
+        --app-danger-bg: #3b2a31;
+        --app-info-bg: #263a46;
         --app-on-primary: #ffffff;
-        --app-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
-        --app-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+        --app-shadow: 0 8px 24px rgba(20, 24, 32, 0.38);
+        --app-shadow-sm: 0 1px 2px rgba(20, 24, 32, 0.3);
         --app-focus: #48a8fa;
 
-        --primary: #0082c6;
-        --secondary: #0069c2;
-        --accent: #0a2c4e;
+        --primary: #1174e6;
+        --secondary: var(--app-primary-dark);
+        --accent: #21394f;
         --primary-fg: #ffffff;
 
         --body-fg: var(--app-text);
         --body-bg: var(--app-bg);
         --body-quiet-color: var(--app-muted);
         --body-medium-color: var(--app-text-secondary);
-        --body-loud-color: #ffffff;
+        --body-loud-color: #eceff4;
 
         --header-color: #ffffff;
         --header-branding-color: #ffffff;
-        --header-bg: #17283d;
+        --header-bg: var(--app-header-from);
         --header-link-color: #ffffff;
 
         --breadcrumbs-fg: var(--app-muted);
@@ -231,8 +231,8 @@ html[data-theme="dark"] {
         --breadcrumbs-bg: var(--app-surface);
 
         --link-fg: var(--app-link);
-        --link-hover-color: #85c2f7;
-        --link-selected-fg: #85c2f7;
+        --link-hover-color: #b3d8fe;
+        --link-selected-fg: var(--app-link);
 
         --hairline-color: var(--app-border);
         --border-color: var(--app-border);
@@ -245,22 +245,22 @@ html[data-theme="dark"] {
         --message-error-bg: var(--app-danger-bg);
 
         --darkened-bg: var(--app-surface-3);
-        --selected-bg: #0a2c4e;
-        --selected-row: #1a2f49;
+        --selected-bg: #21394f;
+        --selected-row: #21394f;
 
         --button-fg: #ffffff;
-        --button-bg: #0082c6;
-        --button-hover-bg: #0069c2;
+        --button-bg: var(--primary);
+        --button-hover-bg: #0f6ddb;
         --default-button-bg: #0069c2;
         --default-button-hover-bg: #005499;
-        --close-button-bg: #2a3f59;
-        --close-button-hover-bg: #3b5678;
-        --delete-button-bg: #c0243b;
-        --delete-button-hover-bg: #a31d32;
+        --close-button-bg: #434c5e;
+        --close-button-hover-bg: #4c566a;
+        --delete-button-bg: #a63d49;
+        --delete-button-hover-bg: #92343f;
 
-        --object-tools-fg: #e8eff8;
-        --object-tools-bg: #1e334d;
-        --object-tools-hover-bg: #29405c;
+        --object-tools-fg: #ffffff;
+        --object-tools-bg: #4c566a;
+        --object-tools-hover-bg: #2e3440;
 
         color-scheme: dark;
     }
@@ -758,7 +758,7 @@ select:focus,
 
 input[type="checkbox"],
 input[type="radio"] {
-    accent-color: #0082c6;
+    accent-color: var(--app-primary);
 }
 
 .form-row {
@@ -819,6 +819,12 @@ fieldset.module h2 {
     background: var(--app-surface-3);
     color: var(--app-text-secondary);
     border-bottom: 1px solid var(--hairline-color);
+}
+
+.calendar caption,
+.calendarbox h2 {
+    background: var(--app-surface-3);
+    color: var(--app-text);
 }
 
 /* ── Changelist ──────────────────────────────────────────────────── */

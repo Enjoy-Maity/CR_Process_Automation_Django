@@ -8,7 +8,7 @@
     height: 40px;
     padding: 0;
     color: rgba(255, 255, 255, 0.82);
-    background: transparent;
+    background: rgba(255, 255, 255, 0.08);
     border: 1px solid transparent;
     border-radius: 8px;
     cursor: pointer;
@@ -19,13 +19,13 @@
 }
 
 .theme-toggle:hover {
-    background: rgba(255, 255, 255, 0.12);
-    border-color: rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.16);
+    border-color: transparent;
     color: #ffffff;
 }
 
 .theme-toggle:active {
-    background: rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.2);
 }
 
 .theme-toggle:focus-visible {
@@ -65,21 +65,21 @@ html[data-theme="dark"] .theme-toggle-moon {
     transform: rotate(0deg) scale(1);
 }
 
-/* The login button sits on a light form panel, so it uses ink tokens. */
+/* The login button sits on the form panel, so it uses login surface tokens. */
 .login-page .theme-toggle {
     color: var(--login-accent, var(--login-blue, #0082c6));
     background: var(--login-surface, #ffffff);
-    border-color: var(--login-border, #d7e0eb);
+    border-color: var(--login-border-strong, #6a7a90);
 }
 
 .login-page .theme-toggle:hover {
     color: var(--login-accent, #0082c6);
-    background: var(--login-blue-soft, #e7f2fc);
+    background: var(--login-blue-soft, #e6f2fa);
     border-color: var(--login-accent, #0082c6);
 }
 
 .login-page .theme-toggle:active {
-    background: var(--login-blue-soft, #e7f2fc);
+    background: var(--login-blue-soft, #e6f2fa);
 }
 
 .login-page .theme-toggle:focus-visible {
