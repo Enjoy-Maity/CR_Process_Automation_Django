@@ -1167,6 +1167,11 @@ def start_task(request, task_id):
     def _runner():
         """Run the task in a background thread with isolated module globals."""
         global CURRENT_RUNNING_TASK
+        # Playwright needs a Proactor loop on Windows; daphne switches the
+        # policy to the Selector loop at import time (see utils/event_loop.py).
+        from .utils.event_loop import ensure_windows_proactor_event_loop_policy
+
+        ensure_windows_proactor_event_loop_policy()
         task_module = None
         thread_started = time.monotonic()
         log_user(

@@ -53,6 +53,11 @@ queue_ = None
 def itsm_thread_task(batch: list, session_file=None):
     global glogs, queue_
 
+    # Playwright needs a Proactor loop on Windows; daphne switches the
+    # policy to the Selector loop at import time (see utils/event_loop.py).
+    from dashboard.utils.event_loop import ensure_windows_proactor_event_loop_policy
+
+    ensure_windows_proactor_event_loop_policy()
     stop_Event = Event()
     with sync_playwright() as thread_playwright_instance:
         browser = thread_playwright_instance.chromium.launch(

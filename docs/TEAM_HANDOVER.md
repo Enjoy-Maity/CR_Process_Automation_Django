@@ -373,6 +373,8 @@ Configuration is read from the process environment or `cr_process_automation/das
 | Polling appears to keep sessions alive | It does not. Idle timeout is based on real activity; users will be logged out after `USER_IDLE_TIMEOUT_SECONDS`. |
 | Signed out unexpectedly on one device | Another login for the same account replaced this session (one device per user). Sign in again; the newest login always wins. |
 | Login works but the device is not remembered | The browser blocks the `cr_device_id` cookie. Single-session enforcement still works; only the device label/fingerprint cannot be persisted. |
+| Task fails with `no such column: ...created_at` (or another missing column) | The runtime database is behind the code. Run `python manage.py migrate` (both default and replica are migrated by `start.sh`/`start.bat` or `wsgi_app.py --migrate`) and restart the server. |
+| Playwright task fails with `NotImplementedError` in `asyncio.create_subprocess_exec` | Running under daphne/ASGI on Windows: importing daphne switches the asyncio policy to the Selector loop, which cannot spawn subprocesses. Task threads now reset the policy to the Proactor loop automatically (`dashboard/utils/event_loop.py`); make sure the server was restarted after this fix.
 | Team availability not updating live | WebSockets need an ASGI server (daphne). Under WSGI alone the page polls every ~5 s — updates are delayed, not lost. |
 | Availability submit rejected | Status must be one of Available/Absent/Buffer/Training, the date `YYYY-MM-DD`, and at most 1 day ahead. |
 | Mail job stuck in `pending` | The Outlook bridge is not installed/running on the composer's machine. Check the bridge status panel on `/mail/` and `outlook_bridge/README.md`. |
