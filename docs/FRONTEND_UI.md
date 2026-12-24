@@ -78,32 +78,37 @@ a light flash before dark styles apply.
 
 ## 5. Design tokens
 
-Light mode keeps the existing blue operations identity. Dark mode moves to deep
-petrol surfaces with cyan as the signal colour, so the console reads as a
-night-shift control room rather than a dimmed copy of the light theme.
+Both themes are grounded in the Ericsson palette: **Ericsson Blue**
+`#0082C6`, **Ericsson Dark Blue** `#002561` and white, with the digital
+accents `#1174E6` (focus / accent), `#0069C2` (link / hover) and `#48A8FA`
+(links on dark). Light mode is a white/blue operations console; dark mode is
+built on navy surfaces derived from Ericsson Dark Blue so it reads as the same
+product at night rather than a dimmed copy.
 
 | Role           | Light       | Dark        |
 | -------------- | ----------- | ----------- |
-| App background | `#edf3fa` | `#0a1214` |
-| Surface        | `#ffffff` | `#101b1e` |
-| Raised surface | `#f7f9fc` | `#152428` |
-| Primary        | `#0a5ea8` | `#67d4e8` |
-| Text           | `#1b2b3d` | `#e6f1f2` |
-| Muted          | `#6b7280` | `#94aeb2` |
-| Border         | `#d5dde8` | `#263c42` |
-| Success        | `#147d4b` | `#5ee0a0` |
-| Warning        | `#b45309` | `#f4b860` |
-| Danger         | `#c62d42` | `#ff8296` |
+| App background | `#f4f7fa` | `#00101f` |
+| Surface        | `#ffffff` | `#001a33` |
+| Raised surface | `#fafcfe` | `#00213f` |
+| Primary        | `#0082c6` | `#48a8fa` |
+| Text           | `#0c0c0c` | `#e8f1fa` |
+| Muted          | `#5f6d7c` | `#9fb3cc` |
+| Border         | `#dbe4ee` | `#0d3a64` |
+| Success        | `#09844c` | `#4ade80` |
+| Warning        | `#ad5f04` | `#fbbf24` |
+| Danger         | `#cc2828` | `#f87171` |
 
-Tables use a quiet raised header, row dividers instead of a full grid, sticky
-headers inside scroll regions, and tabular numerals for counts. Buttons share a
-single radius/weight system and differ only by role colour (start, fetch, save,
-download, sort). NIAM panels use the same tokens, so dark mode no longer inherits
-the old inline `#f7f9fc` panel or the non-wrapping note class.
+The command bar runs from Ericsson Dark Blue to Ericsson Blue (light) and
+from near-black navy to Dark Blue (dark). Tables use a quiet raised header,
+row dividers instead of a full grid, sticky headers inside scroll regions,
+and tabular numerals for counts. Buttons share a single radius/weight system
+and differ only by role colour (start, fetch, save, download, sort). NIAM
+panels use the same tokens, so dark mode no longer inherits the old inline
+`#f7f9fc` panel or the non-wrapping note class.
 
-Typography is local-first: `Aptos`/`Segoe UI` for the interface and
-`Cascadia Code`/`Consolas` for log and approval-code data. The login page keeps
-its existing Manrope face.
+Typography is local-first: a system-UI stack (`Segoe UI`/`system-ui`) for the
+interface and `Cascadia Code`/`Consolas` for log and approval-code data. No
+external font is loaded.
 
 Buttons no longer carry per-page ad-hoc colours. Every action maps to one of four
 token roles, so light/dark, hover, and disabled states resolve from the same
@@ -266,10 +271,12 @@ so the table stays scannable while every value remains reachable.
 - `/home/` renders `nav_sections_for_user()` from `dashboard/access.py` as
   stacked, scrollable sections of cards — no dropdowns. Each card shows the
   entry label, icon and description for a module the signed-in role may open.
-- The module sidebar is grouped by the same sections in registry order. It is
-  collapsible; the collapsed state persists in
-  `localStorage["cr-sidebar-collapsed"]`, and on narrow viewports it becomes a
-  responsive drawer.
+- The module sidebar is grouped by the same sections in registry order, with a
+  per-entry icon and label. It is collapsible via the chevron toggle: collapsed
+  it becomes an icon-only rail (still navigable, thin custom scrollbar), the
+  chevron flips to point outward, and the state persists in
+  `localStorage["cr-sidebar-collapsed"]`. On narrow viewports (< 980 px) the
+  expanded sidebar is a drawer and the collapsed state is a compact bar.
 - Unknown or blank roles are treated as Executor (fail closed), and the
   header keeps the staff-only Admin anchor. A denied page renders
   `dashboard/403.html` with the required role and the user's own navigation

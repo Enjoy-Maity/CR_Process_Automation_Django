@@ -66,15 +66,15 @@ html[data-theme="dark"] .theme-toggle-moon {
 
 /* The login button sits on a light form panel, so it uses ink tokens. */
 .login-page .theme-toggle {
-    color: var(--login-accent, var(--login-blue, #0b6bb8));
+    color: var(--login-accent, var(--login-blue, #0082c6));
     background: var(--login-surface, #ffffff);
     border-color: var(--login-border, #d7e0eb);
 }
 
 .login-page .theme-toggle:hover {
-    color: var(--login-accent, #0b6bb8);
+    color: var(--login-accent, #0082c6);
     background: var(--login-blue-soft, #e7f2fc);
-    border-color: var(--login-accent, #0b6bb8);
+    border-color: var(--login-accent, #0082c6);
 }
 
 .login-page .theme-toggle:active {
@@ -82,7 +82,7 @@ html[data-theme="dark"] .theme-toggle-moon {
 }
 
 .login-page .theme-toggle:focus-visible {
-    outline: 3px solid var(--login-accent, #0b6bb8);
+    outline: 3px solid var(--login-accent, #0082c6);
     outline-offset: 2px;
 }
 

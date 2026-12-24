@@ -17,9 +17,8 @@
                 </h3>
                 <button type="button" class="sidebar-toggle" id="sidebar-toggle"
                         aria-expanded="true" aria-controls="sidebar-menu-body" aria-label="Collapse sidebar">
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-                        <rect x="3" y="4" width="18" height="16" rx="2"/>
-                        <path d="M9 4v16"/>
+                    <svg class="toggle-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                        <path d="m15 18-6-6 6-6"/>
                     </svg>
                     <span class="sidebar-toggle-label">Collapse</span>
                 </button>
@@ -34,7 +33,8 @@
                         <div class="option-list">
                             {% for item in section.entries %}
                             <a href="{% url item.url_name %}" class="option-btn {% if selected_option == item.key %}active{% endif %}"{% if selected_option == item.key %} aria-current="page"{% endif %}>
-                                {{ item.label }}
+                                <span class="option-icon" aria-hidden="true">{% include 'dashboard/_module_icon.html' with icon=item.icon %}</span>
+                                <span class="option-label">{{ item.label }}</span>
                             </a>
                             {% endfor %}
                         </div>
@@ -65,7 +65,6 @@
     (function () {
         var layout = document.getElementById('module-layout');
         var toggle = document.getElementById('sidebar-toggle');
-        var menuBody = document.getElementById('sidebar-menu-body');
         if (!layout || !toggle) return;
         var STORAGE_KEY = 'cr-sidebar-collapsed';
 
@@ -82,7 +81,6 @@
             layout.classList.toggle('sidebar-collapsed', collapsed);
             toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
             toggle.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
-            if (menuBody) menuBody.hidden = collapsed;
             var label = toggle.querySelector('.sidebar-toggle-label');
             if (label) label.textContent = collapsed ? 'Expand' : 'Collapse';
             if (persist) {

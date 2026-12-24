@@ -14,11 +14,11 @@ html[data-theme="light"] {
     --app-surface: #ffffff;
     --app-surface-2: #f8fafc;
     --app-surface-3: #eef4fb;
-    --app-primary: #0b6bb8;
-    --app-primary-dark: #095a9b;
-    --app-link: #0b6bb8;
-    --app-header-from: #0b6bb8;
-    --app-header-to: #074b86;
+    --app-primary: #0082c6;
+    --app-primary-dark: #0069c2;
+    --app-link: #0082c6;
+    --app-header-from: #0082c6;
+    --app-header-to: #002561;
     --app-text: #152438;
     --app-text-secondary: #33465e;
     --app-muted: #526277;
@@ -35,7 +35,7 @@ html[data-theme="light"] {
     --app-shadow: 0 4px 14px rgba(15, 35, 60, 0.07);
     --app-shadow-sm: 0 1px 2px rgba(15, 35, 60, 0.05);
     --app-radius: 10px;
-    --app-focus: #1b7cd6;
+    --app-focus: #1174e6;
 
     /* Django admin variable contract. */
     --primary: var(--app-primary);
@@ -79,8 +79,8 @@ html[data-theme="light"] {
     --button-fg: #ffffff;
     --button-bg: var(--app-primary);
     --button-hover-bg: var(--app-primary-dark);
-    --default-button-bg: #095a9b;
-    --default-button-hover-bg: #074a82;
+    --default-button-bg: #0069c2;
+    --default-button-hover-bg: #005499;
     --close-button-bg: #475569;
     --close-button-hover-bg: #334155;
     --delete-button-bg: var(--app-danger);
@@ -103,11 +103,11 @@ html[data-theme="dark"] {
     --app-surface: #122033;
     --app-surface-2: #17283d;
     --app-surface-3: #1e334d;
-    --app-primary: #0b6bb8;
-    --app-primary-dark: #095a9b;
-    --app-link: #62b0f2;
-    --app-header-from: #0b5ea6;
-    --app-header-to: #063b6b;
+    --app-primary: #0082c6;
+    --app-primary-dark: #0069c2;
+    --app-link: #48a8fa;
+    --app-header-from: #00152c;
+    --app-header-to: #002561;
     --app-text: #e8eff8;
     --app-text-secondary: #c6d4e6;
     --app-muted: #9fb3cc;
@@ -119,15 +119,15 @@ html[data-theme="dark"] {
     --app-warning-bg: #362910;
     --app-danger: #f87171;
     --app-danger-bg: #3b1d28;
-    --app-info-bg: #16304d;
+    --app-info-bg: #0a2c4e;
     --app-on-primary: #ffffff;
     --app-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
     --app-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-    --app-focus: #62b0f2;
+    --app-focus: #48a8fa;
 
-    --primary: #0b6bb8;
-    --secondary: #095a9b;
-    --accent: #17314f;
+    --primary: #0082c6;
+    --secondary: #0069c2;
+    --accent: #0a2c4e;
     --primary-fg: #ffffff;
 
     --body-fg: var(--app-text);
@@ -160,14 +160,14 @@ html[data-theme="dark"] {
     --message-error-bg: var(--app-danger-bg);
 
     --darkened-bg: var(--app-surface-3);
-    --selected-bg: #17314f;
+    --selected-bg: #0a2c4e;
     --selected-row: #1a2f49;
 
     --button-fg: #ffffff;
-    --button-bg: #0b6bb8;
-    --button-hover-bg: #095a9b;
-    --default-button-bg: #095a9b;
-    --default-button-hover-bg: #074a82;
+    --button-bg: #0082c6;
+    --button-hover-bg: #0069c2;
+    --default-button-bg: #0069c2;
+    --default-button-hover-bg: #005499;
     --close-button-bg: #2a3f59;
     --close-button-hover-bg: #3b5678;
     --delete-button-bg: #c0243b;
@@ -188,11 +188,11 @@ html[data-theme="dark"] {
         --app-surface: #122033;
         --app-surface-2: #17283d;
         --app-surface-3: #1e334d;
-        --app-primary: #0b6bb8;
-        --app-primary-dark: #095a9b;
-        --app-link: #62b0f2;
-        --app-header-from: #0b5ea6;
-        --app-header-to: #063b6b;
+        --app-primary: #0082c6;
+        --app-primary-dark: #0069c2;
+        --app-link: #48a8fa;
+        --app-header-from: #00152c;
+        --app-header-to: #002561;
         --app-text: #e8eff8;
         --app-text-secondary: #c6d4e6;
         --app-muted: #9fb3cc;
@@ -204,15 +204,15 @@ html[data-theme="dark"] {
         --app-warning-bg: #362910;
         --app-danger: #f87171;
         --app-danger-bg: #3b1d28;
-        --app-info-bg: #16304d;
+        --app-info-bg: #0a2c4e;
         --app-on-primary: #ffffff;
         --app-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
         --app-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-        --app-focus: #62b0f2;
+        --app-focus: #48a8fa;
 
-        --primary: #0b6bb8;
-        --secondary: #095a9b;
-        --accent: #17314f;
+        --primary: #0082c6;
+        --secondary: #0069c2;
+        --accent: #0a2c4e;
         --primary-fg: #ffffff;
 
         --body-fg: var(--app-text);
@@ -245,14 +245,14 @@ html[data-theme="dark"] {
         --message-error-bg: var(--app-danger-bg);
 
         --darkened-bg: var(--app-surface-3);
-        --selected-bg: #17314f;
+        --selected-bg: #0a2c4e;
         --selected-row: #1a2f49;
 
         --button-fg: #ffffff;
-        --button-bg: #0b6bb8;
-        --button-hover-bg: #095a9b;
-        --default-button-bg: #095a9b;
-        --default-button-hover-bg: #074a82;
+        --button-bg: #0082c6;
+        --button-hover-bg: #0069c2;
+        --default-button-bg: #0069c2;
+        --default-button-hover-bg: #005499;
         --close-button-bg: #2a3f59;
         --close-button-hover-bg: #3b5678;
         --delete-button-bg: #c0243b;
@@ -758,7 +758,7 @@ select:focus,
 
 input[type="checkbox"],
 input[type="radio"] {
-    accent-color: #0b6bb8;
+    accent-color: #0082c6;
 }
 
 .form-row {

@@ -1,6 +1,7 @@
 /* ==========================================================================
    CR Process Automation (PS-CORE) — Design System & App Shell
-   Brand: Ericsson blue (#0b6bb8). Precision operations console.
+   Brand: Ericsson palette. Ericsson Blue #0082C6, Dark Blue #002561,
+   White #FFFFFF; digital accents #1174E6 / #0069C2 / #48A8FA.
    Keep plain hex values on --surface, --text, --muted and --border: Chart.js
    reads them directly through getComputedStyle().
    ========================================================================== */
@@ -9,71 +10,71 @@
     color-scheme: light;
 
     /* Surfaces & structure */
-    --bg: #f3f6fa;
+    --bg: #f4f7fa;
     --surface: #ffffff;
-    --surface-2: #f8fafc;
-    --surface-3: #eef4fb;
-    --surface-hover: #eaf3fc;
-    --surface-edit: #f2f8ff;
-    --border: #d7e0eb;
-    --border-strong: #b8c7d9;
+    --surface-2: #fafcfe;
+    --surface-3: #edf3f9;
+    --surface-hover: #e3effa;
+    --surface-edit: #f0f7fd;
+    --border: #dbe4ee;
+    --border-strong: #b3c6d9;
 
-    /* Typography colours */
-    --text: #152438;
-    --text-secondary: #33465e;
-    --muted: #526277;
+    /* Typography colours (Ericsson fg #0C0C0C / muted #6A6A6A family) */
+    --text: #0c0c0c;
+    --text-secondary: #2b3b4c;
+    --muted: #5f6d7c;
 
     /* Brand & semantic accents */
-    --primary: #0b6bb8;
-    --primary-hover: #095a9b;
-    --primary-active: #074a82;
-    --primary-dark: #095a9b;
-    --primary-soft: #e7f2fc;
+    --primary: #0082c6;
+    --primary-hover: #0069c2;
+    --primary-active: #005499;
+    --primary-dark: #002561;
+    --primary-soft: #e6f2fa;
     --on-primary: #ffffff;
-    --selected: #0b6bb8;
+    --selected: #0082c6;
 
-    --success: #137a4b;
-    --success-bg: #e8f7ef;
-    --success-border: #b2e2c7;
-    --warning: #9a5206;
-    --warning-bg: #fef5e7;
-    --warning-border: #f3d59b;
-    --warning-bg-hover: #fbeacc;
-    --danger: #c0243b;
-    --danger-bg: #fdecef;
-    --danger-border: #f5b8c2;
-    --info: #0b6bb8;
-    --info-bg: #e8f3fd;
-    --info-border: #b8daf8;
+    --success: #09844c;
+    --success-bg: #e7f6ee;
+    --success-border: #a9dcc3;
+    --warning: #ad5f04;
+    --warning-bg: #fdf4e6;
+    --warning-border: #f0d3a1;
+    --warning-bg-hover: #fbe8c9;
+    --danger: #cc2828;
+    --danger-bg: #fdecec;
+    --danger-border: #f2b9b9;
+    --info: #1174e6;
+    --info-bg: #e8f1fd;
+    --info-border: #b4d1f7;
 
-    --disabled: #e2e8f0;
-    --disabled-fg: #475569;
-    --overlay: rgba(9, 22, 38, 0.56);
+    --disabled: #e6e9ed;
+    --disabled-fg: #556270;
+    --overlay: rgba(0, 21, 44, 0.58);
 
-    /* Command bar (stays Ericsson blue in both themes) */
-    --header-from: #0b6bb8;
-    --header-to: #074b86;
+    /* Command bar: Ericsson Dark Blue -> Ericsson Blue */
+    --header-from: #002561;
+    --header-to: #0069c2;
 
     /* Button roles */
-    --btn-primary-bg: #0b6bb8;
-    --btn-primary-bg-hover: #095a9b;
-    --btn-primary-bg-active: #074a82;
-    --btn-primary-border: #0b6bb8;
+    --btn-primary-bg: #0082c6;
+    --btn-primary-bg-hover: #0069c2;
+    --btn-primary-bg-active: #005499;
+    --btn-primary-border: #0082c6;
     --btn-primary-fg: #ffffff;
 
     --btn-neutral-bg: #ffffff;
-    --btn-neutral-bg-hover: #e7f2fc;
-    --btn-neutral-border: #b8c7d9;
-    --btn-neutral-fg: #0b6bb8;
+    --btn-neutral-bg-hover: #e6f2fa;
+    --btn-neutral-border: #b3c6d9;
+    --btn-neutral-fg: #0069c2;
 
-    --btn-caution-bg: #fef5e7;
-    --btn-caution-bg-hover: #fbeacc;
-    --btn-caution-border: #f3d59b;
-    --btn-caution-fg: #9a5206;
+    --btn-caution-bg: #fdf4e6;
+    --btn-caution-bg-hover: #fbe8c9;
+    --btn-caution-border: #f0d3a1;
+    --btn-caution-fg: #ad5f04;
 
-    --btn-positive-bg: #15803d;
-    --btn-positive-bg-hover: #166534;
-    --btn-positive-border: #15803d;
+    --btn-positive-bg: #09844c;
+    --btn-positive-bg-hover: #076d3f;
+    --btn-positive-border: #09844c;
     --btn-positive-fg: #ffffff;
 
     /* Typography scale */
@@ -113,8 +114,8 @@
     --shadow-lg: 0 22px 52px rgba(8, 24, 46, 0.22);
 
     /* Focus & motion */
-    --focus-ring: #1b7cd6;
-    --focus-halo: rgba(27, 124, 214, 0.2);
+    --focus-ring: #1174e6;
+    --focus-halo: rgba(17, 116, 230, 0.2);
     --motion-fast: 140ms cubic-bezier(0.2, 0.7, 0.2, 1);
     --motion-base: 220ms cubic-bezier(0.2, 0.7, 0.2, 1);
 
@@ -128,29 +129,30 @@
 :root[data-theme="dark"] {
     color-scheme: dark;
 
-    --bg: #0c1522;
-    --surface: #122033;
-    --surface-2: #17283d;
-    --surface-3: #1e334d;
-    --surface-hover: #1a2f49;
-    --surface-edit: #152a44;
-    --border: #29405c;
-    --border-strong: #3b5678;
+    /* Navy surfaces derived from Ericsson Dark Blue #002561 */
+    --bg: #00101f;
+    --surface: #001a33;
+    --surface-2: #00213f;
+    --surface-3: #00294e;
+    --surface-hover: #00294e;
+    --surface-edit: #062a4c;
+    --border: #0d3a64;
+    --border-strong: #1a5289;
 
-    --text: #e8eff8;
-    --text-secondary: #c6d4e6;
+    --text: #e8f1fa;
+    --text-secondary: #c3d6ea;
     --muted: #9fb3cc;
 
-    --primary: #62b0f2;
-    --primary-hover: #85c2f7;
-    --primary-active: #4a9de8;
-    --primary-dark: #85c2f7;
-    --primary-soft: #17314f;
+    --primary: #48a8fa;
+    --primary-hover: #7dc0fc;
+    --primary-active: #2f9bf3;
+    --primary-dark: #7dc0fc;
+    --primary-soft: #0a2c4e;
     --on-primary: #ffffff;
-    --selected: #62b0f2;
+    --selected: #48a8fa;
 
     --success: #4ade80;
-    --success-bg: #17362a;
+    --success-bg: #10331f;
     --success-border: #2a6b4b;
     --warning: #fbbf24;
     --warning-bg: #362910;
@@ -159,35 +161,35 @@
     --danger: #f87171;
     --danger-bg: #3b1d28;
     --danger-border: #783244;
-    --info: #62b0f2;
-    --info-bg: #16304d;
-    --info-border: #2c5a8a;
+    --info: #48a8fa;
+    --info-bg: #0a2c4e;
+    --info-border: #1f5c94;
 
-    --disabled: #24354b;
+    --disabled: #0d2b4a;
     --disabled-fg: #9fb3cc;
-    --overlay: rgba(3, 8, 16, 0.76);
+    --overlay: rgba(0, 8, 18, 0.78);
 
-    --header-from: #0b5ea6;
-    --header-to: #063b6b;
+    --header-from: #00152c;
+    --header-to: #002561;
 
-    --btn-primary-bg: #0b6bb8;
-    --btn-primary-bg-hover: #095a9b;
-    --btn-primary-bg-active: #074a82;
-    --btn-primary-border: #2c86d6;
+    --btn-primary-bg: #1174e6;
+    --btn-primary-bg-hover: #2f8ff0;
+    --btn-primary-bg-active: #0069c2;
+    --btn-primary-border: #2f8ff0;
     --btn-primary-fg: #ffffff;
 
-    --btn-neutral-bg: #17283d;
-    --btn-neutral-bg-hover: #17314f;
-    --btn-neutral-border: #3b5678;
-    --btn-neutral-fg: #62b0f2;
+    --btn-neutral-bg: #00213f;
+    --btn-neutral-bg-hover: #0a2c4e;
+    --btn-neutral-border: #1a5289;
+    --btn-neutral-fg: #48a8fa;
 
     --btn-caution-bg: #362910;
     --btn-caution-bg-hover: #4a3814;
     --btn-caution-border: #6e531c;
     --btn-caution-fg: #fbbf24;
 
-    --btn-positive-bg: #15803d;
-    --btn-positive-bg-hover: #166534;
+    --btn-positive-bg: #09844c;
+    --btn-positive-bg-hover: #076d3f;
     --btn-positive-border: #2a8a4e;
     --btn-positive-fg: #ffffff;
 
@@ -196,8 +198,8 @@
     --shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
     --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.6);
 
-    --focus-ring: #62b0f2;
-    --focus-halo: rgba(98, 176, 242, 0.26);
+    --focus-ring: #48a8fa;
+    --focus-halo: rgba(72, 168, 250, 0.28);
 }
 
 /* ── Base reset & document ───────────────────────────────────────────── */
@@ -270,7 +272,7 @@ input[type="radio"] {
     width: 15px;
     height: 15px;
     margin: 0;
-    accent-color: #0b6bb8;
+    accent-color: #1174e6;
     cursor: pointer;
 }
 
@@ -417,7 +419,7 @@ input[type="radio"]:disabled {
 .top-nav a.active {
     background: #ffffff;
     border-color: #ffffff;
-    color: #0b6bb8;
+    color: #0082c6;
     text-decoration: none;
 }
 
@@ -716,37 +718,68 @@ input[type="radio"]:disabled {
     flex-shrink: 0;
 }
 
+.sidebar-toggle .toggle-chevron {
+    transition: transform var(--motion-fast);
+}
+
+.sidebar-collapsed .sidebar-toggle .toggle-chevron {
+    transform: rotate(180deg);
+}
+
 .sidebar-menu-body {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
+    padding-right: 2px;
     scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
 }
 
-.sidebar-menu-body[hidden],
-.sidebar-collapsed .sidebar-menu-body {
+.sidebar-menu-body::-webkit-scrollbar {
+    width: 6px;
+}
+
+.sidebar-menu-body::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.sidebar-menu-body::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: var(--border-strong);
+}
+
+.sidebar-menu-body:hover::-webkit-scrollbar-thumb {
+    background: var(--muted);
+}
+
+.sidebar-menu-body[hidden] {
     display: none;
 }
 
 .sidebar-sections {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 14px;
 }
 
 .sidebar-section {
     min-width: 0;
 }
 
+.sidebar-section + .sidebar-section {
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+}
+
 .sidebar-section-title {
     margin: 0 0 6px;
     padding: 0 10px;
     color: var(--muted);
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 700;
-    letter-spacing: 0.03em;
-    text-transform: none;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
 }
 
 .option-list {
@@ -760,6 +793,7 @@ input[type="radio"]:disabled {
     display: flex;
     align-items: center;
     justify-content: flex-start;
+    gap: 10px;
     min-height: 38px;
     padding: 8px 12px;
     border: 1px solid transparent;
@@ -774,10 +808,35 @@ input[type="radio"]:disabled {
         color var(--motion-fast);
 }
 
+.option-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
+    color: var(--muted);
+    transition: color var(--motion-fast);
+}
+
+.option-icon svg {
+    width: 18px;
+    height: 18px;
+}
+
+.option-label {
+    min-width: 0;
+}
+
 .option-btn:hover {
     background: var(--surface-3);
     color: var(--primary);
     text-decoration: none;
+}
+
+.option-btn:hover .option-icon,
+.option-btn.active .option-icon {
+    color: var(--primary);
 }
 
 .option-btn.active {
@@ -811,13 +870,14 @@ input[type="radio"]:disabled {
 
 .sidebar-collapsed .sidebar-head {
     justify-content: center;
-    margin-bottom: 0;
-    padding: 0;
-    border-bottom: 0;
+    margin-bottom: 8px;
+    padding: 0 0 8px;
 }
 
 .sidebar-collapsed .sidebar-head h3,
-.sidebar-collapsed .sidebar-toggle-label {
+.sidebar-collapsed .sidebar-toggle-label,
+.sidebar-collapsed .sidebar-section-title,
+.sidebar-collapsed .option-label {
     display: none;
 }
 
@@ -825,6 +885,43 @@ input[type="radio"]:disabled {
     width: 40px;
     min-height: 40px;
     padding: 0;
+}
+
+/* Collapsed rail: keep the icons navigable instead of hiding the menu. */
+.sidebar-collapsed .sidebar-menu-body {
+    display: block;
+    padding-right: 0;
+}
+
+.sidebar-collapsed .sidebar-sections {
+    gap: 8px;
+}
+
+.sidebar-collapsed .sidebar-section + .sidebar-section {
+    padding-top: 8px;
+}
+
+.sidebar-collapsed .option-list {
+    gap: 6px;
+}
+
+.sidebar-collapsed .option-btn {
+    justify-content: center;
+    padding: 9px 0;
+}
+
+.sidebar-collapsed .option-btn.active::before {
+    display: none;
+}
+
+.sidebar-collapsed .option-icon {
+    width: 20px;
+    height: 20px;
+}
+
+.sidebar-collapsed .option-icon svg {
+    width: 20px;
+    height: 20px;
 }
 
 /* ── Page headers ────────────────────────────────────────────────────── */
@@ -3524,6 +3621,11 @@ textarea:focus-visible,
 
     .sidebar-collapsed .sidebar-toggle {
         margin-left: auto;
+    }
+
+    /* On narrow screens the collapsed sidebar stays a compact bar. */
+    .sidebar-collapsed .sidebar-menu-body {
+        display: none;
     }
 
     .module-layout.sidebar-collapsed {

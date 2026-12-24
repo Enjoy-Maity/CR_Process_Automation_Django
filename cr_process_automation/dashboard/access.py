@@ -101,7 +101,7 @@ NAV_SECTIONS = (
                 "key": "mail_id_database",
                 "label": "Mail ID Database",
                 "url_name": "mail_id_database",
-                "icon": "mail",
+                "icon": "database",
                 "description": "Maintain To/Cc recipient mail ids per domain, circle and NOC.",
             },
         ],
