@@ -130,13 +130,11 @@
     }
     .ta-page .ta-segment:hover span { background: var(--surface-3); color: var(--text); }
     .ta-page .ta-segment input:focus-visible + span { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-    .ta-page .ta-segment-available input:checked + span { background: var(--success); color: #ffffff; }
-    .ta-page .ta-segment-absent input:checked + span { background: var(--danger); color: #ffffff; }
-    .ta-page .ta-segment-buffer input:checked + span { background: var(--warning); color: #ffffff; }
-    .ta-page .ta-segment-training input:checked + span { background: var(--btn-primary-bg); color: var(--btn-primary-fg); }
-    html[data-theme="dark"] .ta-page .ta-segment-available input:checked + span,
-    html[data-theme="dark"] .ta-page .ta-segment-absent input:checked + span,
-    html[data-theme="dark"] .ta-page .ta-segment-buffer input:checked + span { color: #071316; }
+    .ta-page .ta-segment input:checked + span { font-weight: 700; }
+    .ta-page .ta-segment-available input:checked + span { background: var(--success-bg); color: var(--success); box-shadow: inset 0 0 0 1px var(--success-border); }
+    .ta-page .ta-segment-absent input:checked + span { background: var(--danger-bg); color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger-border); }
+    .ta-page .ta-segment-buffer input:checked + span { background: var(--warning-bg); color: var(--warning); box-shadow: inset 0 0 0 1px var(--warning-border); }
+    .ta-page .ta-segment-training input:checked + span { background: var(--info-bg); color: var(--info); box-shadow: inset 0 0 0 1px var(--info-border); }
 
     .ta-page .ta-note-input { width: 100%; min-width: 150px; }
 

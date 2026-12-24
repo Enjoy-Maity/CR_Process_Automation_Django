@@ -87,19 +87,23 @@ product at night rather than a dimmed copy.
 
 | Role           | Light       | Dark        |
 | -------------- | ----------- | ----------- |
-| App background | `#f4f7fa` | `#00101f` |
-| Surface        | `#ffffff` | `#001a33` |
-| Raised surface | `#fafcfe` | `#00213f` |
+| App background | `#eef2f7` | `#000a14` |
+| Surface        | `#ffffff` | `#001b36` |
+| Raised surface | `#fafcfe` | `#00223f` |
 | Primary        | `#0082c6` | `#48a8fa` |
 | Text           | `#0c0c0c` | `#e8f1fa` |
 | Muted          | `#5f6d7c` | `#9fb3cc` |
-| Border         | `#dbe4ee` | `#0d3a64` |
+| Border         | `#d8e1eb` | `#0f3a63` |
 | Success        | `#09844c` | `#4ade80` |
 | Warning        | `#ad5f04` | `#fbbf24` |
 | Danger         | `#cc2828` | `#f87171` |
 
-The command bar runs from Ericsson Dark Blue to Ericsson Blue (light) and
-from near-black navy to Dark Blue (dark). Tables use a quiet raised header,
+The command bar is a calm Ericsson Dark Blue band (a tight dark-blue gradient)
+in both themes, with ghost icon controls; only the current page gets a filled
+white pill. Checkboxes and radios are custom-drawn from the same tokens, so
+they look identical in both themes and on every OS. Status chips use soft
+tinted backgrounds with a matching border and text colour instead of solid
+saturated fills. Tables use a quiet raised header,
 row dividers instead of a full grid, sticky headers inside scroll regions,
 and tabular numerals for counts. Buttons share a single radius/weight system
 and differ only by role colour (start, fetch, save, download, sort). NIAM

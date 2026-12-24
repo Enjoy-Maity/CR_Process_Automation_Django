@@ -7,9 +7,9 @@
     width: 40px;
     height: 40px;
     padding: 0;
-    color: #ffffff;
-    background: rgba(255, 255, 255, 0.1);
-    border: 1px solid rgba(255, 255, 255, 0.22);
+    color: rgba(255, 255, 255, 0.82);
+    background: transparent;
+    border: 1px solid transparent;
     border-radius: 8px;
     cursor: pointer;
     touch-action: manipulation;
@@ -19,12 +19,13 @@
 }
 
 .theme-toggle:hover {
-    background: rgba(255, 255, 255, 0.2);
-    border-color: rgba(255, 255, 255, 0.4);
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.18);
+    color: #ffffff;
 }
 
 .theme-toggle:active {
-    background: rgba(255, 255, 255, 0.26);
+    background: rgba(255, 255, 255, 0.18);
 }
 
 .theme-toggle:focus-visible {
