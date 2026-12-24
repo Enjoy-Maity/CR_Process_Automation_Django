@@ -8,6 +8,7 @@
  *
  * Usage: a container with [data-client-bridge] and the data-* download URLs;
  * optional [data-bridge-recheck] button and [data-bridge-status] output node.
+ * Header status dots ([data-bridge-dot]) reflect the latest detection.
  */
 (() => {
   "use strict";
@@ -186,7 +187,7 @@
       document.querySelectorAll("[data-client-bridge]")
     );
     if (container && !containers.includes(container)) containers.push(container);
-    if (!containers.length) return;
+    if (!containers.length && !document.querySelector("[data-bridge-dot]")) return;
     containers.forEach((item) => {
       const out = item.querySelector("[data-bridge-status]") || item;
       out.textContent = "Checking the Outlook bridge...";
@@ -197,39 +198,11 @@
     containers.forEach((item) => render(item, status, {}));
   }
 
-  function wireHeaderPanel() {
-    const toggle = document.getElementById("header-bridge-toggle");
-    const panel = document.getElementById("header-bridge-panel");
-    if (!toggle || !panel) return;
-
-    const close = (restoreFocus) => {
-      panel.hidden = true;
-      toggle.setAttribute("aria-expanded", "false");
-      if (restoreFocus) toggle.focus();
-    };
-
-    toggle.addEventListener("click", () => {
-      const opening = panel.hidden;
-      panel.hidden = !opening;
-      toggle.setAttribute("aria-expanded", opening ? "true" : "false");
-      if (opening) refresh(panel.querySelector("[data-client-bridge]") || panel);
-    });
-    document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && !panel.hidden) close(true);
-    });
-    document.addEventListener("click", (event) => {
-      if (panel.hidden) return;
-      if (panel.contains(event.target) || toggle.contains(event.target)) return;
-      close(false);
-    });
-  }
-
   function init() {
     document.querySelectorAll("[data-client-bridge]").forEach((container) => {
       const button = container.querySelector("[data-bridge-recheck]");
       if (button) button.addEventListener("click", () => refresh(container));
     });
-    wireHeaderPanel();
     refresh();
   }
 
