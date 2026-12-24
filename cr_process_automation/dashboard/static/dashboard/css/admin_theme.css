@@ -99,20 +99,20 @@ html[data-theme="light"] {
 /* ── Dark theme ────────────────────────────────────────────────────── */
 
 html[data-theme="dark"] {
-    --app-bg: #2e3440;
-    --app-surface: #3b4252;
-    --app-surface-2: #3f4756;
-    --app-surface-3: #434c5e;
+    --app-bg: #14181f;
+    --app-surface: #1b212b;
+    --app-surface-2: #202732;
+    --app-surface-3: #262f3c;
     --app-primary: #48a8fa;
     --app-primary-dark: #0069c2;
     --app-link: #8cc6fd;
-    --app-header-from: #002561;
-    --app-header-to: #003f78;
+    --app-header-from: #10141b;
+    --app-header-to: #1a212b;
     --app-text: #eceff4;
     --app-text-secondary: #d8dee9;
-    --app-muted: #c0cad9;
-    --app-border: #4c566a;
-    --app-border-strong: #9aa7bc;
+    --app-muted: #aab6c6;
+    --app-border: #303a48;
+    --app-border-strong: #8d9bb0;
     --app-success: #a3be8c;
     --app-success-bg: #2d3a2f;
     --app-warning: #ebcb8b;
@@ -168,14 +168,14 @@ html[data-theme="dark"] {
     --button-hover-bg: #0f6ddb;
     --default-button-bg: #0069c2;
     --default-button-hover-bg: #005499;
-    --close-button-bg: #434c5e;
-    --close-button-hover-bg: #4c566a;
+    --close-button-bg: #262f3c;
+    --close-button-hover-bg: #303a48;
     --delete-button-bg: #a63d49;
     --delete-button-hover-bg: #92343f;
 
     --object-tools-fg: #ffffff;
-    --object-tools-bg: #4c566a;
-    --object-tools-hover-bg: #2e3440;
+    --object-tools-bg: #303a48;
+    --object-tools-hover-bg: #202732;
 
     color-scheme: dark;
 }
@@ -184,20 +184,20 @@ html[data-theme="dark"] {
 @media (prefers-color-scheme: dark) {
     html[data-theme="auto"],
     html:not([data-theme]) {
-        --app-bg: #2e3440;
-        --app-surface: #3b4252;
-        --app-surface-2: #3f4756;
-        --app-surface-3: #434c5e;
+        --app-bg: #14181f;
+        --app-surface: #1b212b;
+        --app-surface-2: #202732;
+        --app-surface-3: #262f3c;
         --app-primary: #48a8fa;
         --app-primary-dark: #0069c2;
         --app-link: #8cc6fd;
-        --app-header-from: #002561;
-        --app-header-to: #003f78;
+        --app-header-from: #10141b;
+        --app-header-to: #1a212b;
         --app-text: #eceff4;
         --app-text-secondary: #d8dee9;
-        --app-muted: #c0cad9;
-        --app-border: #4c566a;
-        --app-border-strong: #9aa7bc;
+        --app-muted: #aab6c6;
+        --app-border: #303a48;
+        --app-border-strong: #8d9bb0;
         --app-success: #a3be8c;
         --app-success-bg: #2d3a2f;
         --app-warning: #ebcb8b;
@@ -253,14 +253,14 @@ html[data-theme="dark"] {
         --button-hover-bg: #0f6ddb;
         --default-button-bg: #0069c2;
         --default-button-hover-bg: #005499;
-        --close-button-bg: #434c5e;
-        --close-button-hover-bg: #4c566a;
+        --close-button-bg: #262f3c;
+        --close-button-hover-bg: #303a48;
         --delete-button-bg: #a63d49;
         --delete-button-hover-bg: #92343f;
 
         --object-tools-fg: #ffffff;
-        --object-tools-bg: #4c566a;
-        --object-tools-hover-bg: #2e3440;
+        --object-tools-bg: #303a48;
+        --object-tools-hover-bg: #202732;
 
         color-scheme: dark;
     }
@@ -1019,4 +1019,54 @@ textarea:focus-visible,
     #content {
         padding: 16px;
     }
+}
+
+/* -- Consistency with the app shell --------------------------------- */
+
+/* Section captions are quiet surface bars, not saturated blue blocks. */
+.module h2,
+.module caption,
+.inline-group h2 {
+    background: var(--app-surface-3);
+    color: var(--app-text);
+    border-bottom: 1px solid var(--hairline-color);
+}
+
+.module h2 a,
+.module caption a,
+.inline-group h2 a {
+    color: var(--app-text);
+}
+
+/* Logout is a neutral control, like the app header. */
+#header .admin-logout-icon,
+#header .admin-logout-icon:link,
+#header .admin-logout-icon:visited {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.22);
+}
+
+#header .admin-logout-icon:hover,
+#header .admin-logout-icon:focus-visible {
+    background: rgba(255, 255, 255, 0.2);
+    border-color: rgba(255, 255, 255, 0.4);
+}
+
+/* Changelists: keep the header row readable on every surface. */
+#changelist table thead th,
+#changelist table thead th a {
+    background: var(--app-surface-3);
+    color: var(--app-text);
+}
+
+/* The caption text is an <a class="section"> - beat Django's own rule. */
+.module caption a.section,
+.module h2 a.section,
+.inline-group h2 a.section {
+    color: var(--app-text);
+}
+
+.module caption a.section:hover,
+.module h2 a.section:hover {
+    color: var(--app-link);
 }
