@@ -14,6 +14,9 @@
  *   falls back to polling every 5s while WS is down and shows "Polling".
  *   Echo suppression uses a per-tab nonce so a second tab of the same user
  *   still receives live updates.
+ * - Holiday tools (when an office is selected): upload an xlsx/csv file or
+ *   download from ERIlink via JSON endpoints, showing server errors in
+ *   #holiday-status and reloading shortly after a successful import.
  */
 (function () {
     "use strict";
@@ -52,6 +55,95 @@
             ? (resp.headers.get("Content-Type") || "")
             : "";
         return contentType.toLowerCase().indexOf("application/json") !== -1;
+    }
+
+    function bootHolidayTools(root) {
+        if (!root) return;
+        var office = root.getAttribute("data-office") || "";
+        var uploadUrl = root.getAttribute("data-upload-url") || "";
+        var syncUrl = root.getAttribute("data-sync-url") || "";
+        var selectedDate = root.getAttribute("data-date") || "";
+
+        var fileInput = document.getElementById("holiday-file");
+        var uploadBtn = document.getElementById("holiday-upload-btn");
+        var syncBtn = document.getElementById("holiday-sync-btn");
+        var statusEl = document.getElementById("holiday-status");
+
+        function setStatus(message, ok) {
+            if (!statusEl) return;
+            statusEl.textContent = message;
+            statusEl.className = "ta-result " + (ok ? "ok" : "err");
+        }
+
+        function runRequest(btn, fetchUrl, options, workingText, label) {
+            if (!btn || btn.disabled || !fetchUrl) return;
+            btn.disabled = true;
+            if (statusEl) {
+                statusEl.textContent = workingText;
+                statusEl.className = "ta-result";
+            }
+            fetch(fetchUrl, options).then(function (resp) {
+                if (resp.redirected || !isJsonResponse(resp)) {
+                    throw new Error("Session expired or non-JSON response (HTTP " + resp.status + "). Please reload and log in again.");
+                }
+                return resp.json().then(function (data) {
+                    return { ok: resp.ok, status: resp.status, data: data || {} };
+                });
+            }).then(function (result) {
+                if (!result.ok) {
+                    var data = result.data;
+                    throw new Error((data && typeof data.error === "string" && data.error)
+                        ? data.error
+                        : (label + " failed (HTTP " + result.status + ")."));
+                }
+                var data = result.data;
+                setStatus("Imported " + data.parsed + " (new " + data.created + ", updated " + data.updated + "). Reloading...", true);
+                window.setTimeout(function () { window.location.reload(); }, 900);
+            }).catch(function (err) {
+                if (err && err.name === "TypeError") {
+                    setStatus(label + " failed (session expired or connection lost). Please reload and try again.", false);
+                } else {
+                    setStatus((err && err.message) ? err.message : (label + " failed. Please try again."), false);
+                }
+            }).then(function () {
+                btn.disabled = false;
+            });
+        }
+
+        if (uploadBtn) {
+            uploadBtn.addEventListener("click", function () {
+                if (!office) { setStatus("Select an office first.", false); return; }
+                if (!fileInput || !fileInput.files || !fileInput.files.length) {
+                    setStatus("Choose a file first.", false);
+                    return;
+                }
+                var form = new FormData();
+                form.append("holiday_file", fileInput.files[0]);
+                form.append("office", office);
+                form.append("year", selectedDate.slice(0, 4));
+                runRequest(uploadBtn, uploadUrl, {
+                    method: "POST",
+                    redirect: "error",
+                    headers: { "X-CSRFToken": csrfToken() },
+                    body: form
+                }, "Importing...", "Import");
+            });
+        }
+
+        if (syncBtn) {
+            syncBtn.addEventListener("click", function () {
+                if (!office) { setStatus("Select an office first.", false); return; }
+                runRequest(syncBtn, syncUrl, {
+                    method: "POST",
+                    redirect: "error",
+                    headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken() },
+                    body: JSON.stringify({
+                        office: office,
+                        year: Number(selectedDate.slice(0, 4))
+                    })
+                }, "Downloading from ERIlink...", "Download");
+            });
+        }
     }
 
     function boot() {
@@ -457,6 +549,22 @@
         // Open WebSocket (or fall back to polling under WSGI).
         setIndicator(true);
         connectWs();
+
+        bootHolidayTools(root);
+
+        // Progressive enhancement for GET filters (noscript buttons otherwise).
+        var officeSelect = document.getElementById("ta-office");
+        if (officeSelect && officeSelect.form) {
+            officeSelect.addEventListener("change", function () {
+                officeSelect.form.submit();
+            });
+        }
+        var dateInput = document.getElementById("availability-date");
+        if (dateInput && dateInput.form) {
+            dateInput.addEventListener("change", function () {
+                if (dateInput.value) dateInput.form.submit();
+            });
+        }
 
         window.TeamAvailability = {
             setAllAvailable: setAllAvailable,

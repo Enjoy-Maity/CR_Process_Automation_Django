@@ -2,7 +2,7 @@
 
 Weekends are derived (Saturday/Sunday), holidays come from the
 ``HolidayCalendar`` table filled by the ``sync_holidays`` command or the
-upload on the Team Calendar page.
+upload on the Team Availability page.
 """
 
 from __future__ import annotations
