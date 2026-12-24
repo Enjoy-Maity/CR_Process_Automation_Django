@@ -119,6 +119,7 @@ urlpatterns = [
     # ── Team Management (Admin/Validator) ──────────────────────────────────
     path('team/availability/', Team_views.team_availability_view, name='team_availability'),
     path('team/availability/analysis/', Team_views.team_availability_analysis_view, name='team_availability_analysis'),
+    # Legacy Team Calendar URL kept as a 302 redirect to Team Availability.
     path('team/calendar/', Team_views.team_calendar_view, name='team_calendar'),
     path('api/team/availability/bulk-update/', Team_views.team_availability_bulk_update, name='team_availability_bulk_update'),
     path('api/team/availability/analysis/', Team_views.team_availability_analysis_data, name='team_availability_analysis_data'),

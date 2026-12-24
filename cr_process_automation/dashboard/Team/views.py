@@ -10,6 +10,7 @@ import logging
 import os
 import re
 from datetime import date, timedelta
+from urllib.parse import urlencode
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
@@ -17,7 +18,8 @@ from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.db.models import Count, Q
 from django.http import JsonResponse
-from django.shortcuts import render
+from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.utils import timezone
 
 from dashboard import access
@@ -48,6 +50,85 @@ MAX_BIGINT = 9223372036854775807  # 2**63 - 1 (PostgreSQL bigint / Django BigAut
 MAX_FUTURE_DAYS = 1
 MAX_PAST_DAYS = 5 * 365
 MAX_HOLIDAY_UPLOAD_BYTES = 10 * 1024 * 1024
+
+# Editable list of Ericsson office locations ("Country - City") always offered
+# in the Team Availability office filter, in addition to offices found in the DB.
+OFFICE_LOCATIONS = [
+    "India - Gurugram",
+    "India - Noida",
+    "India - Bengaluru",
+    "India - Chennai",
+    "India - Kolkata",
+    "India - Pune",
+    "India - Mumbai",
+    "India - Hyderabad",
+    "Sweden - Stockholm",
+    "Sweden - Gothenburg",
+    "Sweden - Linköping",
+    "Sweden - Lund",
+    "USA - Dallas",
+    "USA - San Jose",
+    "USA - Bellevue",
+    "Canada - Montreal",
+    "Canada - Toronto",
+    "Mexico - Mexico City",
+    "Brazil - São Paulo",
+    "UK - Reading",
+    "UK - London",
+    "Ireland - Dublin",
+    "Germany - Düsseldorf",
+    "Netherlands - Amstelveen",
+    "Belgium - Brussels",
+    "France - Paris",
+    "Spain - Madrid",
+    "Italy - Milan",
+    "Italy - Rome",
+    "Portugal - Lisbon",
+    "Poland - Warsaw",
+    "Hungary - Budapest",
+    "Czech Republic - Prague",
+    "Romania - Bucharest",
+    "Greece - Athens",
+    "Turkey - Istanbul",
+    "Finland - Helsinki",
+    "Norway - Oslo",
+    "Denmark - Copenhagen",
+    "Japan - Tokyo",
+    "China - Beijing",
+    "China - Shanghai",
+    "China - Nanjing",
+    "South Korea - Seoul",
+    "Taiwan - Taipei",
+    "Singapore - Singapore",
+    "Malaysia - Kuala Lumpur",
+    "Thailand - Bangkok",
+    "Philippines - Manila",
+    "Indonesia - Jakarta",
+    "Vietnam - Hanoi",
+    "Australia - Sydney",
+    "Australia - Melbourne",
+    "New Zealand - Auckland",
+    "South Africa - Johannesburg",
+    "Kenya - Nairobi",
+    "Nigeria - Lagos",
+    "Egypt - Cairo",
+    "Morocco - Casablanca",
+    "UAE - Dubai",
+    "Saudi Arabia - Riyadh",
+    "Qatar - Doha",
+    "Oman - Muscat",
+    "Jordan - Amman",
+    "Israel - Tel Aviv",
+    "Pakistan - Islamabad",
+    "Bangladesh - Dhaka",
+    "Sri Lanka - Colombo",
+    "Nepal - Kathmandu",
+    "Argentina - Buenos Aires",
+    "Chile - Santiago",
+    "Colombia - Bogotá",
+    "Peru - Lima",
+    "Costa Rica - San José",
+]
 
 
 def _page_context(request, selected_option):
@@ -124,10 +205,21 @@ def _broadcast_availability(day_iso, entries, username, client_nonce=None):
         )
 
 
+def _has_valid_requested_date(request) -> bool:
+    raw = (request.GET.get("date") or "").strip()
+    if not raw or not DAY_FORMAT_RE.fullmatch(raw):
+        return False
+    try:
+        date.fromisoformat(raw)
+    except ValueError:
+        return False
+    return True
+
+
 @login_required(login_url="login")
 @access.module_access("team_availability")
 def team_availability_view(request):
-    """Daily availability entry page (Admin/Validator).
+    """Month calendar and daily availability editing page (Admin/Validator).
 
     Also serves ``?format=json&date=YYYY-MM-DD`` as the lightweight per-date
     list endpoint used by the page's polling fallback when WebSockets are not
@@ -135,6 +227,12 @@ def team_availability_view(request):
     """
     today = timezone.localdate()
     selected_day = _parse_requested_date(request, today)
+    if _has_valid_requested_date(request):
+        month_start = selected_day.replace(day=1)
+    else:
+        month_start = _parse_month(request, today)
+        if today.year != month_start.year or today.month != month_start.month:
+            selected_day = month_start
 
     availability = {}
     notes = {}
@@ -149,6 +247,7 @@ def team_availability_view(request):
         .order_by("employee_name", "username")
     )
 
+    # Lightweight JSON polling branch stays ahead of calendar/holiday queries.
     if request.GET.get("format") == "json":
         return JsonResponse(
             {
@@ -166,6 +265,13 @@ def team_availability_view(request):
             }
         )
 
+    office = _selected_office(request, request.user)
+    grid = month_grid(month_start)
+    holiday_map = holiday_map_for_range(office, grid[0]["day"], grid[-1]["day"])
+    for cell in grid:
+        cell["reason"] = non_working_reason(cell["day"], holiday_map)
+        cell["is_today"] = cell["day"] == today
+
     member_rows = [
         {
             "member": member,
@@ -177,6 +283,10 @@ def team_availability_view(request):
         for member in members
     ]
 
+    weeks = [grid[index:index + 7] for index in range(0, 42, 7)]
+    prev_month = month_start - timedelta(days=1)
+    next_month = month_start + timedelta(days=32)
+
     ctx = _page_context(request, "team_availability")
     ctx.update(
         {
@@ -186,6 +296,16 @@ def team_availability_view(request):
             "member_rows": member_rows,
             "status_choices": TeamAvailability.STATUS_CHOICES,
             "availability": availability,
+            "month_label": month_start.strftime("%B %Y"),
+            "month_value": month_start.strftime("%Y-%m"),
+            "prev_month": prev_month.strftime("%Y-%m"),
+            "next_month": next_month.strftime("%Y-%m"),
+            "weeks": weeks,
+            "weekday_labels": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+            "selected_reason": non_working_reason(selected_day, holiday_map),
+            "offices": _office_choices(request.user),
+            "selected_office": office,
+            "holidays_in_view": sorted(holiday_map.items()),
         }
     )
     return render(request, "dashboard/team_availability.html", ctx)
@@ -439,7 +559,7 @@ def team_availability_analysis_data(request):
         }
     )
 
-# -- Team Calendar (holidays, weekends, per-day availability) --------------
+# -- Month calendar & holiday helpers (shared by Team Availability) ---------
 
 def _parse_month(request, today):
     raw = (request.GET.get("month") or "").strip()
@@ -452,7 +572,8 @@ def _parse_month(request, today):
 
 
 def _office_choices(user):
-    offices = set(
+    offices = set(OFFICE_LOCATIONS)
+    offices |= set(
         HolidayCalendar.objects.using("default")
         .values_list("office_location", flat=True)
         .distinct()
@@ -470,73 +591,28 @@ def _office_choices(user):
 
 
 def _selected_office(request, user):
-    return (request.GET.get("office") or "").strip() or (
-        getattr(user, "office_location", "") or ""
-    ).strip()
+    if "office" in request.GET:
+        return request.GET["office"].strip()
+    return (getattr(user, "office_location", "") or "").strip()
 
 
 @login_required(login_url="login")
-@access.module_access("team_calendar")
+@access.module_access("team_availability")
 def team_calendar_view(request):
-    """Month calendar of holidays/weekends with per-day availability editing."""
-    today = timezone.localdate()
-    month_start = _parse_month(request, today)
-    office = _selected_office(request, request.user)
-
-    grid = month_grid(month_start)
-    holiday_map = holiday_map_for_range(office, grid[0]["day"], grid[-1]["day"])
-    for cell in grid:
-        cell["reason"] = non_working_reason(cell["day"], holiday_map)
-        cell["is_today"] = cell["day"] == today
-
-    selected_day = _parse_requested_date(request, today)
-    availability = {}
-    notes = {}
-    for row in TeamAvailability.objects.using("default").filter(date=selected_day):
-        availability[row.user_id] = row.status
-        notes[row.user_id] = row.note
-    members = list(
-        UserManagement.objects.using("default")
-        .filter(is_active=True)
-        .order_by("employee_name", "username")
-    )
-    member_rows = [
-        {
-            "member": member,
-            "status": availability.get(member.id, TeamAvailability.STATUS_AVAILABLE),
-            "note": notes.get(member.id, ""),
-        }
-        for member in members
+    """Legacy Team Calendar URL: 302 redirect to Team Availability."""
+    params = [
+        (key, request.GET[key])
+        for key in ("month", "date", "office")
+        if key in request.GET
     ]
-
-    weeks = [grid[index:index + 7] for index in range(0, 42, 7)]
-    prev_month = month_start - timedelta(days=1)
-    next_month = month_start + timedelta(days=32)
-
-    ctx = _page_context(request, "team_calendar")
-    ctx.update(
-        {
-            "today": today.isoformat(),
-            "month_label": month_start.strftime("%B %Y"),
-            "month_value": month_start.strftime("%Y-%m"),
-            "prev_month": prev_month.strftime("%Y-%m"),
-            "next_month": next_month.strftime("%Y-%m"),
-            "weeks": weeks,
-            "weekday_labels": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-            "selected_date": selected_day.isoformat(),
-            "selected_reason": non_working_reason(selected_day, holiday_map),
-            "member_rows": member_rows,
-            "status_choices": TeamAvailability.STATUS_CHOICES,
-            "offices": _office_choices(request.user),
-            "selected_office": office,
-            "holidays_in_view": sorted(holiday_map.items()),
-        }
-    )
-    return render(request, "dashboard/team_calendar.html", ctx)
+    target = reverse("team_availability")
+    if params:
+        target = f"{target}?{urlencode(params)}"
+    return redirect(target)
 
 
 @login_required(login_url="login")
-@access.module_access_json("team_calendar")
+@access.module_access_json("team_availability")
 def team_holiday_upload(request):
     """Import an uploaded Ericsson holiday calendar (xlsx/csv) for an office."""
     if request.method != "POST":
@@ -572,7 +648,7 @@ def team_holiday_upload(request):
 
 
 @login_required(login_url="login")
-@access.module_access_json("team_calendar")
+@access.module_access_json("team_availability")
 def team_holiday_sync(request):
     """Download the Ericsson holiday calendar from ERIlink and import it."""
     if request.method != "POST":

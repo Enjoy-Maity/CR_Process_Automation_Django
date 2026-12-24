@@ -111,7 +111,7 @@ NAV_SECTIONS = (
                 "label": "Team Availability",
                 "url_name": "team_availability",
                 "icon": "team",
-                "description": "Mark each team member Available, Absent, Buffer or Training for the day.",
+                "description": "Month calendar of holidays and weekends with daily team availability editing.",
             },
             {
                 "key": "team_availability_analysis",
@@ -119,13 +119,6 @@ NAV_SECTIONS = (
                 "url_name": "team_availability_analysis",
                 "icon": "line-chart",
                 "description": "Review availability trends for the day, month, 3, 6 and 12 months.",
-            },
-            {
-                "key": "team_calendar",
-                "label": "Team Calendar",
-                "url_name": "team_calendar",
-                "icon": "calendar",
-                "description": "Month calendar of holidays and weekends with per-day availability editing.",
             },
         ],
     },
