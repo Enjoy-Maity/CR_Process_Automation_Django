@@ -5,9 +5,9 @@ import json
 import os
 import tempfile
 import urllib.error
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from unittest import mock
+from unittest import mock, skipUnless
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
@@ -18,8 +18,10 @@ from django.utils import timezone
 
 from dashboard.models import HolidayCalendar, UserManagement
 from dashboard.utils.holiday_import import (
+    OFFICE_ALIASES,
     download_holiday_calendar,
     import_holiday_data,
+    parse_matrix_rows,
     parse_rows,
 )
 from dashboard.utils.working_days import (
@@ -48,6 +50,36 @@ def _xlsx_bytes(rows):
     buffer = io.BytesIO()
     workbook.save(buffer)
     return buffer.getvalue()
+
+
+REAL_HOLIDAY_FILE = (
+    r"C:\Users\emaienj\OneDrive - Ericsson\Downloads\Holiday Calendar 2027.xlsx"
+)
+
+
+def _matrix_rows():
+    return [
+        ("Holiday Calendar 2027", None, None, None, None, None, None),
+        (
+            "Occasion", "Date", "Day",
+            "UP /Noida/ Uttrakhand", "DEL/HR", "Punjab", "Custom   Label",
+        ),
+        ("New Year", datetime(2027, 1, 1), "Friday", "√", "H", "√", None),
+        ("Founders Day", "1-Jan-2027", "Friday", "√", None, None, None),
+        ("Holi", datetime(2027, 3, 23), "Tuesday", "√", None, "√", "√"),
+        ("Buddha Purnima", "20-May", "Thursday", None, "√", None, None),
+        ("Next New Year", datetime(2028, 1, 1), "Saturday", "√", "√", None, None),
+        ("Total weekday holidays", None, None, 12, 12, 12, 12),
+        (None, None, None, None, None, None, None),
+        (
+            "Holiday Name", "Applicable State/Group", "Date", "Day",
+            "Remarks", None, None,
+        ),
+        (
+            "NetaJi Birthday", "West Bengal", datetime(2027, 1, 23),
+            "Saturday", None, None, None,
+        ),
+    ]
 
 
 class WorkingDaysTests(SimpleTestCase):
@@ -104,6 +136,36 @@ class HolidayParserTests(SimpleTestCase):
     def test_legacy_xls_rejected(self):
         with self.assertRaises(ValueError):
             import_holiday_data(b"junk", "old.xls", office="India")
+
+    def test_parse_matrix_rows_aliases_unmapped_and_merge(self):
+        self.assertEqual(OFFICE_ALIASES["UP /Noida/ Uttrakhand"], "India - Noida")
+        triples = parse_matrix_rows(_matrix_rows(), default_year=2027)
+        self.assertIsNotNone(triples)
+        mapping = {(day, office): name for day, office, name in triples}
+        self.assertEqual(len(triples), len(mapping))  # unique per date+office
+        self.assertEqual(
+            mapping[(date(2027, 1, 1), "India - Noida")],
+            "New Year; Founders Day",
+        )
+        self.assertEqual(
+            mapping[(date(2027, 1, 1), "India - Gurugram")], "New Year"
+        )
+        self.assertEqual(mapping[(date(2027, 1, 1), "Punjab")], "New Year")
+        self.assertEqual(mapping[(date(2027, 3, 23), "Custom Label")], "Holi")
+        self.assertEqual(
+            mapping[(date(2027, 5, 20), "India - Gurugram")], "Buddha Purnima"
+        )
+        self.assertNotIn("Day", {office for _, office, _ in triples})
+        self.assertFalse(any("Total weekday" in name for name in mapping.values()))
+        self.assertFalse(any("NetaJi" in name for name in mapping.values()))
+
+    def test_parse_matrix_rows_returns_none_for_pair_layout(self):
+        self.assertIsNone(
+            parse_matrix_rows(
+                [("Holiday", "Date"), ("Republic Day", "26-Jan-2027")],
+                default_year=2027,
+            )
+        )
 
 
 class HolidayImportTests(TestCase):
@@ -163,6 +225,101 @@ class HolidayImportTests(TestCase):
         )
         self.assertEqual(summary["parsed"], 2)
         self.assertEqual(HolidayCalendar.objects.using("default").count(), 0)
+
+
+class HolidayMatrixImportTests(TestCase):
+    def setUp(self):
+        self.data = _xlsx_bytes(_matrix_rows())
+
+    def _stored(self):
+        return {
+            (row.date, row.office_location): row.name
+            for row in HolidayCalendar.objects.using("default").all()
+        }
+
+    def test_matrix_import_stores_office_rows_and_filters_year(self):
+        summary = import_holiday_data(
+            self.data, "matrix.xlsx", office="India - Noida", year=2027
+        )
+        self.assertEqual(summary["parsed"], 7)
+        self.assertEqual(summary["created"], 7)
+        self.assertEqual(summary["updated"], 0)
+        stored = self._stored()
+        self.assertEqual(len(stored), 7)
+        self.assertEqual(
+            stored[(date(2027, 1, 1), "India - Noida")],
+            "New Year; Founders Day",
+        )
+        self.assertEqual(stored[(date(2027, 1, 1), "India - Gurugram")], "New Year")
+        self.assertEqual(stored[(date(2027, 1, 1), "Punjab")], "New Year")
+        self.assertEqual(stored[(date(2027, 3, 23), "Custom Label")], "Holi")
+        self.assertFalse(any(year_row.year == 2028 for year_row in
+                            HolidayCalendar.objects.using("default").all()))
+        # Every stored row keeps its own calendar year in the year field.
+        for row in HolidayCalendar.objects.using("default").all():
+            self.assertEqual(row.year, row.date.year)
+
+    def test_matrix_import_without_year_filter_keeps_other_years(self):
+        summary = import_holiday_data(
+            self.data, "matrix.xlsx", office="India - Noida", year=None
+        )
+        # 6 fully dated 2027 pairs + 2 fully dated 2028 pairs; the yearless
+        # "20-May" row is skipped because no default year is available.
+        self.assertEqual(summary["parsed"], 8)
+        self.assertEqual(len(self._stored()), 8)
+        self.assertEqual(
+            self._stored()[(date(2028, 1, 1), "India - Noida")],
+            "Next New Year",
+        )
+
+    def test_matrix_import_dry_run_writes_nothing(self):
+        summary = import_holiday_data(
+            self.data, "matrix.xlsx", office="India - Noida", year=2027,
+            dry_run=True,
+        )
+        self.assertEqual(summary["parsed"], 7)
+        self.assertEqual(HolidayCalendar.objects.using("default").count(), 0)
+
+    def test_pair_file_still_uses_office_argument(self):
+        data = _xlsx_bytes(
+            [("Holiday", "Date"), ("Republic Day", "26-Jan-2027")]
+        )
+        summary = import_holiday_data(
+            data, "pair.xlsx", office="Sweden - Stockholm", year=2027
+        )
+        self.assertEqual(summary["created"], 1)
+        self.assertTrue(
+            HolidayCalendar.objects.using("default").filter(
+                date=date(2027, 1, 26),
+                office_location="Sweden - Stockholm",
+                name="Republic Day",
+            ).exists()
+        )
+
+
+@skipUnless(
+    os.path.exists(REAL_HOLIDAY_FILE),
+    "Real Ericsson Holiday Calendar 2027 workbook not present",
+)
+class RealHolidayMatrixFileTests(TestCase):
+    def test_real_2027_workbook_parses_noida_rows(self):
+        data = Path(REAL_HOLIDAY_FILE).read_bytes()
+        summary = import_holiday_data(
+            data, "Holiday Calendar 2027.xlsx",
+            office="India - Noida", year=2027,
+        )
+        self.assertGreater(summary["parsed"], 0)
+        rows = HolidayCalendar.objects.using("default").filter(year=2027)
+        self.assertEqual(summary["parsed"], rows.count())
+        noida = rows.filter(office_location="India - Noida")
+        self.assertGreater(noida.count(), 0)
+        self.assertTrue(
+            noida.filter(date=date(2027, 1, 1), name="New Year").exists()
+        )
+        # Footer totals and the weekly-off side table must not leak in.
+        self.assertFalse(
+            rows.filter(name__icontains="Total weekday").exists()
+        )
 
 
 class SyncHolidaysCommandTests(TestCase):
