@@ -2,30 +2,65 @@
 {% load static %}
 {% block module_content %}
 <style>
-    .ta-page { color: var(--text); }
-    .ta-page .availability-toolbar {
+    .ta-page {
         display: flex;
-        flex-wrap: wrap;
+        flex-direction: column;
+        gap: 14px;
+        color: var(--text);
+    }
+    .ta-page .ta-toolbar {
+        display: flex;
         align-items: center;
         gap: 10px;
-        margin: 12px 0 8px;
-        padding: 12px;
-        background: var(--surface-2);
+        flex-wrap: wrap;
+        padding: 10px 12px;
+        background: var(--surface);
         border: 1px solid var(--border);
         border-radius: var(--radius);
     }
-    .ta-page .ta-date-form { display: flex; align-items: center; gap: 8px; margin-right: auto; }
+    .ta-page .ta-month-label {
+        font-size: 16px;
+        font-weight: 700;
+        margin: 0 4px;
+        min-width: 140px;
+        text-align: center;
+    }
+    .ta-page .ta-nav-btn, .ta-page .ta-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 32px;
+        padding: 5px 12px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--primary-text);
+        font-size: 13px;
+        font-weight: 600;
+        text-decoration: none;
+        cursor: pointer;
+    }
+    .ta-page .ta-nav-btn:hover, .ta-page .ta-btn:hover { background: var(--surface-hover); text-decoration: none; }
+    .ta-page .ta-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .ta-page .ta-filter-form, .ta-page .ta-date-form {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        margin: 0;
+    }
+    .ta-page .ta-date-form { margin-left: auto; }
     .ta-page .field-label { font-size: 13px; font-weight: 700; color: var(--muted); }
-    .ta-page .text-input {
+    .ta-page .ta-select, .ta-page .text-input {
         background: var(--surface);
         color: var(--text);
         border: 1px solid var(--border);
         border-radius: 8px;
-        padding: 7px 10px;
+        min-height: 32px;
+        padding: 5px 8px;
         font-size: 13px;
         font-family: var(--font-ui);
     }
-    .ta-page .text-input:focus-visible {
+    .ta-page .ta-select:focus-visible, .ta-page .text-input:focus-visible {
         outline: 2px solid var(--focus-ring);
         outline-offset: 1px;
         border-color: var(--primary);
@@ -54,6 +89,91 @@
     .ta-page .btn-secondary:hover:not(:disabled) { background: var(--btn-neutral-bg-hover); }
     .ta-page .btn:disabled { opacity: 0.6; cursor: not-allowed; }
 
+    .ta-page .ta-upload input[type="file"] { max-width: 230px; font-size: 12px; color: var(--muted); }
+    .ta-page .ta-upload-title { font-size: 13px; }
+    .ta-page .ta-env-hint { color: var(--muted); font-size: 12px; }
+    .ta-page .ta-result { font-size: 12.5px; font-weight: 600; }
+    .ta-page .ta-result.ok { color: var(--success); }
+    .ta-page .ta-result.err { color: var(--danger); }
+
+    .ta-page .ta-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 14px; }
+    @media (max-width: 1100px) { .ta-page .ta-layout { grid-template-columns: 1fr; } }
+    .ta-page .ta-calendar-card, .ta-page .ta-day-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 12px;
+        min-width: 0;
+    }
+    .ta-page .ta-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    .ta-page .ta-table th {
+        padding: 6px 4px;
+        font-size: 11px;
+        letter-spacing: .06em;
+        text-transform: uppercase;
+        color: var(--muted);
+        border-bottom: 1px solid var(--border);
+    }
+    .ta-page .ta-table td { padding: 3px; vertical-align: top; }
+    .ta-page .ta-cell {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        min-height: 66px;
+        padding: 6px;
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        background: var(--surface-2);
+        color: var(--text);
+        text-decoration: none;
+        transition: background-color var(--motion-fast), border-color var(--motion-fast);
+    }
+    .ta-page .ta-cell:hover { background: var(--surface-hover); border-color: var(--border-strong); text-decoration: none; }
+    .ta-page .ta-cell.is-out { opacity: .45; }
+    .ta-page .ta-cell.is-weekend { background: var(--surface-3); }
+    .ta-page .ta-cell.is-holiday { background: var(--primary-soft); border-color: var(--info-border); }
+    .ta-page .ta-cell.is-today .ta-day-num { background: var(--primary); color: var(--on-primary); }
+    .ta-page .ta-cell.is-selected { outline: 2px solid var(--primary); outline-offset: 1px; }
+    .ta-page .ta-day-num {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        font-size: 12px;
+        font-weight: 700;
+    }
+    .ta-page .ta-badge {
+        display: inline-block;
+        max-width: 100%;
+        padding: 1px 6px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 1.5;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .ta-page .ta-badge-weekend { background: var(--disabled); color: var(--disabled-fg); }
+    .ta-page .ta-badge-holiday { background: var(--info-bg); color: var(--info); border: 1px solid var(--info-border); }
+    .ta-page .ta-holiday-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+
+    .ta-page .ta-day-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+    .ta-page .ta-day-head h3 { margin: 0; font-size: 15px; }
+    .ta-page .ta-reason-chip {
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        background: var(--info-bg);
+        color: var(--info);
+        border: 1px solid var(--info-border);
+    }
+    .ta-page .ta-reason-chip.weekend { background: var(--disabled); color: var(--disabled-fg); border-color: var(--border); }
+    .ta-page .ta-day-actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+
     .ta-page .ta-status-bar {
         display: flex;
         align-items: center;
@@ -61,6 +181,7 @@
         margin: 6px 0 12px;
         font-size: 12.5px;
         color: var(--muted);
+        flex-wrap: wrap;
     }
     .ta-page .live-indicator {
         display: inline-flex;
@@ -169,66 +290,150 @@
      data-date="{{ selected_date }}"
      data-current-username="{{ request.user.username }}"
      data-bulk-url="{% url 'team_availability_bulk_update' %}"
-     data-list-url="{% url 'team_availability' %}">
+     data-list-url="{% url 'team_availability' %}"
+     data-office="{{ selected_office }}"
+     data-upload-url="{% url 'team_holiday_upload' %}"
+     data-sync-url="{% url 'team_holiday_sync' %}">
     <header class="module-page-head">
         <h2 class="module-page-title">Team Availability</h2>
-        <p class="module-page-desc">Mark each team member's availability for the selected day.</p>
+        <p class="module-page-desc">Month calendar of holidays and weekends with per-day availability editing.</p>
     </header>
 
-    <div class="availability-toolbar">
-        <form method="get" action="{% url 'team_availability' %}" class="ta-date-form" id="availability-date-form">
-            <label class="field-label" for="availability-date">Date</label>
-            <input type="date" id="availability-date" name="date" class="text-input"
-                   value="{{ selected_date }}" max="{{ today }}"
-                   onchange="if (this.value) { this.form.submit(); }">
-        </form>
-        <button type="button" id="all-available-btn" class="btn btn-secondary">All Available</button>
-        <button type="button" id="availability-submit-btn" class="btn btn-primary">Submit</button>
-    </div>
-
-    <div class="ta-status-bar">
-        <span id="availability-live-indicator" class="live-indicator" data-mode="live" role="status">Live updates</span>
-        <span id="availability-save-status" aria-live="polite"></span>
-        <span id="availability-remote-hint" class="ta-remote-hint" role="status" hidden></span>
-    </div>
-
-    <div class="table-scroll">
-        <table class="data-table" id="availability-table">
-            <thead>
-                <tr>
-                    <th>Member</th>
-                    <th>Role</th>
-                    <th>Status</th>
-                    <th>Note</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for entry in member_rows %}
-                <tr data-user-id="{{ entry.member.id }}" data-user-name="{{ entry.member.employee_name|default:entry.member.username }}">
-                    <td>{{ entry.member.employee_name|default:entry.member.username }}</td>
-                    <td>{{ entry.member.role }}</td>
-                    <td>
-                        <div class="ta-segmented" role="radiogroup" aria-label="Status for {{ entry.member.employee_name|default:entry.member.username }}">
-                            {% for value, label in status_choices %}
-                            <label class="ta-segment ta-segment-{{ value|lower }}">
-                                <input type="radio" class="availability-status" name="status-{{ entry.member.id }}"
-                                       value="{{ value }}"{% if entry.status == value %} checked{% endif %}>
-                                <span>{{ label }}</span>
-                            </label>
-                            {% endfor %}
-                        </div>
-                    </td>
-                    <td><input type="text" class="text-input availability-note ta-note-input" maxlength="255"
-                               value="{{ entry.note }}" placeholder="Optional note"></td>
-                </tr>
-                {% empty %}
-                <tr><td colspan="4">No active team members found.</td></tr>
+    <div class="ta-toolbar">
+        <a class="ta-nav-btn" href="{% url 'team_availability' %}?month={{ prev_month }}&date={{ selected_date }}&office={{ selected_office|urlencode }}" aria-label="Previous month">&lsaquo;</a>
+        <p class="ta-month-label">{{ month_label }}</p>
+        <a class="ta-nav-btn" href="{% url 'team_availability' %}?month={{ next_month }}&date={{ selected_date }}&office={{ selected_office|urlencode }}" aria-label="Next month">&rsaquo;</a>
+        <form method="get" action="{% url 'team_availability' %}" class="ta-filter-form" id="office-filter-form">
+            <input type="hidden" name="month" value="{{ month_value }}">
+            <input type="hidden" name="date" value="{{ selected_date }}">
+            <label for="ta-office" class="field-label">Office</label>
+            <select id="ta-office" name="office" class="ta-select">
+                <option value="">All offices</option>
+                {% for office in offices %}
+                <option value="{{ office }}"{% if office == selected_office %} selected{% endif %}>{{ office }}</option>
                 {% endfor %}
-            </tbody>
-        </table>
+            </select>
+            <noscript><button type="submit" class="ta-btn">Apply</button></noscript>
+        </form>
+        <form method="get" action="{% url 'team_availability' %}" class="ta-date-form" id="availability-date-form">
+            <input type="hidden" name="office" value="{{ selected_office }}">
+            <label class="field-label" for="availability-date">Date</label>
+            <input type="date" id="availability-date" name="date" class="text-input" value="{{ selected_date }}">
+            <noscript><button type="submit" class="ta-btn">Go</button></noscript>
+        </form>
     </div>
 
-    <div id="availability-toasts" class="ta-toasts" aria-live="polite" aria-atomic="false"></div>
+    {% if selected_office %}
+    <div class="ta-toolbar ta-upload">
+        <strong class="ta-upload-title">Holiday calendar ({{ selected_office }})</strong>
+        <input type="file" id="holiday-file" accept=".xlsx,.xlsm,.csv" aria-label="Holiday calendar file">
+        <button type="button" class="ta-btn" id="holiday-upload-btn">Import holidays</button>
+        <button type="button" class="ta-btn" id="holiday-sync-btn">Download from ERIlink</button>
+        <span class="ta-result" id="holiday-status" role="status" aria-live="polite"></span>
+        <span class="ta-env-hint">ERIlink download requires ERICSSON_HOLIDAY_URL and ERLINK_COOKIE (or ERLINK_COOKIE_FILE) configured on the server.</span>
+    </div>
+    {% else %}
+    <div class="ta-toolbar ta-upload">
+        <span class="ta-env-hint">Select an office to import or download holidays.</span>
+    </div>
+    {% endif %}
+
+    <div class="ta-layout">
+        <section class="ta-calendar-card" aria-label="Month calendar">
+            <table class="ta-table">
+                <thead>
+                    <tr>{% for label in weekday_labels %}<th scope="col">{{ label }}</th>{% endfor %}</tr>
+                </thead>
+                <tbody>
+                    {% for week in weeks %}
+                    <tr>
+                        {% for cell in week %}
+                        <td>
+                            <a class="ta-cell{% if not cell.in_month %} is-out{% endif %}{% if cell.reason == 'Weekend' %} is-weekend{% elif cell.reason %} is-holiday{% endif %}{% if cell.is_today %} is-today{% endif %}{% if cell.day|date:'Y-m-d' == selected_date %} is-selected{% endif %}"
+                               href="{% url 'team_availability' %}?month={{ month_value }}&date={{ cell.day|date:'Y-m-d' }}&office={{ selected_office|urlencode }}"
+                               aria-label="{{ cell.day|date:'j F Y' }}{% if cell.reason %} - {{ cell.reason }}{% endif %}">
+                                <span class="ta-day-num">{{ cell.day|date:'j' }}</span>
+                                {% if cell.reason == 'Weekend' %}
+                                <span class="ta-badge ta-badge-weekend">Weekend</span>
+                                {% elif cell.reason %}
+                                <span class="ta-badge ta-badge-holiday" title="{{ cell.reason }}">{{ cell.reason }}</span>
+                                {% endif %}
+                            </a>
+                        </td>
+                        {% endfor %}
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            {% if holidays_in_view %}
+            <div class="ta-holiday-chips">
+                {% for day, name in holidays_in_view %}
+                <span class="ta-badge ta-badge-holiday">{{ day|date:'d M' }} · {{ name }}</span>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </section>
+
+        <section class="ta-day-card" aria-label="Availability for the selected day">
+            <div class="ta-day-head">
+                <h3>{{ selected_date }}</h3>
+                {% if selected_reason == 'Weekend' %}
+                <span class="ta-reason-chip weekend">Weekend</span>
+                {% elif selected_reason %}
+                <span class="ta-reason-chip">{{ selected_reason }}</span>
+                {% endif %}
+            </div>
+
+            <div class="ta-status-bar">
+                <span id="availability-live-indicator" class="live-indicator" data-mode="live" role="status">Live updates</span>
+                <span id="availability-save-status" aria-live="polite"></span>
+                <span id="availability-remote-hint" class="ta-remote-hint" role="status" hidden></span>
+            </div>
+
+            <div class="table-scroll">
+                <table class="data-table" id="availability-table">
+                    <thead>
+                        <tr>
+                            <th>Member</th>
+                            <th>Role</th>
+                            <th>Status</th>
+                            <th>Note</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for entry in member_rows %}
+                        <tr data-user-id="{{ entry.member.id }}" data-user-name="{{ entry.member.employee_name|default:entry.member.username }}">
+                            <td>{{ entry.member.employee_name|default:entry.member.username }}</td>
+                            <td>{{ entry.member.role }}</td>
+                            <td>
+                                <div class="ta-segmented" role="radiogroup" aria-label="Status for {{ entry.member.employee_name|default:entry.member.username }}">
+                                    {% for value, label in status_choices %}
+                                    <label class="ta-segment ta-segment-{{ value|lower }}">
+                                        <input type="radio" class="availability-status" name="status-{{ entry.member.id }}"
+                                               value="{{ value }}"{% if entry.status == value %} checked{% endif %}>
+                                        <span>{{ label }}</span>
+                                    </label>
+                                    {% endfor %}
+                                </div>
+                            </td>
+                            <td><input type="text" class="text-input availability-note ta-note-input" maxlength="255"
+                                       value="{{ entry.note }}" placeholder="Optional note"></td>
+                        </tr>
+                        {% empty %}
+                        <tr><td colspan="4">No active team members found.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="ta-day-actions">
+                <button type="button" id="all-available-btn" class="btn btn-secondary">All Available</button>
+                <button type="button" id="availability-submit-btn" class="btn btn-primary">Submit</button>
+            </div>
+
+            <div id="availability-toasts" class="ta-toasts" aria-live="polite" aria-atomic="false"></div>
+        </section>
+    </div>
 </div>
 
 <script src="{% static 'dashboard/js/team_availability.js' %}" defer></script>

@@ -15,7 +15,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from dashboard.Team.consumers import TeamAvailabilityConsumer
-from dashboard.models import TeamAvailability, UserManagement
+from dashboard.Team.views import OFFICE_LOCATIONS
+from dashboard.models import HolidayCalendar, TeamAvailability, UserManagement
 
 
 class TeamAvailabilityBase(TestCase):
@@ -682,6 +683,214 @@ class TeamAvailabilityPageTests(TeamAvailabilityBase):
         self.assertEqual(
             self.client.get(reverse("team_availability_analysis")).status_code, 302
         )
+
+    def test_merged_page_has_one_editor_and_no_legacy_markup(self):
+        client = self.make_client_for(self.validator)
+        resp = client.get(reverse("team_availability"), {"office": "India"})
+        self.assertEqual(resp.status_code, 200)
+        content = resp.content.decode("utf-8")
+
+        for element_id in (
+            "availability-live-indicator",
+            "availability-save-status",
+            "availability-remote-hint",
+            "availability-table",
+            "all-available-btn",
+            "availability-submit-btn",
+            "availability-toasts",
+            "availability-date",
+        ):
+            self.assertEqual(
+                content.count(f'id="{element_id}"'), 1, msg=element_id
+            )
+        self.assertIn(f'name="status-{self.member_a.id}"', content)
+        self.assertIn("availability-note", content)
+        self.assertNotIn('name="status_', content)
+        self.assertNotIn("tc-", content)
+        self.assertNotIn("tc-submit", content)
+        self.assertNotIn("onchange=", content)
+        self.assertNotIn("onsubmit=", content)
+        self.assertNotIn(f'max="{timezone.localdate().isoformat()}"', content)
+
+        # No inline <script> in the merged page markup; only external JS.
+        start = content.index('id="team-availability-root"')
+        end = content.index("<script", start)
+        script_close = content.index("</script>", end) + len("</script>")
+        script_tag = content[end:script_close]
+        self.assertNotIn("<script", content[start:end])
+        self.assertIn("team_availability.js", script_tag)
+        self.assertIn("defer", script_tag)
+        # External script only: nothing inline between the tags.
+        self.assertEqual(script_tag.count("<script"), 1)
+        inner = script_tag[script_tag.index(">") + 1 : script_tag.rindex("</script>")]
+        self.assertEqual(inner.strip(), "")
+
+        for marker in (
+            'data-office="India"',
+            f'data-upload-url="{reverse("team_holiday_upload")}"',
+            f'data-sync-url="{reverse("team_holiday_sync")}"',
+            f'data-bulk-url="{reverse("team_availability_bulk_update")}"',
+            f'data-list-url="{reverse("team_availability")}"',
+            'id="holiday-file"',
+            'id="holiday-upload-btn"',
+            'id="holiday-sync-btn"',
+            'id="holiday-status"',
+        ):
+            self.assertIn(marker, content)
+
+    def test_date_month_office_normalization_matrix(self):
+        self.validator.office_location = "India"
+        self.validator.save(using="default")
+        client = self.make_client_for(self.validator)
+        url = reverse("team_availability")
+        today = timezone.localdate()
+        today_iso = today.isoformat()
+        today_month = today.strftime("%Y-%m")
+        prev_month_day = (today.replace(day=1) - timedelta(days=1)).replace(day=10)
+        prev_month_str = prev_month_day.strftime("%Y-%m")
+        next_month_str = (today.replace(day=1) + timedelta(days=32)).strftime("%Y-%m")
+        self.assertNotEqual(prev_month_str, today_month)
+        self.assertNotEqual(next_month_str, today_month)
+
+        cases = [
+            # (label, params, expected selected_date, month_value, office)
+            (
+                "date wins over month",
+                {"date": prev_month_day.isoformat(), "month": next_month_str},
+                prev_month_day.isoformat(),
+                prev_month_str,
+                "India",
+            ),
+            (
+                "invalid date and month fall back to today",
+                {"date": "not-a-date", "month": "9999-99"},
+                today_iso,
+                today_month,
+                "India",
+            ),
+            (
+                "impossible calendar date with invalid month",
+                {"date": "2026-02-30", "month": "bad"},
+                today_iso,
+                today_month,
+                "India",
+            ),
+            (
+                "date and month omitted",
+                {},
+                today_iso,
+                today_month,
+                "India",
+            ),
+            (
+                "valid month with omitted date outside today month",
+                {"month": next_month_str},
+                f"{next_month_str}-01",
+                next_month_str,
+                "India",
+            ),
+            (
+                "invalid date with valid month outside today month",
+                {"date": "garbage", "month": next_month_str},
+                f"{next_month_str}-01",
+                next_month_str,
+                "India",
+            ),
+            (
+                "office omitted uses user office",
+                {"date": prev_month_day.isoformat()},
+                prev_month_day.isoformat(),
+                prev_month_str,
+                "India",
+            ),
+            (
+                "explicit empty office means All offices",
+                {"office": ""},
+                today_iso,
+                today_month,
+                "",
+            ),
+            (
+                "explicit office overrides user office",
+                {"office": "Sweden"},
+                today_iso,
+                today_month,
+                "Sweden",
+            ),
+        ]
+        for label, params, exp_date, exp_month, exp_office in cases:
+            with self.subTest(label=label):
+                resp = client.get(url, params)
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(resp.context["selected_date"], exp_date)
+                self.assertEqual(resp.context["month_value"], exp_month)
+                self.assertEqual(resp.context["selected_office"], exp_office)
+                content = resp.content.decode("utf-8")
+                self.assertIn(f'data-office="{exp_office}"', content)
+                self.assertIn(f'data-date="{exp_date}"', content)
+                has_upload = 'id="holiday-upload-btn"' in content
+                self.assertEqual(has_upload, bool(exp_office), msg=label)
+                if exp_office:
+                    self.assertIn('id="holiday-sync-btn"', content)
+                    self.assertNotIn(
+                        "Select an office to import or download holidays.",
+                        content,
+                    )
+                else:
+                    self.assertNotIn('id="holiday-file"', content)
+                    self.assertNotIn('id="holiday-sync-btn"', content)
+                    self.assertIn(
+                        "Select an office to import or download holidays.",
+                        content,
+                    )
+
+    def test_extreme_calendar_dates_do_not_crash(self):
+        client = self.make_client_for(self.validator)
+        url = reverse("team_availability")
+        for params in (
+            {"month": "0001-01"},
+            {"month": "9999-12"},
+            {"date": "0001-01-01"},
+            {"date": "9999-12-31"},
+        ):
+            with self.subTest(params=params):
+                resp = client.get(url, params)
+                self.assertEqual(resp.status_code, 200)
+
+    def test_office_dropdown_includes_constant_locations_without_db_rows(self):
+        HolidayCalendar.objects.using("default").all().delete()
+        self.validator.office_location = ""
+        self.validator.save(using="default")
+        client = self.make_client_for(self.validator)
+
+        resp = client.get(reverse("team_availability"), {"office": ""})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(len(OFFICE_LOCATIONS), 74)
+        self.assertEqual(len(set(OFFICE_LOCATIONS)), 74)
+        self.assertIn("Sweden - Stockholm", resp.context["offices"])
+        self.assertTrue(set(OFFICE_LOCATIONS).issubset(set(resp.context["offices"])))
+        self.assertContains(
+            resp, '<option value="Sweden - Stockholm">Sweden - Stockholm</option>'
+        )
+
+        content = resp.content.decode("utf-8")
+        select_start = content.index('<select id="ta-office"')
+        select_end = content.index("</select>", select_start)
+        select_html = content[select_start:select_end]
+        all_offices_pos = select_html.index('<option value="">All offices</option>')
+        stockholm_pos = select_html.index('value="Sweden - Stockholm"')
+        self.assertLess(all_offices_pos, stockholm_pos)
+
+        # Union with DB-only offices also holds.
+        HolidayCalendar.objects.using("default").create(
+            date=timezone.localdate(),
+            name="DB Only Holiday",
+            office_location="DB Only Office",
+            year=timezone.localdate().year,
+        )
+        resp2 = client.get(reverse("team_availability"), {"office": ""})
+        self.assertIn("DB Only Office", resp2.context["offices"])
+        self.assertIn("Sweden - Stockholm", resp2.context["offices"])
 
 
 class TeamAvailabilityConsumerTests(TeamAvailabilityBase):
