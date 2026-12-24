@@ -96,12 +96,15 @@ Channels consumer `TeamAvailabilityConsumer`
     (or `--cookie-file cookies.txt`, or the `ERICSSON_HOLIDAY_URL` /
     `ERLINK_COOKIE` env vars; `--year` defaults to the current year,
     `--dry-run` parses without writing).
-  - Or upload the file on **Team Calendar** (`/team/calendar/`, Admin/Validator):
+  - Or upload the file on **Team Availability** (`/team/availability/`, Admin/Validator):
     `POST /api/team/holidays/upload/` with `holiday_file`, `office`, `year`.
-- **Team Calendar page** (`team_calendar` access key, Validator+): month grid
-  (Monday first) marking imported holidays and every weekend, an office filter,
-  and a day panel to edit each member's Available/Absent/Buffer/Training status
-  for the selected day (same bulk-upsert endpoint as Team Availability).
+- **Team Availability page** (`team_availability` access key, Validator+): the
+  month grid (Monday first) marking imported holidays and every weekend, an
+  office filter (Ericsson office list + DB values), holiday import/ERIlink
+  sync, and a day panel to edit each member's Available/Absent/Buffer/Training
+  status for the selected day (same bulk-upsert endpoint as before).
+  `?format=json&date=` remains the polling list endpoint; `/team/calendar/`
+  is a legacy 302 redirect to this page.
 - **Availability date window** (`api/team/availability/bulk-update/`): past 5
   years always; the future only 1 day ahead - **except weekends and imported
   holidays, which may be planned until the end of the next year**.
