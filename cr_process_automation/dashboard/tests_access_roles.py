@@ -31,7 +31,6 @@ EXPECTED_MIN_ROLE_BY_KEY = {
     "cr_planning": "Validator",
     "team_availability": "Validator",
     "team_availability_analysis": "Validator",
-    "team_calendar": "Validator",
     "mail_center": "Validator",
     "mail_id_database": "Validator",
     "night_spoc": "Night-SPOC",
@@ -224,10 +223,11 @@ class RoleHierarchyTests(SimpleTestCase):
 
 class RegistryValidationTests(SimpleTestCase):
     def test_hardcoded_min_roles_match_registry_for_all_19_entries(self):
-        self.assertEqual(len(EXPECTED_MIN_ROLE_BY_KEY), 25)
+        self.assertEqual(len(EXPECTED_MIN_ROLE_BY_KEY), 24)
         self.assertEqual(
             set(EXPECTED_MIN_ROLE_BY_KEY), set(access.ENTRY_BY_KEY)
         )
+        self.assertNotIn("team_calendar", access.ENTRY_BY_KEY)
         for key, min_role in EXPECTED_MIN_ROLE_BY_KEY.items():
             with self.subTest(key=key):
                 self.assertEqual(access.required_role_for(key), min_role)

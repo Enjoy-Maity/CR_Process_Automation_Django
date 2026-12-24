@@ -1,4 +1,4 @@
-"""Tests for holiday import, weekend helpers and the Team Calendar page."""
+"""Tests for holiday import, weekend helpers and the merged calendar page."""
 
 import io
 import json
@@ -266,27 +266,71 @@ class TeamCalendarPageTests(TestCase):
 
     def test_page_renders_month_weekends_and_holidays(self):
         resp = self.validator_client.get(
-            reverse("team_calendar"), {"month": "2026-01", "date": "2026-01-26"}
+            reverse("team_availability"),
+            {"month": "2026-01", "date": "2026-01-26", "office": "India"},
         )
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "January 2026")
         self.assertContains(resp, "Weekend")
         self.assertContains(resp, "Republic Day")
+        self.assertContains(resp, "ta-badge ta-badge-holiday")
 
-    def test_weekend_day_shows_reason_chip(self):
+    def test_weekend_day_reason_chip_and_legacy_redirect(self):
         resp = self.validator_client.get(
-            reverse("team_calendar"), {"month": "2026-01", "date": "2026-01-03"}
+            reverse("team_availability"),
+            {"month": "2026-01", "date": "2026-01-03", "office": "India"},
         )
-        self.assertContains(resp, "tc-reason-chip weekend")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "ta-reason-chip weekend")
         self.assertContains(resp, "All Available")
+
+        legacy = self.validator_client.get(
+            reverse("team_calendar"),
+            {
+                "month": "2026-01",
+                "date": "2026-01-26",
+                "office": "",
+                "format": "json",
+                "extra": "drop-me",
+            },
+        )
+        self.assertEqual(legacy.status_code, 302)
+        self.assertEqual(
+            legacy["Location"],
+            reverse("team_availability") + "?month=2026-01&date=2026-01-26&office=",
+        )
+        followed = self.validator_client.get(legacy["Location"])
+        self.assertEqual(followed.status_code, 200)
+        self.assertEqual(followed.context["selected_office"], "")
+        self.assertContains(followed, "Republic Day")
 
     def test_executor_forbidden_and_anonymous_redirected(self):
         self.assertEqual(
             self.executor_client.get(reverse("team_calendar")).status_code, 403
         )
-        resp = Client().get(reverse("team_calendar"))
-        self.assertEqual(resp.status_code, 302)
-        self.assertIn("/login/", resp["Location"])
+        self.assertEqual(
+            self.executor_client.get(reverse("team_availability")).status_code,
+            403,
+        )
+        expected_403 = {"error": "forbidden", "required_role": "Validator"}
+        upload_resp = self.executor_client.post(
+            reverse("team_holiday_upload"),
+            {"office": "India", "year": "2026"},
+        )
+        self.assertEqual(upload_resp.status_code, 403)
+        self.assertEqual(upload_resp.json(), expected_403)
+        sync_resp = self.executor_client.post(
+            reverse("team_holiday_sync"),
+            data=json.dumps({"office": "India", "year": 2026}),
+            content_type="application/json",
+        )
+        self.assertEqual(sync_resp.status_code, 403)
+        self.assertEqual(sync_resp.json(), expected_403)
+
+        for url_name in ("team_calendar", "team_availability"):
+            resp = Client().get(reverse(url_name))
+            self.assertEqual(resp.status_code, 302)
+            self.assertIn("/login/", resp["Location"])
 
 
 class HolidayUploadTests(TestCase):
