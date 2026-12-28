@@ -377,7 +377,9 @@ cd cr_process_automation
 $env:DB_BACKEND="sqlite"
 & .venv\Scripts\python.exe manage.py check
 & .venv\Scripts\python.exe manage.py makemigrations --check --dry-run
-& .venv\Scripts\python.exe manage.py test dashboard.tests dashboard.tests_access_roles dashboard.tests_dead_row_cleanup dashboard.tests_team dashboard.tests_mail -v 1   # 219 tests, OK
+& .venv\Scripts\python.exe manage.py test Tests -t . --exclude-tag=browser -v 1   # non-browser suite
+# browser functional tests (own process, file-backed test DB):
+$env:DJANGO_TEST_DB_NAME="test_db.sqlite3"; & .venv\Scripts\python.exe manage.py test Tests.dashboard.test_team_functional -t . --tag=browser -v 2
 ```
 
 For a visual pass, load `/login/`, `/home/`, `/planning/`, `/dashboard/`, `/admin/`,

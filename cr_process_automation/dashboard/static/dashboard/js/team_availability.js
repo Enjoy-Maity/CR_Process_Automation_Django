@@ -14,9 +14,9 @@
  *   falls back to polling every 5s while WS is down and shows "Polling".
  *   Echo suppression uses a per-tab nonce so a second tab of the same user
  *   still receives live updates.
- * - Holiday tools (when an office is selected): upload an xlsx/csv file or
- *   download from ERIlink via JSON endpoints, showing server errors in
- *   #holiday-status and reloading shortly after a successful import.
+ * - Holiday tools (when an office is selected): import an EGI holiday
+ *   calendar file (xlsx/csv/pdf) via the JSON endpoint, showing server errors
+ *   in #holiday-status and reloading shortly after a successful import.
  */
 (function () {
     "use strict";
@@ -61,13 +61,19 @@
         if (!root) return;
         var office = root.getAttribute("data-office") || "";
         var uploadUrl = root.getAttribute("data-upload-url") || "";
-        var syncUrl = root.getAttribute("data-sync-url") || "";
         var selectedDate = root.getAttribute("data-date") || "";
 
         var fileInput = document.getElementById("holiday-file");
         var uploadBtn = document.getElementById("holiday-upload-btn");
-        var syncBtn = document.getElementById("holiday-sync-btn");
         var statusEl = document.getElementById("holiday-status");
+        var fileNameEl = document.getElementById("holiday-file-name");
+
+        if (fileInput && fileNameEl) {
+            fileInput.addEventListener("change", function () {
+                var file = fileInput.files && fileInput.files[0];
+                fileNameEl.textContent = file ? file.name : "No file selected";
+            });
+        }
 
         function setStatus(message, ok) {
             if (!statusEl) return;
@@ -130,21 +136,6 @@
                 }, "Importing...", "Import");
             });
         }
-
-        if (syncBtn) {
-            syncBtn.addEventListener("click", function () {
-                if (!office) { setStatus("Select an office first.", false); return; }
-                runRequest(syncBtn, syncUrl, {
-                    method: "POST",
-                    redirect: "error",
-                    headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken() },
-                    body: JSON.stringify({
-                        office: office,
-                        year: Number(selectedDate.slice(0, 4))
-                    })
-                }, "Downloading from ERIlink...", "Download");
-            });
-        }
     }
 
     function boot() {
@@ -162,6 +153,8 @@
         var selectedDate = root.getAttribute("data-date") || "";
         var bulkUrl = root.getAttribute("data-bulk-url") || "";
         var listUrl = root.getAttribute("data-list-url") || window.location.pathname;
+        var dayCategory = root.getAttribute("data-day-category") || "working";
+        var nonWorkingReason = root.getAttribute("data-non-working") || "";
         var tabNonce = makeTabNonce();
 
         var ws = null;
@@ -173,6 +166,16 @@
         // Dirty state keyed by "<userId>:status" / "<userId>:note".
         var dirtyFields = Object.create(null);
         var remotePending = false;
+
+        // Last committed control values per row, used to revert a cancelled
+        // edit on a holiday/weekend.
+        var lastKnown = Object.create(null);
+        var warningConfirmed = false;
+        var pendingAction = null;
+        var warningModal = document.getElementById("ta-holiday-warning");
+        var warningText = document.getElementById("ta-warning-text");
+        var warningProceed = document.getElementById("ta-warning-proceed");
+        var warningCancel = document.getElementById("ta-warning-cancel");
 
         function rows() {
             if (!table) return [];
@@ -233,7 +236,97 @@
             if (!field) return;
             var row = event.target.closest ? event.target.closest("tr[data-user-id]") : null;
             if (!row) return;
-            markDirty(row.getAttribute("data-user-id"), field);
+            var uid = row.getAttribute("data-user-id");
+            if (needsHolidayWarning()) {
+                var snapshot = lastKnown[uid] || {
+                    status: getRowStatus(row),
+                    note: getRowNote(row)
+                };
+                showWarning(function () {
+                    rememberRow(row);
+                    markDirty(uid, field);
+                }, function () {
+                    setRowStatus(row, snapshot.status);
+                    setRowNote(row, snapshot.note);
+                });
+                return;
+            }
+            rememberRow(row);
+            markDirty(uid, field);
+        }
+
+        function rememberRow(row) {
+            if (!row) return;
+            var uid = row.getAttribute("data-user-id");
+            lastKnown[uid] = { status: getRowStatus(row), note: getRowNote(row) };
+        }
+
+        function needsHolidayWarning() {
+            return dayCategory !== "working" && !warningConfirmed;
+        }
+
+        function holidayWarningMessage() {
+            var reason;
+            if (dayCategory === "weekend") {
+                reason = "a weekend";
+            } else if (nonWorkingReason) {
+                reason = "a holiday (" + nonWorkingReason + ")";
+            } else {
+                reason = "a non-working day";
+            }
+            return "The selected date, " + selectedDate + ", is " + reason +
+                ". Team availability for this date defaults to Absent. " +
+                "Any changes you make will override that default and will be " +
+                "included in Team Availability analysis. Do you still want to proceed?";
+        }
+
+        function closeWarning() {
+            if (warningModal) warningModal.hidden = true;
+            pendingAction = null;
+        }
+
+        function showWarning(onProceed, onCancel) {
+            if (!needsHolidayWarning()) {
+                onProceed();
+                return;
+            }
+            if (!warningModal) {
+                if (window.confirm(holidayWarningMessage())) {
+                    warningConfirmed = true;
+                    onProceed();
+                } else if (onCancel) {
+                    onCancel();
+                }
+                return;
+            }
+            pendingAction = { proceed: onProceed, cancel: onCancel };
+            if (warningText) warningText.textContent = holidayWarningMessage();
+            warningModal.hidden = false;
+            if (warningProceed) warningProceed.focus();
+        }
+
+        if (warningProceed) {
+            warningProceed.addEventListener("click", function () {
+                warningConfirmed = true;
+                var action = pendingAction;
+                closeWarning();
+                if (action) action.proceed();
+            });
+        }
+        if (warningCancel) {
+            warningCancel.addEventListener("click", function () {
+                var action = pendingAction;
+                closeWarning();
+                if (action && action.cancel) action.cancel();
+            });
+        }
+        if (warningModal) {
+            warningModal.addEventListener("keydown", function (event) {
+                if (event.key === "Escape") {
+                    event.preventDefault();
+                    if (warningCancel) warningCancel.click();
+                }
+            });
         }
 
         function setRowStatus(row, status) {
@@ -313,6 +406,7 @@
                 } else {
                     setRowNote(row, entry.note);
                 }
+                rememberRow(row);
             });
             if (skippedDirty) {
                 remotePending = true;
@@ -321,8 +415,17 @@
         }
 
         function setAllAvailable() {
+            if (needsHolidayWarning()) {
+                showWarning(doSetAllAvailable, null);
+                return;
+            }
+            doSetAllAvailable();
+        }
+
+        function doSetAllAvailable() {
             rows().forEach(function (row) {
                 setRowStatus(row, "Available");
+                rememberRow(row);
                 markDirty(row.getAttribute("data-user-id"), "status");
             });
             if (saveStatus) saveStatus.textContent = "All set to Available locally - click Submit to save.";
@@ -331,6 +434,14 @@
 
         function submit() {
             if (!submitBtn || submitBtn.disabled) return;
+            if (needsHolidayWarning()) {
+                showWarning(doSubmit, null);
+                return;
+            }
+            doSubmit();
+        }
+
+        function doSubmit() {
             var selectedRows = rows();
             var entries = selectedRows.map(function (row) {
                 return {
@@ -539,6 +650,7 @@
 
         if (allAvailableBtn) allAvailableBtn.addEventListener("click", setAllAvailable);
         if (submitBtn) submitBtn.addEventListener("click", submit);
+        rows().forEach(rememberRow);
         if (table) {
             table.addEventListener("input", onFieldEdited);
             table.addEventListener("change", onFieldEdited);

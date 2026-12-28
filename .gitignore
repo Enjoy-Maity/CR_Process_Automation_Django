@@ -22,6 +22,7 @@ logs/
 /cr_process_automation/pw-browsers/
 *.sqlite3-shm
 *.sqlite3-wal
+test_db.sqlite3
 db_master_data/
 db_replica_data/
 volumes/
@@ -31,4 +32,3 @@ docker-compose.yml
 stray_migrations_*/
 serve-waitress.py
 serve_waitress.py
-worktrees/

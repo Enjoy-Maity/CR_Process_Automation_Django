@@ -29,8 +29,26 @@ Constraints: **unique `(user, date)`**; index on `(date, status)`.
   **All Available** bulk button, **Submit**, a live connection indicator and
   toast on updates.
 - **`/team/availability/analysis/`**: **Today / 1M / 3M / 6M / 1Y** range
-  buttons (reusing the region-tab-btn style), KPI cards, and a per-member
-  table with CSS percentage bars.
+  buttons (reusing the region-tab-btn style) above **centred day-type tabs**
+  — **Team Availability** (default) / **Holidays** / **Weekends**; the active
+  tab is highlighted and each one requests
+  `?day_type=working|holiday|weekend`. KPI cards and a per-member table
+  whose columns are rebuilt per tab (JS is inline in
+  `team_availability_analysis.html`):
+  - *Team Availability*: Member, Role, Available, Buffer, Training,
+    **Total Availability** (= Available + Buffer + Training), Absent,
+    **Availability %**, **Holidays**, **Weekends**, Distribution.
+  - *Holidays / Weekends*: same table without the Absent column (its legend
+    entry is hidden too).
+  - **Availability %** is computed against the days of the tab's category
+    in the range (working days for the Team Availability tab, holidays for
+    Holidays, weekends for Weekends); the **Holidays / Weekends** columns
+    on the Team Availability tab show Available + Buffer + Training
+    recorded on holiday / weekend dates inside the interval.
+  - If the API answers with HTML instead of JSON (expired session or an
+    unexpected response) the page shows a friendly message
+    ("Your session may have expired — reload the page and sign in again")
+    instead of a JSON parse error.
 
 Both pages are gated `@access.module_access("team_availability")` /
 `"team_availability_analysis"` (Validator and above).
@@ -40,7 +58,7 @@ Both pages are gated `@access.module_access("team_availability")` /
 | Endpoint | Contract |
 | --- | --- |
 | `POST /api/team/availability/bulk-update/` | Body: `date` + per-member `{user_id, status, note}` rows. Validates every row, then performs a **batch upsert** via `bulk_create(update_conflicts=True)` inside one `transaction.atomic(using="default")`; sets `updated_by`. Broadcasts the change **after the transaction commits**, so a rolled-back write is never announced. Echoes a `client_nonce` so the originating tab can ignore its own echo. |
-| `GET /api/team/availability/analysis/?range=day\|1m\|3m\|6m\|1y[&date=]` | Aggregates over an **exact N-day inclusive window** ending at the selected date (`ANALYSIS_RANGE_DAYS`: day=1, 1m=30, 3m=90, 6m=180, 1y=365). Returns KPI counts and per-member totals. |
+| `GET /api/team/availability/analysis/?range=day\|1m\|3m\|6m\|1y[&date=][&day_type=working\|holiday\|weekend]` | Aggregates over an **exact N-day inclusive window** ending at the selected date (`ANALYSIS_RANGE_DAYS`: day=1, 1m=30, 3m=90, 6m=180, 1y=365). `day_type` (default `working`, invalid values → 400) picks one exclusive day category: **weekend first, then holiday, else working**; holiday/weekend records never leak into working-day figures. Returns KPI/per-member counts for that category plus `day_counts` (dates per category), `day_type`, and per-member `total_availability` (= Available + Buffer + Training), `holiday_available` / `weekend_available` (Available + Buffer + Training recorded on holiday / weekend dates) and `availability_pct` (= `total_availability / day_counts[day_type] * 100`). |
 | `GET /team/availability/?format=json&date=YYYY-MM-DD` | Lightweight per-date list (`{date, entries: [{user_id, status, note}]}`) used by the **polling fallback**; members default to `Available`. |
 
 ## 4. Realtime updates
@@ -90,21 +108,38 @@ Channels consumer `TeamAvailabilityConsumer`
   `office_location` profile field that selects their calendar.
 - **Weekends are derived, never stored**: Saturday/Sunday are non-working days
   on every week (`utils/working_days.is_weekend`).
-- **Importing the Ericsson calendar** (Excel/CSV, tolerant row parser):
+- **Importing the Ericsson calendar** (Excel/CSV/PDF, tolerant row parser;
+  PDF tables extracted with `pdfplumber`, handling the EGI PDF's
+  `Occassion` spelling and its "Please note ... highlighted in orange"
+  footnote cell):
   - `python manage.py sync_holidays --file Holidays.xlsx --office India`
   - `python manage.py sync_holidays --url "<ERIlink URL>" --cookie "<session>" --office India`
     (or `--cookie-file cookies.txt`, or the `ERICSSON_HOLIDAY_URL` /
     `ERLINK_COOKIE` env vars; `--year` defaults to the current year,
     `--dry-run` parses without writing).
   - Or upload the file on **Team Availability** (`/team/availability/`, Admin/Validator):
-    `POST /api/team/holidays/upload/` with `holiday_file`, `office`, `year`.
+    `POST /api/team/holidays/upload/` with `holiday_file`, `office`, `year`
+    (Excel/CSV/PDF; button "Import EGI Holidays"). ERIlink sync is CLI-only
+    now (`sync_holidays --url`); the page no longer exposes it.
 - **Team Availability page** (`team_availability` access key, Validator+): the
   month grid (Monday first) marking imported holidays and every weekend, an
-  office filter (Ericsson office list + DB values), holiday import/ERIlink
-  sync, and a day panel to edit each member's Available/Absent/Buffer/Training
-  status for the selected day (same bulk-upsert endpoint as before).
+  office filter (Ericsson office list + DB values), the EGI file import only
+  (button "Import EGI Holidays"; the ERIlink sync was removed from the
+  frontend and is CLI-only), and a day panel to edit each member's
+  Available/Absent/Buffer/Training status for the selected day (same
+  bulk-upsert endpoint as before). On holiday/weekend dates with no saved
+  row, each member defaults to **Absent** (a saved row overrides it); the
+  first modification opens the `#ta-holiday-warning` confirmation —
+  changes override the default and count in analysis — with **Cancel**
+  reverting the edits and **Proceed** continuing.
   `?format=json&date=` remains the polling list endpoint; `/team/calendar/`
   is a legacy 302 redirect to this page.
 - **Availability date window** (`api/team/availability/bulk-update/`): past 5
   years always; the future only 1 day ahead - **except weekends and imported
   holidays, which may be planned until the end of the next year**.
+- **Minor UI**: custom file picker on the import form (styled **Choose file**
+  label + the selected filename, `#holiday-file-name`); all nav pages share
+  a subtle gradient canvas on `.module-content-card` in `style.css`
+  (light + dark variants, inspired by the login page) - Team Availability
+  keeps only card-level gradients on top, with dark-theme ones scoped to
+  `[data-theme="dark"] .ta-page` / `.ta-analysis-page`.

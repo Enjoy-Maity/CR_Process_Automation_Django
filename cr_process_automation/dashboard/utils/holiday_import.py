@@ -1,4 +1,4 @@
-"""Import the Ericsson holiday calendar (Excel/CSV) into ``HolidayCalendar``.
+"""Import the Ericsson holiday calendar (Excel/CSV/PDF) into ``HolidayCalendar``.
 
 Two layouts are supported:
 - Ericsson office-matrix sheets (``Occasion | Date | Day | <office> | ...``):
@@ -7,6 +7,9 @@ Two layouts are supported:
 - Flat date + name exports (fallback when no matrix header is found): for every
   row the parser looks for the first cell that parses as a date and the first
   remaining text cell that looks like a holiday name (header rows are skipped).
+
+PDF calendars are read through ``pdfplumber`` table extraction and then parsed
+with the same matrix/flat logic as spreadsheets.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 XLSX_SUFFIXES = (".xlsx", ".xlsm", ".xltx")
 LEGACY_XLS_SUFFIXES = (".xls",)
+PDF_SUFFIXES = (".pdf",)
 DATE_FORMATS = (
     "%d-%b-%Y",
     "%d-%b-%y",
@@ -35,7 +39,8 @@ DATE_FORMATS = (
     "%d %B %Y",
 )
 YEARLESS_FORMATS = ("%d-%b", "%d/%m", "%d %b", "%d %B", "%b %d", "%B %d")
-HEADER_WORDS = ("holiday", "date", "name", "occasion", "location", "office")
+HEADER_WORDS = ("holiday", "date", "name", "occasion", "occassion", "location", "office")
+NOTE_MARKERS = ("please note", "highlighted in orange")
 WEEKDAY_NAMES = {
     "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
     "mon", "tue", "tues", "wed", "thu", "thur", "thurs", "fri", "sat", "sun",
@@ -131,9 +136,17 @@ def _is_date_header(text: str) -> bool:
     return "date" in _clean_label(text).lower()
 
 
+def _is_note_cell(text) -> bool:
+    """True for footnote cells such as 'Please note- ... highlighted in orange'."""
+    lowered = _clean_label(text).lower()
+    return any(marker in lowered for marker in NOTE_MARKERS)
+
+
 def _is_occasion_header(text: str) -> bool:
     lowered = _clean_label(text).lower()
-    return lowered == "name" or any(
+    if _is_note_cell(lowered):
+        return False
+    return lowered in ("name", "occassion", "occasions") or any(
         word in lowered for word in ("occasion", "holiday", "festival")
     )
 
@@ -145,6 +158,8 @@ def _matrix_header(row):
     office_cols = {}
     for idx, cell in enumerate(row):
         if not isinstance(cell, str) or not cell.strip():
+            continue
+        if _is_note_cell(cell):
             continue
         if _is_day_header(cell):
             continue
@@ -245,9 +260,32 @@ def parse_matrix_rows(rows, default_year: int | None = None):
     return sorted((day, office, name) for (day, office), name in merged.items())
 
 
+def rows_from_pdf(data: bytes):
+    """Yield normalised table rows from an uploaded/exported PDF calendar."""
+    import pdfplumber
+
+    try:
+        pdf = pdfplumber.open(io.BytesIO(data))
+    except Exception as exc:
+        raise ValueError(f"Not a valid PDF file: {exc}") from exc
+    try:
+        for page in pdf.pages:
+            for table in page.extract_tables():
+                for row in table:
+                    yield [
+                        " ".join(cell.split()) if isinstance(cell, str) else cell
+                        for cell in row
+                    ]
+    finally:
+        pdf.close()
+
+
 def rows_from_bytes(data: bytes, filename: str = ""):
-    """Yield rows from an uploaded/exported Excel or CSV file."""
+    """Yield rows from an uploaded/exported Excel, CSV or PDF file."""
     suffix = ("." + filename.rsplit(".", 1)[-1].lower()) if "." in filename else ""
+    if suffix in PDF_SUFFIXES:
+        yield from rows_from_pdf(data)
+        return
     if suffix in LEGACY_XLS_SUFFIXES:
         raise ValueError("Legacy .xls files are not supported - save as .xlsx or CSV.")
     if suffix in XLSX_SUFFIXES:
@@ -355,7 +393,7 @@ def download_holiday_calendar(url: str, cookie: str = "", timeout: int = 30):
         headers={
             "User-Agent": "CR-Process-Automation/1.0",
             "Accept": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,"
-            "application/vnd.ms-excel,text/csv,*/*",
+            "application/vnd.ms-excel,text/csv,application/pdf,*/*",
         },
     )
     if cookie:

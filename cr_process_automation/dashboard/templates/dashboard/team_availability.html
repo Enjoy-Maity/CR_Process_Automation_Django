@@ -284,6 +284,74 @@
     .ta-page .ta-toast-success { border-left-color: var(--success); }
     .ta-page .ta-toast-error { border-left-color: var(--danger); }
     .ta-page .ta-toast-info { border-left-color: var(--primary); }
+
+    /* Dark-theme depth: card surfaces only; the page canvas gradient is
+       shared globally in style.css so every nav page matches. */
+    [data-theme="dark"] .ta-page .ta-toolbar,
+    [data-theme="dark"] .ta-page .ta-calendar-card,
+    [data-theme="dark"] .ta-page .ta-day-card {
+        background: linear-gradient(165deg, var(--surface) 0%, var(--surface-2) 100%);
+    }
+    [data-theme="dark"] .ta-page .ta-cell {
+        background: linear-gradient(170deg, var(--surface-2) 0%, var(--surface) 100%);
+    }
+
+    /* Custom file picker: native input is visually hidden but still accessible. */
+    .ta-page .ta-file-field { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+    .ta-page .ta-file-input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+    .ta-page .ta-file-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 32px;
+        padding: 5px 12px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-strong);
+        background: linear-gradient(180deg, var(--surface-2), var(--surface));
+        color: var(--primary-text);
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+    }
+    .ta-page .ta-file-btn:hover { background: var(--surface-hover); }
+    .ta-page .ta-file-input:focus-visible + .ta-file-btn { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+    .ta-page .ta-file-name {
+        font-size: 12.5px;
+        color: var(--muted);
+        max-width: 220px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    /* Non-working-day confirmation dialog. */
+    .ta-page .ta-modal-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 1300;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        background: rgba(4, 10, 20, 0.62);
+        backdrop-filter: blur(3px);
+    }
+    .ta-page .ta-modal-backdrop[hidden] { display: none; }
+    .ta-page .ta-modal {
+        width: min(540px, 100%);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 18px 20px;
+        background: linear-gradient(170deg, var(--surface) 0%, var(--surface-2) 100%);
+        border: 1px solid var(--border-strong);
+        border-left: 4px solid var(--warning);
+        border-radius: var(--radius);
+        box-shadow: var(--shadow);
+    }
+    .ta-page .ta-modal h3 { margin: 0; font-size: 16px; }
+    .ta-page .ta-modal p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+    .ta-page .ta-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 </style>
 
 <div class="ta-page" id="team-availability-root"
@@ -292,17 +360,20 @@
      data-bulk-url="{% url 'team_availability_bulk_update' %}"
      data-list-url="{% url 'team_availability' %}"
      data-office="{{ selected_office }}"
-     data-upload-url="{% url 'team_holiday_upload' %}"
-     data-sync-url="{% url 'team_holiday_sync' %}">
+     data-non-working="{{ selected_reason }}"
+     data-day-category="{{ selected_day_type }}"
+     data-upload-url="{% url 'team_holiday_upload' %}">
     <header class="module-page-head">
         <h2 class="module-page-title">Team Availability</h2>
         <p class="module-page-desc">Month calendar of holidays and weekends with per-day availability editing.</p>
     </header>
 
+    {% csrf_token %}
+
     <div class="ta-toolbar">
-        <a class="ta-nav-btn" href="{% url 'team_availability' %}?month={{ prev_month }}&date={{ selected_date }}&office={{ selected_office|urlencode }}" aria-label="Previous month">&lsaquo;</a>
+        <a class="ta-nav-btn" href="{% url 'team_availability' %}?month={{ prev_month }}&office={{ selected_office|urlencode }}" aria-label="Previous month">&lsaquo;</a>
         <p class="ta-month-label">{{ month_label }}</p>
-        <a class="ta-nav-btn" href="{% url 'team_availability' %}?month={{ next_month }}&date={{ selected_date }}&office={{ selected_office|urlencode }}" aria-label="Next month">&rsaquo;</a>
+        <a class="ta-nav-btn" href="{% url 'team_availability' %}?month={{ next_month }}&office={{ selected_office|urlencode }}" aria-label="Next month">&rsaquo;</a>
         <form method="get" action="{% url 'team_availability' %}" class="ta-filter-form" id="office-filter-form">
             <input type="hidden" name="month" value="{{ month_value }}">
             <input type="hidden" name="date" value="{{ selected_date }}">
@@ -326,15 +397,17 @@
     {% if selected_office %}
     <div class="ta-toolbar ta-upload">
         <strong class="ta-upload-title">Holiday calendar ({{ selected_office }})</strong>
-        <input type="file" id="holiday-file" accept=".xlsx,.xlsm,.csv" aria-label="Holiday calendar file">
-        <button type="button" class="ta-btn" id="holiday-upload-btn">Import holidays</button>
-        <button type="button" class="ta-btn" id="holiday-sync-btn">Download from ERIlink</button>
+        <span class="ta-file-field">
+            <input type="file" id="holiday-file" class="ta-file-input" accept=".xlsx,.xlsm,.csv,.pdf" aria-label="Holiday calendar file">
+            <label for="holiday-file" class="ta-file-btn">Choose file</label>
+            <span class="ta-file-name" id="holiday-file-name" aria-live="polite">No file selected</span>
+        </span>
+        <button type="button" class="ta-btn" id="holiday-upload-btn">Import EGI Holidays</button>
         <span class="ta-result" id="holiday-status" role="status" aria-live="polite"></span>
-        <span class="ta-env-hint">ERIlink download requires ERICSSON_HOLIDAY_URL and ERLINK_COOKIE (or ERLINK_COOKIE_FILE) configured on the server.</span>
     </div>
     {% else %}
     <div class="ta-toolbar ta-upload">
-        <span class="ta-env-hint">Select an office to import or download holidays.</span>
+        <span class="ta-env-hint">Select an office to import holidays.</span>
     </div>
     {% endif %}
 
@@ -433,6 +506,18 @@
 
             <div id="availability-toasts" class="ta-toasts" aria-live="polite" aria-atomic="false"></div>
         </section>
+    </div>
+
+    <div class="ta-modal-backdrop" id="ta-holiday-warning" hidden>
+        <div class="ta-modal" role="alertdialog" aria-modal="true"
+             aria-labelledby="ta-warning-title" aria-describedby="ta-warning-text">
+            <h3 id="ta-warning-title">Confirm availability change</h3>
+            <p id="ta-warning-text"></p>
+            <div class="ta-modal-actions">
+                <button type="button" class="btn btn-secondary" id="ta-warning-cancel">Cancel</button>
+                <button type="button" class="btn btn-primary" id="ta-warning-proceed">Proceed</button>
+            </div>
+        </div>
     </div>
 </div>
 

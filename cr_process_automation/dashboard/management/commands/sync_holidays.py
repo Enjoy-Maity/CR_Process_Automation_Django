@@ -3,6 +3,7 @@
 Examples
 --------
     python manage.py sync_holidays --file Holidays.xlsx --office India
+    python manage.py sync_holidays --file "EGI Holiday Calendar.pdf" --office India
     python manage.py sync_holidays --url "<ERIlink URL>" --cookie "<session>" --office India
     python manage.py sync_holidays --file Holidays.xlsx --office India --year 2026 --dry-run
 """
@@ -25,7 +26,7 @@ class Command(BaseCommand):
         parser.add_argument(
             "--file",
             default="",
-            help="Local holiday calendar file (.xlsx/.xlsm/.csv).",
+            help="Local holiday calendar file (.xlsx/.xlsm/.csv/.pdf).",
         )
         parser.add_argument(
             "--url",

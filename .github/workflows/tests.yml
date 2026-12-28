@@ -1,0 +1,44 @@
+name: tests
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: cr_process_automation
+    env:
+      DB_BACKEND: sqlite
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen --link-mode copy
+
+      - name: Create gitignored browser folder (required at Django import time)
+        run: New-Item -ItemType Directory -Force pw-browsers/chromium-ci | Out-Null
+
+      - name: Install Chromium for browser tests
+        run: uv run playwright install chromium
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}\cr_process_automation\pw-browsers
+
+      - name: Django system check
+        run: uv run python manage.py check
+
+      - name: Non-browser test suite
+        run: uv run python manage.py test Tests -t . --exclude-tag=browser -v 1
+
+      - name: Browser functional tests
+        run: uv run python manage.py test Tests.dashboard.test_team_functional -t . --tag=browser -v 2
+        env:
+          DJANGO_TEST_DB_NAME: test_db.sqlite3

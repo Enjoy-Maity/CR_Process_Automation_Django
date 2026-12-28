@@ -215,11 +215,22 @@ if DB_BACKEND == SQLITE:
         'transaction_mode': 'IMMEDIATE',
         'init_command': 'PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;',
     }
+    _SQLITE_TEST = {}
+    _sqlite_test_name = os.getenv('DJANGO_TEST_DB_NAME', '')
+    if _sqlite_test_name:
+        # Opt-in file-backed test DB (browser/live-server tests need SQLite's
+        # busy timeout to serialize threads; the default in-memory shared-cache
+        # DB raises "database table is locked" immediately). Other suites rely
+        # on the default in-memory DB, so this is never enabled implicitly.
+        if not os.path.isabs(_sqlite_test_name):
+            _sqlite_test_name = str(BASE_DIR / _sqlite_test_name)
+        _SQLITE_TEST = {'NAME': _sqlite_test_name}
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.sqlite3',
             'NAME': _SQLITE_PRIMARY,
             'OPTIONS': _SQLITE_OPTIONS,
+            'TEST': _SQLITE_TEST,
         },
         # The router migrates 'default' only. Point reads at the same file so a
         # separate, unmigrated replica file can never serve empty/stale data.

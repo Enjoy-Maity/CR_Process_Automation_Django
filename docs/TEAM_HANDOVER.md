@@ -64,7 +64,7 @@ Useful API routes:
 - `/api/niam/fetch-crs/`, `/api/niam/generate-ticket/`, `/api/niam/save-changes/`
 - `/api/user/update-niam-credentials/`
 - `/api/team/availability/bulk-update/` (save a whole day), `/api/team/availability/analysis/?range=day|1m|3m|6m|1y`
-- `/api/team/holidays/upload/` (import the holiday calendar xlsx/csv for an office)
+- `/api/team/holidays/upload/` (import the holiday calendar xlsx/csv/pdf for an office)
 - `/api/mail/jobs/` (list/create), `/api/mail/jobs/<pk>/claim/`, `/api/mail/jobs/<pk>/result/`, `/api/mail/jobs/<pk>/payload/`
 - `/api/mail/recipients/` (Mail ID Database CRUD)
 - WebSocket: `ws/team/availability/<YYYY-MM-DD>/` (Admin/Validator only)

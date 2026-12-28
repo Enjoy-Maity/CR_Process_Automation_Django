@@ -16,7 +16,7 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Q
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -43,6 +43,10 @@ ANALYSIS_RANGE_DAYS = {
     "6m": 180,
     "1y": 365,
 }
+
+# Exclusive day categories used by the analysis: a date is a weekend, else a
+# holiday from the calendar, else a regular working day.
+ANALYSIS_DAY_TYPES = ("working", "holiday", "weekend")
 
 DAY_FORMAT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MONTH_FORMAT_RE = re.compile(r"^\d{4}-\d{2}$")
@@ -262,7 +266,29 @@ def team_availability_view(request):
         .order_by("employee_name", "username")
     )
 
-    # Lightweight JSON polling branch stays ahead of calendar/holiday queries.
+    # The selected day's category is needed by both the JSON polling branch
+    # and the rendered page (holiday/weekend rows default to Absent).
+    office = _selected_office(request, request.user)
+    selected_reason = non_working_reason(
+        selected_day,
+        holiday_map_for_range(office, selected_day, selected_day),
+    )
+    if selected_reason == "Weekend":
+        selected_day_type = "weekend"
+    elif selected_reason:
+        selected_day_type = "holiday"
+    else:
+        selected_day_type = "working"
+    # Holidays and weekends default to Absent; only an explicitly saved row
+    # overrides that default (and only then is the date counted in analysis).
+    default_status = (
+        TeamAvailability.STATUS_ABSENT
+        if selected_day_type in ("holiday", "weekend")
+        else TeamAvailability.STATUS_AVAILABLE
+    )
+
+    # Lightweight JSON polling branch: it must return the same defaults as the
+    # rendered page, otherwise polling overwrites the Absent holiday default.
     if request.GET.get("format") == "json":
         return JsonResponse(
             {
@@ -270,9 +296,7 @@ def team_availability_view(request):
                 "entries": [
                     {
                         "user_id": member.id,
-                        "status": availability.get(
-                            member.id, TeamAvailability.STATUS_AVAILABLE
-                        ),
+                        "status": availability.get(member.id, default_status),
                         "note": notes.get(member.id, ""),
                     }
                     for member in members
@@ -280,7 +304,6 @@ def team_availability_view(request):
             }
         )
 
-    office = _selected_office(request, request.user)
     grid = month_grid(month_start)
     holiday_map = holiday_map_for_range(office, grid[0]["day"], grid[-1]["day"])
     for cell in grid:
@@ -290,9 +313,7 @@ def team_availability_view(request):
     member_rows = [
         {
             "member": member,
-            "status": availability.get(
-                member.id, TeamAvailability.STATUS_AVAILABLE
-            ),
+            "status": availability.get(member.id, default_status),
             "note": notes.get(member.id, ""),
         }
         for member in members
@@ -317,7 +338,9 @@ def team_availability_view(request):
             "next_month": next_month.strftime("%Y-%m"),
             "weeks": weeks,
             "weekday_labels": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-            "selected_reason": non_working_reason(selected_day, holiday_map),
+            "selected_reason": selected_reason,
+            "selected_day_type": selected_day_type,
+            "default_status": default_status,
             "offices": _office_choices(request.user),
             "selected_office": office,
             "holidays_in_view": sorted(holiday_map.items()),
@@ -507,37 +530,89 @@ def team_availability_analysis_data(request):
             status=400,
         )
 
+    day_type = request.GET.get("day_type") or "working"
+    if day_type not in ANALYSIS_DAY_TYPES:
+        return JsonResponse(
+            {
+                "error": (
+                    f"Invalid day_type {day_type!r}; expected one of "
+                    f"{list(ANALYSIS_DAY_TYPES)}"
+                )
+            },
+            status=400,
+        )
+
     today = timezone.localdate()
     end = today
     start = today - timedelta(days=ANALYSIS_RANGE_DAYS[range_key] - 1)
     status_keys = [value for value, _ in TeamAvailability.STATUS_CHOICES]
 
+    # Exclusive categories for every date in the window. Weekends win over
+    # holidays (same precedence as ``non_working_reason``); the remaining dates
+    # are regular working days.
+    holiday_dates = set(
+        HolidayCalendar.objects.using("default")
+        .filter(date__range=(start, end))
+        .values_list("date", flat=True)
+        .distinct()
+    )
+    category_by_date = {}
+    day_counts = {key: 0 for key in ANALYSIS_DAY_TYPES}
+    current = start
+    while current <= end:
+        if is_weekend(current):
+            category = "weekend"
+        elif current in holiday_dates:
+            category = "holiday"
+        else:
+            category = "working"
+        category_by_date[current] = category
+        day_counts[category] += 1
+        current += timedelta(days=1)
+
     counts_by_user = {}
+    holiday_available = {}
+    weekend_available = {}
     users_with_rows = set()
     totals = {status: 0 for status in status_keys}
+    availability_statuses = {
+        TeamAvailability.STATUS_AVAILABLE,
+        TeamAvailability.STATUS_BUFFER,
+        TeamAvailability.STATUS_TRAINING,
+    }
 
     rows = (
         TeamAvailability.objects.using("default")
         .filter(date__range=(start, end))
-        .values("user_id", "status")
-        .annotate(count=Count("id"))
+        .values("user_id", "status", "date")
     )
     for row in rows:
         uid = row["user_id"]
-        status = row["status"]
-        count = row["count"]
         users_with_rows.add(uid)
-        if status not in totals:
+        category = category_by_date.get(row["date"])
+        status = row["status"]
+        if category is None or status not in totals:
+            continue
+        if status in availability_statuses:
+            if category == "holiday":
+                holiday_available[uid] = holiday_available.get(uid, 0) + 1
+            elif category == "weekend":
+                weekend_available[uid] = weekend_available.get(uid, 0) + 1
+        # Holiday/weekend records never leak into working-day numbers, and
+        # vice versa: each record belongs to exactly one category.
+        if category != day_type:
             continue
         user_counts = counts_by_user.setdefault(uid, {})
-        user_counts[status] = user_counts.get(status, 0) + count
-        totals[status] += count
+        user_counts[status] = user_counts.get(status, 0) + 1
+        totals[status] += 1
 
     users = (
         UserManagement.objects.using("default")
         .filter(Q(is_active=True) | Q(id__in=users_with_rows))
         .order_by("employee_name", "username")
     )
+
+    denominator = day_counts[day_type]
 
     members = []
     for user in users:
@@ -547,8 +622,13 @@ def team_availability_analysis_data(request):
         buffer = counts.get(TeamAvailability.STATUS_BUFFER, 0)
         training = counts.get(TeamAvailability.STATUS_TRAINING, 0)
         total = available + absent + buffer + training
+        total_availability = available + buffer + training
+        # Availability % = (Available + Buffer + Training) / days in the
+        # selected category * 100.
         availability_pct = (
-            round(available * 100.0 / total, 2) if total > 0 else 0.0
+            round(total_availability * 100.0 / denominator, 2)
+            if denominator
+            else 0.0
         )
         members.append(
             {
@@ -560,6 +640,9 @@ def team_availability_analysis_data(request):
                 TeamAvailability.STATUS_BUFFER: buffer,
                 TeamAvailability.STATUS_TRAINING: training,
                 "total": total,
+                "total_availability": total_availability,
+                "holiday_available": holiday_available.get(user.id, 0),
+                "weekend_available": weekend_available.get(user.id, 0),
                 "availability_pct": availability_pct,
             }
         )
@@ -567,6 +650,8 @@ def team_availability_analysis_data(request):
     return JsonResponse(
         {
             "range": range_key,
+            "day_type": day_type,
+            "day_counts": day_counts,
             "start": start.isoformat(),
             "end": end.isoformat(),
             "totals": totals,
@@ -643,7 +728,7 @@ def team_calendar_view(request):
 @login_required(login_url="login")
 @access.module_access_json("team_availability")
 def team_holiday_upload(request):
-    """Import an uploaded Ericsson holiday calendar (xlsx/csv) for an office."""
+    """Import an uploaded Ericsson holiday calendar (xlsx/csv/pdf) for an office."""
     if request.method != "POST":
         return JsonResponse({"error": "POST required"}, status=405)
     uploaded = request.FILES.get("holiday_file")

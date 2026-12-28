@@ -474,9 +474,14 @@ class TeamAvailabilityAnalysisTests(TeamAvailabilityBase):
                 TeamAvailability.objects.using("default").create(
                     user=self.member_b, date=before_start, status="Available"
                 )
-                data = self.client.get(self.url, {"range": range_key}).json()
+                # No HolidayCalendar rows exist here: category is weekend or working.
+                start_category = "weekend" if start_day.weekday() >= 5 else "working"
+                data = self.client.get(
+                    self.url, {"range": range_key, "day_type": start_category}
+                ).json()
                 self.assertEqual(data["start"], start_day.isoformat())
                 self.assertEqual(data["end"], today.isoformat())
+                self.assertEqual(data["day_type"], start_category)
                 # Row exactly on start included; row on start - 1 day excluded.
                 self.assertEqual(data["totals"]["Available"], 1)
                 by_user = {m["user_id"]: m for m in data["members"]}
@@ -485,6 +490,25 @@ class TeamAvailabilityAnalysisTests(TeamAvailabilityBase):
                 self.assertEqual(by_user[self.member_b.id]["Available"], 0)
                 self.assertEqual(by_user[self.member_b.id]["total"], 0)
                 self.assertEqual(by_user[self.member_b.id]["availability_pct"], 0.0)
+
+                # Default day_type is "working": boundary row counts iff working.
+                default_data = self.client.get(
+                    self.url, {"range": range_key}
+                ).json()
+                self.assertEqual(default_data["day_type"], "working")
+                self.assertEqual(
+                    default_data["totals"]["Available"],
+                    1 if start_category == "working" else 0,
+                )
+
+                # Other category never includes this date's boundary row.
+                other_category = (
+                    "working" if start_category == "weekend" else "weekend"
+                )
+                other_data = self.client.get(
+                    self.url, {"range": range_key, "day_type": other_category}
+                ).json()
+                self.assertEqual(other_data["totals"]["Available"], 0)
 
     def test_analysis_aggregates_counts_and_availability_pct(self):
         today = timezone.localdate()
@@ -517,13 +541,47 @@ class TeamAvailabilityAnalysisTests(TeamAvailabilityBase):
         )
         add(inactive_with_rows, today, "Absent")
 
+        # No HolidayCalendar rows exist: category depends on weekday only.
+        in_window = [
+            (self.member_a.id, today, "Available"),
+            (self.member_a.id, yesterday, "Absent"),
+            (self.member_a.id, recent, "Training"),
+            (self.member_a.id, older_recent, "Buffer"),
+            (self.member_b.id, today, "Available"),
+            (self.member_b.id, yesterday, "Available"),
+            (inactive_with_rows.id, today, "Absent"),
+        ]
+        statuses = ("Available", "Absent", "Buffer", "Training")
+
+        def category_of(day):
+            return "weekend" if day.weekday() >= 5 else "working"
+
+        def expected_totals(day_type, only_day=None):
+            totals = {st: 0 for st in statuses}
+            for _uid, day, status in in_window:
+                if category_of(day) == day_type and (
+                    only_day is None or day == only_day
+                ):
+                    totals[status] += 1
+            return totals
+
+        def expected_member(uid, day_type, days):
+            counts = {st: 0 for st in statuses}
+            for row_uid, day, status in in_window:
+                if row_uid == uid and category_of(day) == day_type:
+                    counts[status] += 1
+            total = sum(counts.values())
+            # Availability % = (Available + Buffer + Training) / days in category.
+            availability = counts["Available"] + counts["Buffer"] + counts["Training"]
+            pct = round(availability * 100.0 / days, 2) if days else 0.0
+            return counts, total, pct
+
+        # Omitted day_type defaults to "working".
         resp = self.client.get(self.url, {"range": "1y"})
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
-        self.assertEqual(
-            data["totals"],
-            {"Available": 3, "Absent": 2, "Buffer": 1, "Training": 1},
-        )
+        self.assertEqual(data["day_type"], "working")
+        self.assertEqual(data["totals"], expected_totals("working"))
 
         members = {m["user_id"]: m for m in data["members"]}
         self.assertIn(self.member_a.id, members)
@@ -531,23 +589,53 @@ class TeamAvailabilityAnalysisTests(TeamAvailabilityBase):
         self.assertIn(inactive_with_rows.id, members)
         self.assertNotIn(self.inactive.id, members)
 
+        ma_counts, ma_total, ma_pct = expected_member(
+            self.member_a.id, "working", data["day_counts"]["working"]
+        )
         ma = members[self.member_a.id]
-        self.assertEqual(ma["Available"], 1)
-        self.assertEqual(ma["Absent"], 1)
-        self.assertEqual(ma["Buffer"], 1)
-        self.assertEqual(ma["Training"], 1)
-        self.assertEqual(ma["total"], 4)
-        self.assertAlmostEqual(ma["availability_pct"], 25.0)
+        for st in statuses:
+            self.assertEqual(ma[st], ma_counts[st])
+        self.assertEqual(ma["total"], ma_total)
+        self.assertAlmostEqual(ma["availability_pct"], ma_pct)
         self.assertEqual(ma["role"], self.member_a.role)
         self.assertTrue(ma["name"])
 
+        mb_counts, mb_total, mb_pct = expected_member(
+            self.member_b.id, "working", data["day_counts"]["working"]
+        )
         mb = members[self.member_b.id]
-        self.assertEqual(mb["Available"], 2)
-        self.assertEqual(mb["total"], 2)
-        self.assertAlmostEqual(mb["availability_pct"], 100.0)
+        for st in statuses:
+            self.assertEqual(mb[st], mb_counts[st])
+        self.assertEqual(mb["total"], mb_total)
+        self.assertAlmostEqual(mb["availability_pct"], mb_pct)
 
-        # Day range only counts today's rows.
-        day_data = self.client.get(self.url, {"range": "day"}).json()
+        # Explicit weekend and holiday categories only count their own dates.
+        for day_type in ("weekend", "holiday"):
+            typed = self.client.get(
+                self.url, {"range": "1y", "day_type": day_type}
+            ).json()
+            self.assertEqual(typed["day_type"], day_type)
+            self.assertEqual(typed["totals"], expected_totals(day_type))
+            typed_members = {m["user_id"]: m for m in typed["members"]}
+            for uid in (self.member_a.id, self.member_b.id, inactive_with_rows.id):
+                counts, total, pct = expected_member(
+                    uid, day_type, typed["day_counts"][day_type]
+                )
+                for st in statuses:
+                    self.assertEqual(typed_members[uid][st], counts[st])
+                self.assertEqual(typed_members[uid]["total"], total)
+                self.assertAlmostEqual(typed_members[uid]["availability_pct"], pct)
+
+        # Day range only counts today's rows (in the matching category).
+        today_category = category_of(today)
+        day_data = self.client.get(
+            self.url, {"range": "day", "day_type": today_category}
+        ).json()
+        self.assertEqual(day_data["day_type"], today_category)
+        self.assertEqual(
+            day_data["totals"],
+            expected_totals(today_category, only_day=today),
+        )
         self.assertEqual(
             day_data["totals"],
             {"Available": 2, "Absent": 1, "Buffer": 0, "Training": 0},
@@ -566,6 +654,200 @@ class TeamAvailabilityAnalysisTests(TeamAvailabilityBase):
             self.client.post(self.url, data="{}", content_type="application/json").status_code,
             405,
         )
+
+    def test_day_type_categorisation_excludes_other_categories(self):
+        HolidayCalendar.objects.using("default").all().delete()
+        today = timezone.localdate()
+        start = today - timedelta(days=89)  # 3m == 90 inclusive days
+        window_days = [start + timedelta(days=i) for i in range(90)]
+        weekdays = [d for d in window_days if d.weekday() < 5]
+        weekends = [d for d in window_days if d.weekday() >= 5]
+        working_day, holiday_day = weekdays[0], weekdays[1]
+        weekend_day, weekend_holiday_day = weekends[0], weekends[1]
+
+        # Analysis holidays are the union across all offices (no office filter).
+        HolidayCalendar.objects.using("default").create(
+            date=holiday_day,
+            name="Non-working Office Holiday",
+            office_location="Sweden - Stockholm",
+            year=holiday_day.year,
+        )
+        # Holiday on a weekend must be categorised as weekend (weekend first).
+        HolidayCalendar.objects.using("default").create(
+            date=weekend_holiday_day,
+            name="Weekend Holiday",
+            office_location="India - Gurugram",
+            year=weekend_holiday_day.year,
+        )
+
+        def add(user, day, status):
+            TeamAvailability.objects.using("default").create(
+                user=user, date=day, status=status
+            )
+
+        add(self.member_a, working_day, "Available")
+        add(self.member_b, working_day, "Available")
+        add(self.validator, working_day, "Buffer")
+
+        add(self.member_a, holiday_day, "Absent")
+        add(self.member_b, holiday_day, "Training")
+
+        add(self.member_a, weekend_day, "Buffer")
+
+        add(self.member_b, weekend_holiday_day, "Absent")
+        add(self.validator, weekend_holiday_day, "Absent")
+
+        # Outside the 3m window: never counted for any day_type.
+        add(self.member_a, start - timedelta(days=1), "Available")
+
+        expected_day_counts = {"working": 0, "holiday": 0, "weekend": 0}
+        for day in window_days:
+            if day.weekday() >= 5:
+                expected_day_counts["weekend"] += 1
+            elif day in (holiday_day, weekend_holiday_day):
+                expected_day_counts["holiday"] += 1
+            else:
+                expected_day_counts["working"] += 1
+
+        statuses = ("Available", "Absent", "Buffer", "Training")
+        expected_totals = {
+            "working": {
+                "Available": 2, "Absent": 0, "Buffer": 1, "Training": 0
+            },
+            "holiday": {
+                "Available": 0, "Absent": 1, "Buffer": 0, "Training": 1
+            },
+            "weekend": {
+                "Available": 0, "Absent": 2, "Buffer": 1, "Training": 0
+            },
+        }
+        expected_by_user = {
+            "working": {
+                self.member_a.id: {"Available": 1},
+                self.member_b.id: {"Available": 1},
+                self.validator.id: {"Buffer": 1},
+            },
+            "holiday": {
+                self.member_a.id: {"Absent": 1},
+                self.member_b.id: {"Training": 1},
+            },
+            "weekend": {
+                self.member_a.id: {"Buffer": 1},
+                self.member_b.id: {"Absent": 1},
+                self.validator.id: {"Absent": 1},
+            },
+        }
+
+        for day_type in ("working", "holiday", "weekend"):
+            with self.subTest(day_type=day_type):
+                resp = self.client.get(
+                    f"{self.url}?range=3m&day_type={day_type}"
+                )
+                self.assertEqual(resp.status_code, 200)
+                data = resp.json()
+                self.assertEqual(data["range"], "3m")
+                self.assertEqual(data["day_type"], day_type)
+                self.assertEqual(data["start"], start.isoformat())
+                self.assertEqual(data["end"], today.isoformat())
+                self.assertEqual(data["totals"], expected_totals[day_type])
+                self.assertEqual(data["day_counts"], expected_day_counts)
+                self.assertEqual(sum(data["day_counts"].values()), 90)
+
+                by_user = {m["user_id"]: m for m in data["members"]}
+                for uid in (self.member_a.id, self.member_b.id, self.validator.id):
+                    exp_counts = expected_by_user[day_type].get(uid, {})
+                    exp_total = sum(exp_counts.values())
+                    exp_availability = (
+                        exp_counts.get("Available", 0)
+                        + exp_counts.get("Buffer", 0)
+                        + exp_counts.get("Training", 0)
+                    )
+                    category_days = data["day_counts"][day_type]
+                    exp_pct = (
+                        round(exp_availability * 100.0 / category_days, 2)
+                        if category_days
+                        else 0.0
+                    )
+                    for st in statuses:
+                        self.assertEqual(by_user[uid][st], exp_counts.get(st, 0))
+                    self.assertEqual(by_user[uid]["total"], exp_total)
+                    self.assertEqual(
+                        by_user[uid]["total_availability"], exp_availability
+                    )
+                    self.assertAlmostEqual(by_user[uid]["availability_pct"], exp_pct)
+                self.assertEqual(
+                    sum(m["total"] for m in data["members"]),
+                    sum(data["totals"].values()),
+                )
+
+        # Default day_type (omitted) matches day_type=working.
+        default_data = self.client.get(self.url, {"range": "3m"}).json()
+        self.assertEqual(default_data["day_type"], "working")
+        self.assertEqual(default_data["totals"], expected_totals["working"])
+        self.assertEqual(default_data["day_counts"], expected_day_counts)
+
+    def test_day_type_one_month_day_counts_match_categories(self):
+        HolidayCalendar.objects.using("default").all().delete()
+        today = timezone.localdate()
+        start = today - timedelta(days=29)
+        non_weekend_days = [
+            start + timedelta(days=i)
+            for i in range(30)
+            if (start + timedelta(days=i)).weekday() < 5
+        ]
+        holiday_day = non_weekend_days[0]
+        HolidayCalendar.objects.using("default").create(
+            date=holiday_day,
+            name="1m Holiday",
+            office_location="India - Gurugram",
+            year=holiday_day.year,
+        )
+
+        expected = {"working": 0, "holiday": 0, "weekend": 0}
+        for i in range(30):
+            day = start + timedelta(days=i)
+            if day.weekday() >= 5:
+                expected["weekend"] += 1
+            elif day == holiday_day:
+                expected["holiday"] += 1
+            else:
+                expected["working"] += 1
+
+        for day_type in ("working", "holiday", "weekend"):
+            data = self.client.get(
+                self.url, {"range": "1m", "day_type": day_type}
+            ).json()
+            self.assertEqual(data["day_counts"], expected)
+            self.assertEqual(sum(data["day_counts"].values()), 30)
+
+    def test_invalid_day_type_returns_400(self):
+        for bad_day_type in (
+            "invalid",
+            "Holiday",
+            "WEEKEND",
+            "non-working",
+            "0",
+            "working,holiday",
+            " holiday",
+        ):
+            with self.subTest(day_type=bad_day_type):
+                resp = self.client.get(
+                    self.url, {"range": "1m", "day_type": bad_day_type}
+                )
+                self.assertEqual(resp.status_code, 400)
+                self.assertIn("error", resp.json())
+
+        raw_qs = self.client.get(f"{self.url}?range=1m&day_type=bogus")
+        self.assertEqual(raw_qs.status_code, 400)
+        self.assertIn("error", raw_qs.json())
+
+        for valid_day_type in ("working", "holiday", "weekend"):
+            with self.subTest(valid_day_type=valid_day_type):
+                resp = self.client.get(
+                    self.url, {"range": "1m", "day_type": valid_day_type}
+                )
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(resp.json()["day_type"], valid_day_type)
 
 
 class TeamAvailabilityPageTests(TeamAvailabilityBase):
@@ -728,15 +1010,17 @@ class TeamAvailabilityPageTests(TeamAvailabilityBase):
         for marker in (
             'data-office="India"',
             f'data-upload-url="{reverse("team_holiday_upload")}"',
-            f'data-sync-url="{reverse("team_holiday_sync")}"',
             f'data-bulk-url="{reverse("team_availability_bulk_update")}"',
             f'data-list-url="{reverse("team_availability")}"',
             'id="holiday-file"',
             'id="holiday-upload-btn"',
-            'id="holiday-sync-btn"',
+            "Import EGI Holidays",
             'id="holiday-status"',
         ):
             self.assertIn(marker, content)
+        # ERIlink download is no longer exposed on the page.
+        self.assertNotIn('data-sync-url=', content)
+        self.assertNotIn('id="holiday-sync-btn"', content)
 
     def test_date_month_office_normalization_matrix(self):
         self.validator.office_location = "India"
@@ -831,16 +1115,16 @@ class TeamAvailabilityPageTests(TeamAvailabilityBase):
                 has_upload = 'id="holiday-upload-btn"' in content
                 self.assertEqual(has_upload, bool(exp_office), msg=label)
                 if exp_office:
-                    self.assertIn('id="holiday-sync-btn"', content)
+                    self.assertNotIn('id="holiday-sync-btn"', content)
                     self.assertNotIn(
-                        "Select an office to import or download holidays.",
+                        "Select an office to import holidays.",
                         content,
                     )
                 else:
                     self.assertNotIn('id="holiday-file"', content)
                     self.assertNotIn('id="holiday-sync-btn"', content)
                     self.assertIn(
-                        "Select an office to import or download holidays.",
+                        "Select an office to import holidays.",
                         content,
                     )
 
@@ -913,6 +1197,165 @@ class TeamAvailabilityPageTests(TeamAvailabilityBase):
         self.validator.save(using="default")
         user_office = client.get(url)
         self.assertEqual(user_office.context["selected_office"], "India - Chennai")
+
+
+class TeamAvailabilityNonWorkingDefaultTests(TeamAvailabilityBase):
+    office = "India - Gurugram"
+
+    def setUp(self):
+        self.client.force_login(self.validator)
+        self.url = reverse("team_availability")
+
+    def _create_holiday(self, day, name="Gurugram Holiday"):
+        return HolidayCalendar.objects.using("default").create(
+            date=day,
+            name=name,
+            office_location=self.office,
+            year=day.year,
+        )
+
+    def _statuses_by_user(self, resp):
+        return {
+            row["member"].id: row["status"]
+            for row in resp.context["member_rows"]
+        }
+
+    def _working_day_without_holiday(self):
+        today = timezone.localdate()
+        for offset in range(61):
+            candidate = today - timedelta(days=offset)
+            if candidate.weekday() >= 5:
+                continue
+            if HolidayCalendar.objects.using("default").filter(
+                date=candidate
+            ).exists():
+                continue
+            return candidate
+        self.fail("No holiday-free weekday found within 60 days of today")
+
+    def test_holiday_date_page_defaults_member_rows_to_absent(self):
+        today = timezone.localdate()
+        self._create_holiday(today, name="Today Holiday")
+        params = {"office": self.office}
+        expected_reason = "Today Holiday"
+        if today.weekday() >= 5:
+            # Today is Sat/Sun: weekend wins over holiday; use a weekday too.
+            today_resp = self.client.get(self.url, params)
+            self.assertEqual(today_resp.context["selected_day_type"], "weekend")
+            self.assertEqual(today_resp.context["default_status"], "Absent")
+            holiday_day = self._working_day_without_holiday()
+            self._create_holiday(holiday_day, name="Weekday Holiday")
+            params["date"] = holiday_day.isoformat()
+            expected_reason = "Weekday Holiday"
+
+        resp = self.client.get(self.url, params)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context["selected_day_type"], "holiday")
+        self.assertEqual(resp.context["default_status"], "Absent")
+        self.assertEqual(resp.context["selected_reason"], expected_reason)
+        self.assertEqual(resp.context["availability"], {})
+        self.assertTrue(resp.context["member_rows"])
+        for row in resp.context["member_rows"]:
+            self.assertEqual(row["status"], "Absent")
+        self.assertContains(resp, 'data-day-category="holiday"')
+
+    def test_weekend_date_page_defaults_to_absent_and_beats_holiday(self):
+        today = timezone.localdate()
+        days_ahead = (5 - today.weekday()) % 7 or 7  # next Saturday (weekday 5)
+        saturday = today + timedelta(days=days_ahead)
+        self.assertEqual(saturday.weekday(), 5)
+
+        resp = self.client.get(
+            self.url, {"date": saturday.isoformat(), "office": self.office}
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context["selected_date"], saturday.isoformat())
+        self.assertEqual(resp.context["selected_day_type"], "weekend")
+        self.assertEqual(resp.context["default_status"], "Absent")
+        self.assertEqual(resp.context["selected_reason"], "Weekend")
+        self.assertTrue(resp.context["member_rows"])
+        for row in resp.context["member_rows"]:
+            self.assertEqual(row["status"], "Absent")
+        self.assertContains(resp, 'data-day-category="weekend"')
+
+        # A holiday on the same Saturday still yields weekend precedence.
+        self._create_holiday(saturday, name="Saturday Holiday")
+        resp2 = self.client.get(
+            self.url, {"date": saturday.isoformat(), "office": self.office}
+        )
+        self.assertEqual(resp2.status_code, 200)
+        self.assertEqual(resp2.context["selected_day_type"], "weekend")
+        self.assertEqual(resp2.context["selected_reason"], "Weekend")
+        self.assertEqual(resp2.context["default_status"], "Absent")
+        for row in resp2.context["member_rows"]:
+            self.assertEqual(row["status"], "Absent")
+
+    def test_working_day_page_defaults_to_available(self):
+        working_day = self._working_day_without_holiday()
+        params = {"date": working_day.isoformat(), "office": self.office}
+        resp = self.client.get(self.url, params)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context["selected_date"], working_day.isoformat())
+        self.assertEqual(resp.context["selected_day_type"], "working")
+        self.assertEqual(resp.context["default_status"], "Available")
+        self.assertIsNone(resp.context["selected_reason"])
+        self.assertTrue(resp.context["member_rows"])
+        for row in resp.context["member_rows"]:
+            self.assertEqual(row["status"], "Available")
+        self.assertContains(resp, 'data-day-category="working"')
+
+    def test_saved_row_overrides_holiday_default(self):
+        today = timezone.localdate()
+        holiday_day = None
+        for offset in range(10):
+            candidate = today + timedelta(days=offset)
+            if candidate.weekday() < 5:
+                holiday_day = candidate
+                break
+        self.assertIsNotNone(holiday_day)
+        self._create_holiday(holiday_day, name="Override Holiday")
+        TeamAvailability.objects.using("default").create(
+            user=self.member_a,
+            date=holiday_day,
+            status="Available",
+            note="Covering shift",
+        )
+
+        resp = self.client.get(
+            self.url, {"date": holiday_day.isoformat(), "office": self.office}
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context["selected_day_type"], "holiday")
+        self.assertEqual(resp.context["default_status"], "Absent")
+        statuses = self._statuses_by_user(resp)
+        self.assertEqual(statuses[self.member_a.id], "Available")
+        other_ids = [
+            row["member"].id
+            for row in resp.context["member_rows"]
+            if row["member"].id != self.member_a.id
+        ]
+        self.assertTrue(other_ids)
+        for uid in other_ids:
+            self.assertEqual(statuses[uid], "Absent")
+        self.assertEqual(resp.context["availability"], {self.member_a.id: "Available"})
+
+    def test_saved_row_overrides_weekend_default(self):
+        today = timezone.localdate()
+        sunday = today + timedelta(days=(6 - today.weekday()) % 7 or 7)
+        self.assertEqual(sunday.weekday(), 6)
+        TeamAvailability.objects.using("default").create(
+            user=self.member_b, date=sunday, status="Training"
+        )
+        resp = self.client.get(
+            self.url, {"date": sunday.isoformat(), "office": self.office}
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context["selected_day_type"], "weekend")
+        statuses = self._statuses_by_user(resp)
+        self.assertEqual(statuses[self.member_b.id], "Training")
+        for row in resp.context["member_rows"]:
+            if row["member"].id != self.member_b.id:
+                self.assertEqual(row["status"], "Absent")
 
 
 class TeamAvailabilityConsumerTests(TeamAvailabilityBase):

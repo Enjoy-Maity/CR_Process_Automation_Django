@@ -710,6 +710,20 @@ input[type="radio"]:disabled {
     scrollbar-color: var(--border-strong) transparent;
 }
 
+/* Shared module canvas: a quiet echo of the login gradient so every nav page
+   reads the same. Kept low-contrast so headings never fight the background. */
+.module-content-card {
+    background:
+        radial-gradient(circle at 88% -10%, rgba(0, 114, 180, 0.06), transparent 46%),
+        linear-gradient(150deg, #ffffff 0%, #f7fafd 60%, #eef5fb 100%);
+}
+:root[data-theme="dark"] .module-content-card {
+    background:
+        radial-gradient(circle at 88% -10%, rgba(72, 168, 250, 0.10), transparent 46%),
+        radial-gradient(circle at 6% 108%, rgba(124, 58, 237, 0.07), transparent 50%),
+        linear-gradient(150deg, #1b212b 0%, #171c24 55%, #1c2430 100%);
+}
+
 /* Flatten legacy inner content-card wrappers so module pages read as one canvas. */
 .module-content-card > .content-card {
     padding: 0;

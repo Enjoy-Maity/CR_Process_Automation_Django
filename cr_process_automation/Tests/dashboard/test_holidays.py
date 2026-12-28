@@ -23,6 +23,7 @@ from dashboard.utils.holiday_import import (
     import_holiday_data,
     parse_matrix_rows,
     parse_rows,
+    rows_from_bytes,
 )
 from dashboard.utils.working_days import (
     is_weekend,
@@ -54,6 +55,9 @@ def _xlsx_bytes(rows):
 
 REAL_HOLIDAY_FILE = (
     r"C:\Users\emaienj\OneDrive - Ericsson\Downloads\Holiday Calendar 2027.xlsx"
+)
+REAL_EGI_PDF = (
+    r"C:\Users\emaienj\OneDrive - Ericsson\Downloads\EGI Holiday Calendar- Year 2026.pdf"
 )
 
 
@@ -166,6 +170,41 @@ class HolidayParserTests(SimpleTestCase):
                 default_year=2027,
             )
         )
+
+    def test_parse_matrix_rows_pdf_layout_with_occassion_header(self):
+        rows = [
+            ("Holiday Calendar 2026", None, None, None, None, None),
+            (
+                "Occassion", "Date", "Day", "DEL/HR", "UP /Noida/ Uttrakhand",
+                "TN", "",
+                "Please note- Mandatory Holiday highlighted in orange colour",
+                "",
+            ),
+            ("New Year", "1 January 2026", "Thursday", "√", "√", "√", "", "", None),
+            ("Pongal", "15 January 2026", "Thursday", "", "", "√", "", "", None),
+            ("Total weekday holidays", None, None, 12, 12, 12),
+            (None, "Holiday", "State", "Date", "Day", "Abbreviation"),
+            (
+                None, "Id-ul-Fitar", "PAN India", "Saturday", "21st Mar 2026",
+                "TN : Tamil Nadu",
+            ),
+        ]
+        triples = parse_matrix_rows(rows, default_year=2026)
+        self.assertIsNotNone(triples)
+        mapping = {(day, office): name for day, office, name in triples}
+        self.assertEqual(
+            mapping[(date(2026, 1, 1), "India - Gurugram")], "New Year"
+        )
+        self.assertEqual(mapping[(date(2026, 1, 1), "India - Noida")], "New Year")
+        self.assertEqual(mapping[(date(2026, 1, 1), "India - Chennai")], "New Year")
+        self.assertEqual(mapping[(date(2026, 1, 15), "India - Chennai")], "Pongal")
+        self.assertFalse(any("please note" in office.lower() for _, office, _ in triples))
+        self.assertFalse(any("Total weekday" in name for name in mapping.values()))
+        self.assertFalse(any("Id-ul-Fitar" in name for name in mapping.values()))
+
+    def test_rows_from_bytes_rejects_invalid_pdf(self):
+        with self.assertRaises(ValueError):
+            list(rows_from_bytes(b"not a pdf", "holidays.pdf"))
 
 
 class HolidayImportTests(TestCase):
@@ -320,6 +359,54 @@ class RealHolidayMatrixFileTests(TestCase):
         self.assertFalse(
             rows.filter(name__icontains="Total weekday").exists()
         )
+
+
+@skipUnless(
+    os.path.exists(REAL_EGI_PDF),
+    "Real EGI Holiday Calendar 2026 PDF not present",
+)
+class RealEgiPdfHolidayTests(TestCase):
+    def test_real_2026_pdf_imports_matrix_rows(self):
+        data = Path(REAL_EGI_PDF).read_bytes()
+        summary = import_holiday_data(
+            data, "EGI Holiday Calendar- Year 2026.pdf",
+            office="India - Gurugram", year=2026,
+        )
+        self.assertGreaterEqual(summary["parsed"], 150)
+        rows = HolidayCalendar.objects.using("default").filter(year=2026)
+        self.assertEqual(summary["parsed"], rows.count())
+        gurugram = rows.filter(office_location="India - Gurugram")
+        self.assertTrue(
+            gurugram.filter(date=date(2026, 1, 26), name="Republic Day").exists()
+        )
+        self.assertTrue(
+            rows.filter(
+                office_location="India - Noida",
+                date=date(2026, 1, 1),
+                name="New Year",
+            ).exists()
+        )
+        # Footer totals and the weekly-off side table must not leak in.
+        self.assertFalse(rows.filter(name__icontains="Total weekday").exists())
+
+    def test_upload_view_accepts_pdf(self):
+        user = _make_user("pdf-uploader", "Validator")
+        user.office_location = "India - Gurugram"
+        user.save(using="default")
+        client = Client()
+        client.force_login(user)
+        upload = SimpleUploadedFile(
+            "EGI Holiday Calendar- Year 2026.pdf",
+            Path(REAL_EGI_PDF).read_bytes(),
+            content_type="application/pdf",
+        )
+        resp = client.post(
+            reverse("team_holiday_upload"),
+            {"holiday_file": upload, "office": "India - Gurugram", "year": "2026"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        payload = resp.json()
+        self.assertGreaterEqual(payload["parsed"], 150)
 
 
 class SyncHolidaysCommandTests(TestCase):

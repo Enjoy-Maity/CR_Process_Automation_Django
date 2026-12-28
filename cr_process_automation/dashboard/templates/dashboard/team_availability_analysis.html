@@ -47,7 +47,19 @@
         margin-bottom: 10px;
     }
     .ta-analysis-page .ta-summary-title { margin: 0; font-size: 15px; color: var(--text); }
-    .ta-analysis-page .ta-range-caption { font-size: 12.5px; color: var(--muted); }
+    .ta-analysis-page .ta-range-chip {
+        display: block;
+        width: fit-content;
+        margin: 0 auto 12px;
+        padding: 4px 14px;
+        border-radius: 999px;
+        font-size: 12.5px;
+        font-weight: 700;
+        text-align: center;
+        color: var(--text);
+        background: linear-gradient(135deg, var(--primary-soft), var(--surface-3));
+        border: 1px solid var(--border);
+    }
 
     .ta-analysis-page .ta-legend {
         display: flex;
@@ -114,6 +126,24 @@
         border: 1px dashed var(--border);
         border-radius: var(--radius);
     }
+
+    /* Day-type tabs: left-aligned like the range filter. */
+    .ta-analysis-page #availability-daytype-buttons {
+        justify-content: flex-start;
+        gap: 10px;
+    }
+    .ta-analysis-page #availability-daytype-buttons .region-tab-btn {
+        min-width: 140px;
+        text-align: center;
+        font-weight: 700;
+        letter-spacing: .02em;
+    }
+    .ta-analysis-page #availability-daytype-buttons .region-tab-btn.active {
+        background: linear-gradient(135deg, var(--primary) 0%, #6d5bd0 100%);
+        border-color: transparent;
+        color: #ffffff;
+        box-shadow: 0 6px 16px rgba(0, 0, 0, .28);
+    }
 </style>
 
 <div class="ta-analysis-page" id="availability-analysis-root"
@@ -131,17 +161,23 @@
         <button type="button" class="region-tab-btn" data-range="1y" aria-pressed="false">Past Year</button>
     </div>
 
+    <div class="range-filter" id="availability-daytype-buttons" role="group" aria-label="Day type">
+        <button type="button" class="region-tab-btn active" data-day-type="working" aria-pressed="true">Team Availability</button>
+        <button type="button" class="region-tab-btn" data-day-type="holiday" aria-pressed="false">Holidays</button>
+        <button type="button" class="region-tab-btn" data-day-type="weekend" aria-pressed="false">Weekends</button>
+    </div>
+
     <div class="ta-kpi-grid" id="availability-kpi-grid" aria-live="polite"></div>
 
     <div class="content-card ta-summary-card" id="availability-analysis-panel">
         <div class="ta-summary-head">
             <h3 class="ta-summary-title">Member Availability Breakdown</h3>
-            <span class="ta-range-caption" id="analysis-range-caption"></span>
         </div>
+        <div class="ta-range-chip" id="analysis-range-caption" aria-live="polite"></div>
 
         <div class="ta-legend" aria-label="Status legend">
             <span class="ta-legend-item"><span class="ta-dot ta-fill-available"></span>Available</span>
-            <span class="ta-legend-item"><span class="ta-dot ta-fill-absent"></span>Absent</span>
+            <span class="ta-legend-item" id="legend-absent"><span class="ta-dot ta-fill-absent"></span>Absent</span>
             <span class="ta-legend-item"><span class="ta-dot ta-fill-buffer"></span>Buffer</span>
             <span class="ta-legend-item"><span class="ta-dot ta-fill-training"></span>Training</span>
         </div>
@@ -151,17 +187,7 @@
         <div class="ta-table-scroll">
             <table class="data-table" id="availability-analysis-table">
                 <thead>
-                    <tr>
-                        <th>Member</th>
-                        <th>Role</th>
-                        <th class="ta-num">Available</th>
-                        <th class="ta-num">Absent</th>
-                        <th class="ta-num">Buffer</th>
-                        <th class="ta-num">Training</th>
-                        <th class="ta-num">Total</th>
-                        <th class="ta-num">Availability %</th>
-                        <th>Distribution</th>
-                    </tr>
+                    <tr id="availability-analysis-head"></tr>
                 </thead>
                 <tbody id="availability-analysis-tbody"></tbody>
             </table>
@@ -179,11 +205,14 @@
 
     var apiUrl = root.getAttribute("data-analysis-url");
     var buttons = Array.prototype.slice.call(root.querySelectorAll("[data-range]"));
+    var dayTypeButtons = Array.prototype.slice.call(root.querySelectorAll("[data-day-type]"));
     var kpiGrid = document.getElementById("availability-kpi-grid");
     var tbody = document.getElementById("availability-analysis-tbody");
     var statusLine = document.getElementById("availability-analysis-status");
     var caption = document.getElementById("analysis-range-caption");
     var overallBar = document.getElementById("overall-availability-bar");
+    var theadRow = document.getElementById("availability-analysis-head");
+    var legendAbsent = document.getElementById("legend-absent");
 
     var STATUSES = [
         { key: "Available", cls: "ta-fill-available" },
@@ -192,7 +221,21 @@
         { key: "Training", cls: "ta-fill-training" }
     ];
     var currentRange = "day";
+    var currentDayType = "working";
+    var currentDayCounts = { working: 0, holiday: 0, weekend: 0 };
     var requestSeq = 0;
+    var DAY_TYPE_LABELS = {
+        working: "Working Days",
+        holiday: "Holidays",
+        weekend: "Weekends"
+    };
+
+    function activeStatuses() {
+        // Absences are not broken out on holiday/weekend tabs.
+        return currentDayType === "working"
+            ? STATUSES
+            : STATUSES.filter(function (s) { return s.key !== "Absent"; });
+    }
 
     function el(tag, className, text) {
         var node = document.createElement(tag);
@@ -209,15 +252,25 @@
         });
     }
 
+    function setActiveDayType(dayType) {
+        dayTypeButtons.forEach(function (btn) {
+            var active = btn.getAttribute("data-day-type") === dayType;
+            btn.classList.toggle("active", active);
+            btn.setAttribute("aria-pressed", active ? "true" : "false");
+        });
+    }
+
     function renderKpis(data) {
         var totals = data.totals || {};
         var available = totals.Available || 0;
         var totalRecords = (totals.Available || 0) + (totals.Absent || 0) +
             (totals.Buffer || 0) + (totals.Training || 0);
         var rate = totalRecords > 0 ? ((available * 100) / totalRecords).toFixed(1) + "%" : "0%";
+        var categoryDays = (data.day_counts || {})[currentDayType] || 0;
 
         var cards = [
             { label: "Total Records", value: totalRecords, note: "Member-days recorded", cls: "" },
+            { label: "Days in view", value: categoryDays, note: DAY_TYPE_LABELS[currentDayType], cls: "" },
             { label: "Available", value: available, note: rate + " of all records", cls: "ta-kpi-available" },
             { label: "Absent", value: totals.Absent || 0, note: "Absences in range", cls: "ta-kpi-absent" },
             { label: "Buffer", value: totals.Buffer || 0, note: "Buffer days", cls: "ta-kpi-buffer" },
@@ -242,7 +295,7 @@
         barEl.setAttribute("aria-label", labelPrefix || "Overall status distribution");
 
         var denom = total > 0 ? total : 1;
-        STATUSES.forEach(function (s) {
+        activeStatuses().forEach(function (s) {
             var value = counts[s.key] || 0;
             var seg = el("div", s.cls);
             seg.style.width = (value * 100 / denom).toFixed(2) + "%";
@@ -256,6 +309,35 @@
         return barEl;
     }
 
+    function renderHead() {
+        var columns = [["Member", ""], ["Role", ""]];
+        [["Available", "ta-num"], ["Buffer", "ta-num"], ["Training", "ta-num"],
+         ["Total Availability", "ta-num"]].forEach(function (col) {
+            columns.push(col);
+        });
+        if (currentDayType === "working") {
+            columns.push(["Absent", "ta-num"], ["Availability %", "ta-num"],
+                         ["Holidays", "ta-num"], ["Weekends", "ta-num"]);
+        } else {
+            columns.push(["Availability %", "ta-num"]);
+        }
+        columns.push(["Distribution", ""]);
+
+        while (theadRow.firstChild) theadRow.removeChild(theadRow.firstChild);
+        columns.forEach(function (col) {
+            theadRow.appendChild(el("th", col[1], col[0]));
+        });
+    }
+
+    function pctText(m) {
+        // Availability % = (Available + Buffer + Training) / days in the
+        // selected category * 100, so it is only defined when that category
+        // has at least one day in the range.
+        return (currentDayCounts[currentDayType] || 0) > 0
+            ? ((m.availability_pct || 0) + "%")
+            : "\u2014";
+    }
+
     function renderMembers(members) {
         while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
         members.forEach(function (m) {
@@ -265,12 +347,18 @@
             tr.appendChild(el("td", "", m.name));
             tr.appendChild(el("td", "", m.role));
 
-            STATUSES.forEach(function (s) {
-                tr.appendChild(el("td", "ta-num", m[s.key] || 0));
+            ["Available", "Buffer", "Training"].forEach(function (key) {
+                tr.appendChild(el("td", "ta-num", m[key] || 0));
             });
-            tr.appendChild(el("td", "ta-num", m.total || 0));
-            var totalCount = m.total || 0;
-            tr.appendChild(el("td", "ta-num", totalCount === 0 ? "\u2014" : ((m.availability_pct || 0) + "%")));
+            tr.appendChild(el("td", "ta-num", m.total_availability || 0));
+            if (currentDayType === "working") {
+                tr.appendChild(el("td", "ta-num", m.Absent || 0));
+                tr.appendChild(el("td", "ta-num", pctText(m)));
+                tr.appendChild(el("td", "ta-num", m.holiday_available || 0));
+                tr.appendChild(el("td", "ta-num", m.weekend_available || 0));
+            } else {
+                tr.appendChild(el("td", "ta-num", pctText(m)));
+            }
 
             var barTd = el("td", "ta-bar-cell");
             barTd.appendChild(buildStackBar(m, m.total || 0, "Availability for " + m.name));
@@ -283,19 +371,43 @@
     function loadRange(rangeKey) {
         currentRange = rangeKey;
         setActiveButton(rangeKey);
+        return loadData();
+    }
+
+    function loadDayType(dayType) {
+        currentDayType = dayType;
+        setActiveDayType(dayType);
+        return loadData();
+    }
+
+    function loadData() {
         var seq = ++requestSeq;
         statusLine.textContent = "Loading availability data...";
         statusLine.style.display = "block";
 
-        return fetch(apiUrl + "?range=" + encodeURIComponent(rangeKey), {
+        return fetch(apiUrl + "?range=" + encodeURIComponent(currentRange) +
+                     "&day_type=" + encodeURIComponent(currentDayType), {
             headers: { "X-Requested-With": "XMLHttpRequest" }
         }).then(function (resp) {
+            var contentType = (resp.headers.get("content-type") || "").toLowerCase();
+            if (resp.redirected || contentType.indexOf("application/json") === -1) {
+                throw new Error(
+                    resp.redirected || resp.status === 401 || resp.status === 403
+                        ? "Your session may have expired - reload the page and sign in again."
+                        : "The server returned an unexpected response (HTTP " + resp.status + ")."
+                );
+            }
             return resp.json().then(function (data) {
                 if (!resp.ok) throw new Error(data.error || "Request failed");
                 return data;
             });
         }).then(function (data) {
             if (seq !== requestSeq) return;
+            currentDayCounts = data.day_counts || currentDayCounts;
+            renderHead();
+            if (legendAbsent) {
+                legendAbsent.style.display = currentDayType === "working" ? "" : "none";
+            }
             renderKpis(data);
             renderMembers(data.members || []);
 
@@ -305,7 +417,11 @@
             overallBar.parentNode.replaceChild(freshBar, overallBar);
             overallBar = freshBar;
 
-            caption.textContent = data.start + " to " + data.end;
+            var activeDayType = data.day_type || currentDayType;
+            var activeDays = (data.day_counts || {})[activeDayType] || 0;
+            caption.textContent = data.start + " to " + data.end + " \u00b7 " +
+                DAY_TYPE_LABELS[activeDayType] + " (" + activeDays + " day" +
+                (activeDays === 1 ? "" : "s") + ")";
             if (!data.members || !data.members.length) {
                 statusLine.textContent = "No team members found for this range.";
                 statusLine.style.display = "block";
@@ -323,6 +439,13 @@
         btn.addEventListener("click", function () {
             var rangeKey = btn.getAttribute("data-range");
             if (rangeKey && rangeKey !== currentRange) loadRange(rangeKey);
+        });
+    });
+
+    dayTypeButtons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+            var dayType = btn.getAttribute("data-day-type");
+            if (dayType && dayType !== currentDayType) loadDayType(dayType);
         });
     });
 
