@@ -5,7 +5,12 @@ are populated from the RITM input workbook, whose "NIAM Nodes" column
 contains the real node names.  This module maps those node-name prefixes to the
 same four region keys used by CR Planning, so the NIAM page can mark rows
 read-only without a schema change.  The CR number is used as a fallback when
-node text is absent or spans several regions.
+node text is absent or spans several regions. Returning ``""`` (unknown or
+ambiguous) is deliberately fail-closed: callers treat an unmapped region as
+not editable for any specific region selection.
+
+Imported by ``dashboard.views`` (NIAM page row editability) and tested in
+``Tests.dashboard.test_dashboard``.
 """
 import re
 from collections import Counter
@@ -46,19 +51,35 @@ _TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
 
 
 def normalise_region(value):
-    """Return one of the four region keys, or an empty string."""
+    """Return one of the four region keys (``REGION_KEYS``), or ``""``."""
     key = str(value or "").strip().lower()
     return key if key in REGION_KEYS else ""
 
 
 def region_from_node_text(*values):
-    """Infer a region from node-name text; return '' when ambiguous/unknown."""
+    """Infer a region from node-name text; return ``""`` when ambiguous/unknown.
+
+    Splits each value into alphanumeric tokens, uppercases them, and matches
+    each token against ``NODE_PREFIX_TO_REGION`` prefixes ordered longest
+    first. Each matching token casts exactly one vote for its mapped region
+    (first matching prefix only). Returns the winning region only when there
+    is a single strict maximum vote count; returns ``""`` when no token
+    matches or when two or more regions tie for the top count.
+
+    Args:
+        *values: Candidate text values (e.g. ``node_details``); ``None`` and
+            empty strings contribute no tokens.
+
+    Returns:
+        One of ``"north"``, ``"west"``, ``"east"``, ``"south"`` or ``""``.
+    """
     votes = Counter()
     for value in values:
         text = str(value or "").upper()
         for token in _TOKEN_RE.findall(text):
             for prefix, region in _SORTED_PREFIXES:
                 if token.startswith(prefix):
+                    # Longest-first prefix order ensures one vote per token.
                     votes[region] += 1
                     break
     if not votes:
@@ -72,7 +93,22 @@ def region_from_node_text(*values):
 
 
 def region_for_niam_row(obj):
-    """Return the derived region key for a NIAMTicketGenerationTable row."""
+    """Return the derived region key for a ``NIAMTicketGenerationTable`` row.
+
+    Tries ``region_from_node_text(obj.node_details)`` first. When that yields
+    ``""``, falls back to the row's ``sr_or_change_number`` looked up
+    case-insensitively among active ``MasterCRDatabase`` rows on ``default``
+    and then among active ``SelectedDateTable`` rows. Database region values
+    are passed through ``normalise_region``. Any database exception is caught
+    and treated as unknown so a DB outage never blocks rendering the page.
+
+    Args:
+        obj: NIAM row object (or any object with ``node_details`` and
+            ``sr_or_change_number`` attributes).
+
+    Returns:
+        One of ``REGION_KEYS`` or ``""`` when unknown/unresolvable.
+    """
     region = region_from_node_text(
         getattr(obj, "node_details", None),
     )

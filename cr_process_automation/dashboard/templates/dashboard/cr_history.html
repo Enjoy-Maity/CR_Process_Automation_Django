@@ -109,13 +109,11 @@ function restoreCrHistorySessionState() {
         HISTORY_SELECTED_DATE = saved.date;
         document.querySelectorAll('.history-range-checkbox').forEach(cb => {
             cb.checked = false;
-            cb.disabled = true;
         });
     } else if (saved.range) {
         HISTORY_SELECTED_RANGE = saved.range;
         document.querySelectorAll('.history-range-checkbox').forEach(cb => {
             cb.checked = cb.value === saved.range;
-            cb.disabled = cb.value !== saved.range;
         });
     }
 
@@ -304,29 +302,18 @@ function updateCheckboxState(selectedCheckbox) {
     });
 
     HISTORY_SELECTED_RANGE = selectedCheckbox && selectedCheckbox.checked ? selectedCheckbox.value : null;
-
-    checkboxes.forEach(cb => {
-        if (HISTORY_SELECTED_RANGE) {
-            cb.disabled = !cb.checked;
-        } else {
-            cb.disabled = false;
-        }
-    });
 }
 
 document.getElementById('crhistorydate').addEventListener('change', function () {
     HISTORY_SELECTED_DATE = this.value || null;
 
     if (HISTORY_SELECTED_DATE) {
+        // A date and a period are mutually exclusive; never disable the
+        // period buttons so the user can switch back at any time.
         document.querySelectorAll('.history-range-checkbox').forEach(cb => {
             cb.checked = false;
-            cb.disabled = true;
         });
         HISTORY_SELECTED_RANGE = null;
-    } else {
-        document.querySelectorAll('.history-range-checkbox').forEach(cb => {
-            cb.disabled = false;
-        });
     }
 });
 
@@ -334,9 +321,12 @@ document.querySelectorAll('.history-range-checkbox').forEach(cb => {
     cb.addEventListener('change', function () {
         updateCheckboxState(cb);
 
-        if (!cb.checked) {
+        if (cb.checked) {
+            // Picking a period clears an exact date (they are exclusive).
+            document.getElementById('crhistorydate').value = '';
+            HISTORY_SELECTED_DATE = null;
+        } else {
             HISTORY_SELECTED_RANGE = null;
-            document.querySelectorAll('.history-range-checkbox').forEach(item => item.disabled = false);
         }
     });
 });

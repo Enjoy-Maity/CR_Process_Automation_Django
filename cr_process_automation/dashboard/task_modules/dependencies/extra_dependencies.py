@@ -1,3 +1,41 @@
+"""Shared NIAM/planning DB fetchers, workbook styling and thread helpers.
+
+Purpose:
+- Adapters converting Django querysets into pandas DataFrames with
+  settings-driven column renames and naive IST wall-clock datetimes.
+- NIAM ticket generation upsert, SL. No renumbering, dropdown option queries
+  and master-to-replica streaming-replication verification.
+- In-place openpyxl styling / dropdown validation for planning workbooks and
+  a ``Thread`` subclass that returns its ``target``'s return value.
+
+Who imports it:
+- ``dashboard.views`` (NIAM Template Database editable fields, dropdown options,
+  NIAM save/validation helpers) and ``dashboard.Region_CRs.views``
+  (``renumber_niam_sno``).
+- ``dashboard.task_modules.raw_report_to_template.tasks`` (``CustomThread``,
+  ``_ts_or_none``).
+- ``dashboard.task_modules.cr_hygiene_checks.tasks`` and
+  ``bpms_cr_hygiene_checks.tasks`` (``as ed`` and specific helpers).
+- ``dashboard.task_modules.install_test_plan_downloads.tasks``
+  (``selected_date_df_maker``, ``cr_wise_status_df_maker``, ``_norm_series``).
+- ``dashboard.task_modules.niam_ticket_generation.tasks`` and
+  ``niam_ticket_generation_tasks.py``.
+
+Key constraints:
+- ORM queries default to Django's router database unless pinned with
+  ``.using()``; dropdown options (``niam_dropdown_options``) and ticket upserts
+  explicitly pin ``"default"`` (master) to avoid replica lag. Dropdown lists
+  never depend on replica freshness.
+- ``niam_data_updater`` writes inside ``transaction.atomic(using="default")``
+  on master, then polls the replica (``_verify_niam_replication``) after commit;
+  replication lag is reported in the returned summary, not rolled back.
+- ``workbook_styling`` loads and re-saves ``workbook`` on disk via openpyxl:
+  the file must not be open in Excel or otherwise write-locked on Windows.
+- Django ORM calls must run outside Playwright's sync greenlet/asyncio loop on
+  the same thread (``SynchronousOnlyOperation`` otherwise).
+"""
+
+
 import time
 import logging
 import pandas as pd
@@ -122,22 +160,72 @@ NIAM_FIELD_TO_COLUMN = {
 
 
 class CustomThread(Thread):
+    """Thread subclass that captures ``target``'s return value for ``join()``.
+
+    ``run()`` stores the result of ``target(*args, **kwargs)`` in ``self._returnvalue``
+    and ``join()`` waits for completion and returns it. Exceptions inside ``target``
+    are NOT captured or re-raised: default ``Thread`` behaviour prints the traceback
+    to stderr and ``join()`` returns ``None``. ``Verbose`` is accepted for legacy
+    compatibility and ignored.
+
+    Thread/concurrency constraints:
+    - Standard Python threads (GIL applies for CPU-bound work; intended for I/O).
+    - ``kwargs={}`` mutable default is inherited from legacy code; never mutated here.
+    """
     def __init__(
         self, group=None, target=None, name=None, args=(), kwargs={}, Verbose=None
     ) -> None:
+        """Initialize thread arguments and reset the stored return value to ``None``.
+
+        Args:
+            group: Thread group (passed to ``Thread.__init__``; reserved/None).
+            target (Callable | None): Callable executed by ``run()``.
+            name (str | None): Optional thread name.
+            args (tuple): Positional arguments for ``target``.
+            kwargs (dict): Keyword arguments for ``target``.
+            Verbose: Ignored legacy flag (not passed to ``Thread``).
+        """
         Thread.__init__(self, group, target, name, args, kwargs)
         self._returnvalue=None
 
     def run(self):
+        """Execute ``self._target(*self._args, **self._kwargs)`` and store its return value.
+
+        No-op when ``self._target`` is ``None``. Runs on the worker thread; exceptions
+        propagate out to ``threading``'s default excepthook (leaving ``_returnvalue=None``).
+        """
         if self._target is not None:
             self._returnvalue = self._target(*self._args, **self._kwargs)
 
     def join(self):
+        """Block until the thread terminates and return ``self._returnvalue``.
+
+        Args:
+            Note: Signature is ``join(self)`` only; unlike ``threading.Thread.join`` it
+                does NOT accept ``timeout`` (passing one raises ``TypeError``).
+
+        Returns:
+            The value returned by ``target`` (or ``None`` if ``target`` was ``None`` or raised).
+        """
+        # Signature has no timeout parameter; super().join() blocks indefinitely.
         Thread.join(self)
         return self._returnvalue
 
 
 def cr_wise_status_df_maker(date_: datetime) -> pd.DataFrame:
+    """Build a DataFrame of active ``CRWiseStatus`` rows for the day after ``date_``.
+
+    Queries ``CRWiseStatus.objects.filter(execution_date=date_ + timedelta(days=1),
+    is_active=True).values(*settings.CR_WISE_STATUS_FIELDS)`` and prints the resulting
+    DataFrame to stdout as a side effect.
+
+    Args:
+        date_ (datetime): Reference date; rows for ``date_ + 1 day`` are selected.
+
+    Returns:
+        pd.DataFrame: Rows with columns matching ``CR_WISE_STATUS_FIELDS`` (empty
+            frame with no columns when the queryset is empty).
+    """
     # cr_wise_status_df = read_frame( 
     #         CRWiseStatus.objects.filter(execution_date=date_+timedelta(days=1), is_active=True).values(*settings.CR_WISE_STATUS_FIELDS)
     #     )
@@ -151,6 +239,21 @@ def cr_wise_status_df_maker(date_: datetime) -> pd.DataFrame:
 
 
 def _ts_or_none(value):
+    """Convert a value to a timezone-aware-capable Python ``datetime`` or ``None``.
+
+    ``NaN``/``NaT``/``None`` return ``None`` via ``pd.isna``. Otherwise converts via
+    ``pd.Timestamp(value).to_pydatetime()``; timezone awareness of the input timestamp
+    is preserved (Django handles aware datetimes cleanly).
+
+    Args:
+        value: Scalar date/time value parseable by ``pandas.Timestamp``.
+
+    Returns:
+        datetime | None
+
+    Raises:
+        ValueError / ParserError: If a non-null ``value`` cannot be parsed by pandas.
+    """
     if pd.isna(value):
         return None
     ts = pd.Timestamp(value)
@@ -158,6 +261,35 @@ def _ts_or_none(value):
 
 
 def workbook_styling(workbook: str):
+    """Style a planning workbook in place and add dropdown data validations.
+
+    Loads ``workbook`` with openpyxl, locates the planning sheet (``"Planning_Sheet"``
+    preferred, else ``"Planning Sheet"``) and applies:
+    - Header row 1: dark blue fill (``1F4E79``), white bold font, centered (no wrap).
+    - All cells: thin borders, centered alignment with wrap text.
+    - Column widths: ``min(max_text_length + 2, 50)``; zoom level set to 80%.
+    - Data validations: list ``Planned, Discussed, Swapped`` on ``N2:N<max_row>``
+      and list ``Yes, No`` on ``AK2:AK<max_row>`` (blanks allowed).
+
+    Mail ID helper sheet handling:
+    - Looks for ``"Mail Id"`` (left visible) or ``"Mail_Id"`` (set to ``hidden``).
+      Most dropdown validations that would reference this sheet are commented out.
+
+    Saves back to the same ``workbook`` path and closes the workbook. Callers must
+    ensure the file is not locked by another process (e.g. Excel).
+
+    Args:
+        workbook (str): Filesystem path to the ``.xlsx`` file to modify and overwrite.
+
+    Returns:
+        None
+
+    Raises:
+        UnboundLocalError: If neither ``"Planning_Sheet"`` nor ``"Planning Sheet"``
+            exists in the workbook (``ws`` is never assigned).
+        PermissionError: If the workbook file is open/locked by another process.
+        Exception: Propagates openpyxl load/save errors on missing or corrupt files.
+    """
     wb = load_workbook(workbook)
     if "Planning_Sheet" in wb.sheetnames:
         ws = wb["Planning_Sheet"]
@@ -175,6 +307,7 @@ def workbook_styling(workbook: str):
         mail_id_sheet = wb["Mail_Id"]
         mail_id_sheet_name = "Mail_Id"
     
+        # Only the "Mail_Id" spelling is hidden; "Mail Id" above stays visible.
         if mail_id_sheet.sheet_state != 'hidden':
             mail_id_sheet.sheet_state = 'hidden'
     
@@ -584,6 +717,7 @@ def _verify_niam_replication(execution_date, timeout: int = 15, interval: float 
     last_error = ""
     deadline = time.monotonic() + timeout
 
+    # Poll replica row count until it matches master or monotonic deadline.
     while True:
         try:
             replica_count = (

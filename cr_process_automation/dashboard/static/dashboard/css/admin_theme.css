@@ -327,18 +327,30 @@ body {
 .admin-welcome {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
+    min-height: 34px;
+    padding: 0 12px;
     margin-inline-end: 6px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.08);
     color: #ffffff;
+    font-size: 12.5px;
     font-weight: 500;
+    white-space: nowrap;
 }
 
 .admin-welcome strong {
     font-weight: 600;
 }
 
+.admin-welcome-role {
+    color: rgba(255, 255, 255, 0.86);
+    font-weight: 500;
+}
+
 .admin-welcome svg {
-    opacity: 0.85;
+    opacity: 0.9;
 }
 
 #logout-form {

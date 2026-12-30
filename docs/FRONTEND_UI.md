@@ -6,6 +6,8 @@ behaviour remain in [`TECHNICAL_BACKEND.md`](TECHNICAL_BACKEND.md) and
 
 ## 1. Goals
 
+![Team Availability in dark theme](images/team-availability.png)
+
 - Keep the existing dense operations-console layout.
 - Make task state the loudest signal on the page.
 - Add a real Light/Dark choice without changing server-rendered content.

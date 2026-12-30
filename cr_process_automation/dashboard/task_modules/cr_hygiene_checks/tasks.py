@@ -1,3 +1,52 @@
+"""Automation Task 2: "CR Hygiene Checks (Non-BPMS)".
+
+Performs CR hygiene validation for planned non-BPMS CRs against ITSM (BMC
+Remedy) and the planning sheet, updates the master database, and writes one
+hygiene status workbook per selected region.
+
+Inputs:
+    - Database (``default``): active ``SelectedDateTable`` rows for execution
+      date ``selected_date + 1`` day (repopulated from active
+      ``MasterCRDatabase`` rows if none exist for that date), and
+      ``CRWiseStatus`` rows whose ``CR_Hygiene_Checks`` is not ``"Success"``
+      (case-insensitive). Further filtered to ``Planning Status`` equal to
+      ``"planned"``, ``BPMS CR (Yes/No)`` equal to ``"no"``, and the selected
+      regions when given. Rows whose ``Scheduled Start Date+`` falls outside
+      the strict window ``(selected_date 21:00, next day 06:00)`` are excluded
+      by ``file_reader_and_checker``.
+    - ITSM via Playwright: CR work details table (plan types, attached file
+      counts, notes), relationship nodes (filtered against the service-plus
+      menu list), and CR search/change-management pages.
+    - Planning workbooks ``Standard_Planning_Sheet.xlsx`` per region under
+      ``PLANNING_SHEET_DOWNLOAD_FOLDER`` (sheet ``Planning_Sheet``).
+
+Outputs:
+    - Per-region ``CR_Hygiene_Checks_<region>.xlsx`` files (sheet
+      ``Non_BPMS_CR_Hygiene_Checks``) under ``CR_HYGIENE_CHECKS_FILE`` with red
+      (``FF5050``) highlights on failing cells and CR numbers, styled and saved
+      via ``ExcelModifier``. Only written when qualifying rows remain after
+      pre-checks.
+    - Updated ``Planning_Sheet`` cells (``Node Details``, ``Impact``,
+      ``Test Cases``) and styling in each selected region's planning workbook.
+    - ``MasterCRDatabase`` and ``SelectedDateTable`` active rows updated with
+      ``node_details``, ``impact`` and ``test_cases``; ``CRWiseStatus``
+      ``CR_Hygiene_Checks`` set to ``"Success"`` per processed CR and then to
+      ``"Unsuccess"`` for CRs that fail validation colorization.
+
+Side effects:
+    - When no active ``SelectedDateTable`` rows exist for ``selected_date + 1``
+      day, deletes ALL rows in ``SelectedDateTable`` and bulk-creates fresh
+      rows from ``MasterCRDatabase``.
+    - Launches headed Chromium contexts, logs in to ITSM (password/OTP
+      handshakes through ``runtime``), persists storage-state cookies, and logs
+      out via ``pcm.session_breaker``.
+    - Uses advisory ``file_lock`` locks on planning workbooks (``.lock`` files),
+      copies a readable planning workbook into regions whose copy is missing
+      or corrupt, moves non-zip summary files aside with a
+      ``.corrupt-<timestamp>`` suffix, and uses module-global queues and dicts
+      shared with worker threads. Mutates ``runtime`` and log lists.
+"""
+
 import os
 import shutil
 import traceback
@@ -54,6 +103,20 @@ def cr_wise_status_modifier_update_func(
     cr: str,
     status: str = "Success"
 ):
+    """Update the ``CR_Hygiene_Checks`` flag on a CR's active status row.
+
+    Runs on the ``default`` database inside ``transaction.atomic`` and
+    locks the row with ``select_for_update()`` before saving ``status``.
+
+    Args:
+        cr: CR number (``cr_no``) to update.
+        status: New ``CR_Hygiene_Checks`` value (``"Success"`` by default;
+            callers also pass ``"Unsuccess"`` or ``"Failed"``).
+
+    Raises:
+        CRWiseStatus.DoesNotExist: If no active ``CRWiseStatus`` row
+            matches ``cr``.
+    """
     with transaction.atomic(using='default'):
         cr_wise_status = CRWiseStatus.objects.using('default').select_for_update().get(cr_no=cr, is_active=True)
         cr_wise_status.CR_Hygiene_Checks = status
@@ -67,6 +130,24 @@ def cr_details_update_func(
     impact: str,
     test_cases: str
 ):
+    """Update node, impact and test-case fields on master and selected tables.
+
+    Updates active ``MasterCRDatabase`` and active ``SelectedDateTable``
+    rows for ``cr_no == cr`` on ``default`` in one atomic transaction with
+    ``select_for_update()`` row locks. Values pass through
+    ``_make_serializable`` before assignment.
+
+    Args:
+        cr: CR number to update.
+        node_details: New ``node_details`` value (CR relationship nodes).
+        impact: New ``impact`` value (service impact assessment notes).
+        test_cases: New ``test_cases`` value (test plan notes).
+
+    Raises:
+        MasterCRDatabase.DoesNotExist: If no active master row matches ``cr``.
+        SelectedDateTable.DoesNotExist: If no active selected-date row
+            matches ``cr`` (can occur if rows were replaced after selection).
+    """
     with transaction.atomic(using='default'):
         master_cr = MasterCRDatabase.objects.using('default').select_for_update().get(cr_no=cr, is_active=True)
         master_cr.node_details = _make_serializable(node_details)
@@ -88,6 +169,15 @@ def _persist_cr_hygiene_updates(cr, node_details, impact, test_cases):
     Runs on the update pool. ``cr_details_update_func`` and
     ``cr_wise_status_modifier_update_func`` each use their own short atomic
     transaction on distinct rows, so different CRs can run concurrently.
+
+    Args:
+        cr: CR number to update.
+        node_details: Relationship node details string.
+        impact: Service impact assessment notes.
+        test_cases: Test plan notes string.
+
+    Raises:
+        Exception: Database errors propagate to the caller's Future.
     """
     cr_details_update_func(cr, node_details, impact, test_cases)
     cr_wise_status_modifier_update_func(cr, "Success")
@@ -110,6 +200,55 @@ def validation_file_colorizer(
     interdomain_kpi_activity_name_interdomain_kpi_required_check_dictionary_local: Dict[Dict[AnyStr, AnyStr]],
     logs: list
 ) -> list:
+    """Highlight failing cells in an open summary workbook and flag bad CRs.
+
+    For each unique stripped ``CR No`` in ``df``, checks the summary
+    worksheet row located via ``excel_modifier_obj.get_cell_based_on_value``.
+    A cell fails when its stripped lowercase text is in
+    ``wrong_value_list`` (``invalid``, ``not mentioned``, ``no``, ``tempna``,
+    ``none``, ``na``, ``n/a``, empty, ``file not found``). Standard columns
+    checked (only when present in ``df.columns``) are ``Circle``,
+    ``Install Plan Attached``, ``Backout Plan Attached``,
+    ``Node Count Remarks``, ``Node Details``, ``Test Plan Attached``,
+    ``Risk Remarks``, ``All Applicable Task Status`` and
+    ``Install Plan Attachment Name``.
+
+    Additionally:
+    - When ``Manual DLD Name Status``, ``Manual DLD File Name Status`` and
+      ``Install Plan Type`` are all columns and ``Install Plan Type`` is
+      ``"manual"``, checks the two manual DLD status columns.
+    - When ``cr`` is in the inter-domain check dictionary, colors
+      ``Inter-Domain KPI Required`` and/or ``Inter-Domain Measuring KPIs``
+      red when their boolean flags are False.
+
+    Failing cells are filled with ``"FF5050"`` (red). If any check failed
+    for the CR, the ``CR No`` cell is also colored red and
+    ``cr_wise_status_modifier_update_func(cr, "Unsuccess")`` persists
+    ``"Unsuccess"`` to ``CRWiseStatus`` on ``default``.
+
+    Important: this function only mutates the in-memory workbook object;
+    it never calls ``save()``. Callers persist the fills via
+    ``ExcelModifier`` (e.g. ``normal_styler()``).
+
+    Args:
+        df: Summary ``DataFrame`` whose ``CR No`` values identify rows.
+        excel_modifier_obj: ``ExcelModifier`` wrapping the summary workbook.
+        interdomain_kpi_activity_name_interdomain_kpi_required_check_dictionary_local:
+            Mapping of CR number to dict with boolean flags
+            ``"Inter-Domain KPI Required"`` and ``"Inter-Domain Measuring KPIs"``.
+        logs: Mutable log list.
+
+    Returns:
+        list: ``logs`` with ``"Validation File Colorized Successfully"``
+        appended.
+
+    Raises:
+        KeyError: If expected summary headers (e.g. ``CR No``, ``Circle``,
+            ``Test Plan Attached``, ``Backout Plan Attached``,
+            ``Node Count Remarks``, ``Risk Remarks`` or inter-domain KPI
+            columns) are missing from the workbook.
+        Exception: Database errors from ``CRWiseStatus`` updates propagate.
+    """
     unique_crs = df["CR No"].astype(str).str.strip().unique()
     red_color = "FF5050"
     
@@ -189,6 +328,7 @@ def validation_file_colorizer(
         
         if error_found:
             excel_modifier_obj.colorizer_based_on_cell_value(cr_row, cr_column, red_color)
+            # Updates DB status here; red workbook fills are saved by the caller.
             cr_wise_status_modifier_update_func(cr, "Unsuccess")
         i += 1
     
@@ -200,6 +340,18 @@ def validation_file_colorizer(
 
 
 def interdomain_measuring_kpis_remarks_lambda_func(x:str) -> str:   
+    # __contains__ checks a literal substring; the pipes are not regex OR.
+    """Format the inter-domain measuring KPIs cell for the summary table.
+
+    Args:
+        x: Raw measuring KPIs value (usually a string).
+
+    Returns:
+        str: ``"Not Mentioned"`` if ``x`` is ``pd.isna`` or its stripped
+        lowercase form contains the literal substring ``"none|na|n/a"``
+        (plain substring check via ``__contains__``; the pipes are NOT
+        regex alternation), otherwise ``str(x).strip()``.
+    """
     return "Not Mentioned" if pd.isna(x) or str(x).strip().lower().__contains__('none|na|n/a') else str(x).strip()
 
 
@@ -215,6 +367,21 @@ CR_HYGIENE_SUMMARY_COLUMNS = [
 
 
 def _planning_workbook_path(date_, region):
+    """Compute the planning workbook path for a task 2 date and region.
+
+    Uses ``PLANNING_SHEET_DOWNLOAD_FOLDER`` with ``task_date_label(2, date_)``
+    (``dd-Mon-yy`` label from ``date_``) and ``region``, joined with
+    ``PLANNING_SHEET_WORKBOOK_NAME``. Pure path formatting: creates no
+    directories or files.
+
+    Args:
+        date_: Date or date string used to build the folder label.
+        region: Region name passed to ``format_env_path``.
+
+    Returns:
+        str: Full path to ``Standard_Planning_Sheet.xlsx`` (or the name from
+        ``PLANNING_SHEET_WORKBOOK_NAME``).
+    """
     return str(
         format_env_path(
             "PLANNING_SHEET_DOWNLOAD_FOLDER",
@@ -232,6 +399,14 @@ def _open_summary_writer(path: str):
     zero-byte/invalid xlsx behind. Pandas would then raise ``BadZipFile`` on
     the next append, so an unreadable file is moved aside and a fresh workbook
     is created instead of failing the whole task.
+
+    Args:
+        path: Path to the summary ``.xlsx`` workbook.
+
+    Returns:
+        pd.ExcelWriter: Append-mode writer (``if_sheet_exists="replace"``)
+        for a valid existing workbook, or a fresh write-mode writer after
+        moving/removing an unreadable file.
     """
     if os.path.exists(path):
         if zipfile.is_zipfile(path):
@@ -252,7 +427,36 @@ def _open_summary_writer(path: str):
 
 
 def validation_summary_writer_and_planning_sheet_updater(filtered_df: pd.DataFrame, logs: list, date_: datetime, regions=None) -> list:
-    """Write one status file per selected region, holding only that region's CRs."""
+    """Write one status file per selected region, holding only that region's CRs.
+
+    Iterates ``selected_region_names(regions)`` (or ``[DEFAULT_REGION]``
+    when empty) and, when ``filtered_df`` has a ``Region`` column, filters
+    rows per region by case-insensitive stripped equality (otherwise
+    passes ``filtered_df`` unchanged). Locates a fallback planning workbook:
+    the first region planning path that exists and is a valid xlsx zip.
+
+    For each region:
+    - If the region planning workbook is missing/corrupt and a valid
+      fallback exists elsewhere, copies it under ``file_lock(workbook)``
+      (creating parent folders) and logs the reuse; otherwise logs that
+      planning updates will be skipped.
+    - Calls ``_validation_summary_writer_and_planning_sheet_updater_locked``
+      inside ``file_lock(workbook)`` to serialise concurrent access to the
+      shared planning workbook across processes and threads.
+
+    Args:
+        filtered_df: Qualifying CR ``DataFrame`` for the run.
+        logs: Mutable log list.
+        date_: Parsed night ``selected_date``.
+        regions: Selected regions iterable (None defaults to ``all``).
+
+    Returns:
+        list: The accumulated ``logs`` list.
+
+    Raises:
+        Exception: Propagates file lock timeouts, copy errors, or Excel/DB
+            exceptions from the locked worker.
+    """
     region_list = selected_region_names(regions) or [DEFAULT_REGION]
     region_column = "Region" if "Region" in filtered_df.columns else None
 
@@ -309,6 +513,60 @@ def validation_summary_writer_and_planning_sheet_updater(filtered_df: pd.DataFra
 
 
 def _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df: pd.DataFrame, logs: list, date_: datetime, region=None, workbook=None) -> list:
+    """Write one region's summary workbook and update its planning sheet.
+
+    Caller (``validation_summary_writer_and_planning_sheet_updater``) is
+    expected to hold ``file_lock(workbook)``. Steps:
+
+    1. Computes ``summary_excel_file_path`` from ``CR_HYGIENE_CHECKS_FILE``
+       with ``task_date_label(2, date_)`` and ``region``, creating the
+       parent folder if needed. Sheet name is ``"Non_BPMS_CR_Hygiene_Checks"``.
+    2. If ``filtered_df`` is non-empty, opens ``ExcelModifier`` on the
+       planning workbook ``Planning_Sheet`` when it is a readable xlsx
+       (otherwise ``None`` and planning cell updates are skipped).
+    3. Builds summary rows in ``CR_HYGIENE_SUMMARY_COLUMNS`` order. Note
+       the loop iterates ``i`` over ``range(len(unique_crs))`` but reads
+       ``cr = filtered_df.iloc[i, cr_column]`` (the i-th row's CR rather
+       than ``unique_crs[i]``); ``temp_df`` then selects matching rows by
+       stripped CR. Pulls impact/test plan notes and plan availability from
+       ``work_details_cr_hygiene_dictionary``, relationship nodes from
+       ``cr_itsm_details_dictionary``, node count remarks from
+       ``node_counts_remarks_maker`` and risk remarks from ``risk_remarks_func``.
+    4. Updates ``Node Details``, ``Impact`` and ``Test Cases`` cells on the
+       planning sheet when ``excel_modifier_obj`` exists, then saves it and
+       runs ``ed.workbook_styling(workbook)`` (header fill, borders, alignment,
+       hidden Mail Id sheet handling and column formatting).
+    5. Submits ``_persist_cr_hygiene_updates`` to a ``ThreadPoolExecutor``
+       with ``CR_HYGIENE_DB_WORKERS`` workers (default 4, capped by unique
+       CR count). Shuts down the pool (twice in existing code) and logs
+       exceptions from ``future.result()`` to ``logs`` rather than raising
+       (the second loop can log the same failure again).
+    6. Builds ``df`` with ``CR_HYGIENE_SUMMARY_COLUMNS``, replaces nulls and
+       ``"nan"`` (case-insensitive) with ``"NA"`` and ``"TempNA"`` with
+       ``""``, then writes the sheet via ``_open_summary_writer`` (also
+       writes a header-only workbook when ``filtered_df`` is empty).
+    7. Runs ``validation_file_colorizer`` (which can set DB status to
+       ``"Unsuccess"``) and ``normal_styler()`` on the summary workbook;
+       ``normal_styler()`` saves the file and repaints only header fills,
+       leaving red data cells intact.
+
+    Args:
+        filtered_df: Region-filtered qualifying CR rows.
+        logs: Mutable log list.
+        date_: Parsed night ``selected_date`` (drives ``dd-Mon-yy`` label).
+        region: Region key for output paths (defaults to None).
+        workbook: Planning workbook path; computed from ``date_``/``region``
+            via ``_planning_workbook_path`` when None.
+
+    Returns:
+        list: The ``logs`` list with summary/colorization messages.
+
+    Raises:
+        KeyError: If ``filtered_df`` or the planning workbook is missing
+            expected columns.
+        Exception: Excel file read/write/styling errors propagate; per-CR
+            DB errors are caught and logged instead.
+    """
     global interdomain_kpi_activity_name_interdomain_kpi_required_check_dictionary
     global cr_itsm_details_dictionary
     global work_details_cr_hygiene_dictionary
@@ -366,6 +624,7 @@ def _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df: pd
         try:
             i = 0
             while i < unique_crs.size:
+                # Reads row i rather than unique_crs[i]; assumes unique CRs sit first.
                 cr = filtered_df.iloc[i, cr_column]
                 temp_df = filtered_df.loc[filtered_df['CR No'].astype(str).str.strip() == cr]
 
@@ -504,6 +763,7 @@ def _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df: pd
         interdomain_kpi_activity_name_interdomain_kpi_required_check_dictionary, 
         logs
     )
+    # normal_styler() saves the summary file and only repaints header fills.
     neo_excel_modifier_obj.normal_styler()
     
     
@@ -511,6 +771,24 @@ def _validation_summary_writer_and_planning_sheet_updater_locked(filtered_df: pd
 
 
 def risk_remarks_func(row: pd.Series) -> str:
+    """Compute the ``Risk Remarks`` value (``"Valid"`` or ``"Invalid"``) for a row.
+
+    Reads ``Impact`` and ``Risk`` (``"NA"`` when NaN, else stripped string).
+    The code first sets ``"Invalid"`` when either value is ``""``/``"NA"``,
+    then immediately runs a second ``if/else`` whose ``else`` overwrites
+    ``result`` with ``"Valid"``. Consequently, the actual return value is
+    ``"Invalid"`` only when ``Risk`` lowercased is ``"1-extensive/widespread"``
+    and ``Impact`` lowercased starts with ``"nsa"``, ``"non-service"``,
+    ``"not service"`` or ``"non service"``; all other cases return ``"Valid"``
+    (including missing Impact/Risk values).
+
+    Args:
+        row: A ``pd.Series`` with ``Impact`` and ``Risk`` entries.
+
+    Returns:
+        str: ``"Invalid"`` for the extensive-risk/non-service combination,
+        otherwise ``"Valid"``.
+    """
     impact_value = ""
     risk_value = ""
     result = ""
@@ -531,6 +809,7 @@ def risk_remarks_func(row: pd.Series) -> str:
     if impact_value in ["", "NA"] or risk_value in ["", "NA"]:
         result = "Invalid"
     
+    # The else below belongs to this if and overwrites the missing-value Invalid.
     if risk_value.lower() == "1-extensive/widespread" and impact_value.lower().startswith(("nsa", "non-service", "not service", "non service")):
         result = "Invalid"
     
@@ -541,6 +820,23 @@ def risk_remarks_func(row: pd.Series) -> str:
 
 
 def plan_files_cr_hygiene():
+    """Populate plan availability and note fields from ITSM work details.
+
+    Reads the global ``cr_itsm_details_dictionary`` and, for each CR,
+    inspects its ``"work_details"`` DataFrame after coercing ``Files`` to
+    integer (NaN -> 0) and ``Notes`` to string. Finds the latest (first)
+    row whose ``Type`` starts with ``test``, ``backout``, ``install`` or
+    ``service impact`` (case-insensitive after strip) and writes into the
+    global ``work_details_cr_hygiene_dictionary[cr]``:
+
+    - ``Test_plan_availability`` / ``Backout_plan_availability`` /
+      ``Install_plan_availability``: True iff ``Files > 0`` on that row.
+    - ``Test_plan_notes`` and ``Service_impact_assessment_notes``: notes
+      text from the matching first row (default ``""``).
+
+    Returns None; mutates ``work_details_cr_hygiene_dictionary`` in place.
+    No-op when ``cr_itsm_details_dictionary`` is empty/None.
+    """
     global work_details_cr_hygiene_dictionary
     global cr_itsm_details_dictionary
         
@@ -601,6 +897,28 @@ def plan_files_cr_hygiene():
 
 
 def interdomain_kpi_activity_name_interdomain_kpi_required_check(df: pd.DataFrame):
+    """Evaluate inter-domain KPI consistency flags per CR into a global dict.
+
+    For each unique stripped ``CR No`` in ``df`` (first matching row's
+    values), populates
+    ``interdomain_kpi_activity_name_interdomain_kpi_required_check_dictionary[cr]``:
+
+    - ``"Inter-Domain Measuring KPIs"``: True when ``Inter-Domain KPI Required``
+      is not ``"yes"`` or when the measuring KPIs value (lowercased, stripped)
+      is not in ``["no", "none", "na", "n/a", "", "tempna", "nan"]``. Also
+      forced False below when ``Inter-Domain Activity`` is ``"yes"`` and
+      measuring KPIs is in that placeholder list.
+    - ``"Inter-Domain KPI Required"``: True when ``Inter-Domain Activity``
+      is not ``"yes"``; when ``Inter-Domain Activity`` is ``"yes"``, True iff
+      ``Inter-Domain KPI Required`` itself is ``"yes"``.
+
+    Returns None; updates the module global dictionary in place. No-op
+    when the global dict or ``df`` is None.
+
+    Args:
+        df: CR rows with ``CR No``, ``Inter-Domain KPI Required``,
+            ``Inter-Domain Activity`` and ``Inter-Domain Measuring KPIs``.
+    """
     global interdomain_kpi_activity_name_interdomain_kpi_required_check_dictionary
     
     if interdomain_kpi_activity_name_interdomain_kpi_required_check_dictionary is not None and df is not None:
@@ -654,6 +972,22 @@ def itsm_thread_task(cr_batch: List[AnyStr], session_file: Optional[str] = None)
     contexts would reset each other's search form. A failure inside the batch is
     logged and the remaining CRs are still attempted; the batch is reported as
     failed afterwards so the caller can continue with the next batch.
+
+    Args:
+        cr_batch: List of CR numbers to process in this browser context.
+        session_file: Optional ITSM storage-state JSON path (defaults to
+            ``os.getenv("ITSM_SESSION_FILE")`` when not given).
+
+    Returns:
+        None. Results are pushed to ``work_detail_queue`` and
+        ``relationship_nodes_queue``; logs are pushed to ``glogs``.
+
+    Raises:
+        RuntimeError: If the ITSM page cannot be opened, the session is lost,
+            two consecutive CR lookups fail, or one or more CRs in the
+            batch failed.
+        Exception: Other Playwright/ITSM exceptions are logged, pushed to
+            ``glogs`` (in ``finally``) and re-raised.
     """
     global glogs
     global relationship_nodes_queue
@@ -767,6 +1101,50 @@ def itsm_thread_task(cr_batch: List[AnyStr], session_file: Optional[str] = None)
 
 # def itsm_job_starter(df: pd.DataFrame, runtime:dict, logs: list, timestamp_fn: Callable, user_email: str, task:dict) -> list:
 def itsm_job_starter(df: pd.DataFrame, runtime, logs, timestamp_fn, user_email, task):
+    """Run ITSM hygiene scraping for ``df``'s CRs under one account session lock.
+
+    Flow:
+        1. Extracts unique stripped ``CR No`` values; returns ``logs``
+           immediately when none exist.
+        2. Splits CRs into batches of 10 via ``bm.main_method``; logs and
+           returns ``logs`` if batch creation returns False.
+        3. Resolves per-run ``session_file`` via ``pcm.get_itsm_session_file_path(runtime)``
+           and acquires ``pcm.itsm_account_lock(user_email)`` for the entire
+           login -> batch work -> logout cycle so concurrent runs on the
+           same ITSM account cannot invalidate each other's Remedy session.
+        4. Calls ``pcm.session_maker`` up to 3 times while it returns
+           ``(False, logs)`` without raising. If still not created, resets
+           ``runtime["password_required"]`` and ``runtime["otp_required"]``
+           to False, sets ``runtime["status"] = "Failed"`` and raises
+           ``CustomException("ITSM Session Creation Failed", ...)``.
+        5. Runs ``itsm_thread_task(batch, session_file)`` SEQUENTIALLY per
+           batch (intentional: all contexts share one BMC Remedy session
+           and parallel contexts corrupt the shared search form). Batch
+           exceptions are recorded and remaining batches still attempted.
+        6. In ``finally`` (still inside the account lock), calls
+           ``pcm.session_breaker(runtime=runtime)`` when a session was
+           created or a session file exists, and drains ``glogs`` into
+           ``logs``. After releasing the lock, raises ``CustomException``
+           if any batch failed.
+
+    Args:
+        df: CR DataFrame containing ``CR No``.
+        runtime: Shared runtime dict (status, auth prompts, run_key).
+        logs: Mutable log list.
+        timestamp_fn: Timestamp formatting callable.
+        user_email: ITSM account email (account-lock key and login user).
+        task: Task dict passed to ``session_maker`` (needs ``name``).
+
+    Returns:
+        list: The ``logs`` list with batch and worker log entries merged.
+
+    Raises:
+        CustomException: On session creation failure (3 non-raising False
+            results) or when one or more batches raised.
+        Exception: Exceptions raised directly by ``session_maker`` (it
+            re-raises on internal failure rather than returning False)
+            propagate after ``finally`` session cleanup.
+    """
     unique_crs_in_df = df["CR No"].astype(str).str.strip().unique()
 
     if unique_crs_in_df.size == 0:
@@ -803,6 +1181,7 @@ def itsm_job_starter(df: pd.DataFrame, runtime, logs, timestamp_fn, user_email, 
         attempt = 0
 
         try:
+            # Retries only non-raising (False, logs) results; exceptions exit via finally.
             while not session_created and attempt < max_attempts:
                 attempt += 1
                 logs.append(f"Session creation attempt {attempt}/{max_attempts} ---- {timestamp_fn()}")
@@ -860,6 +1239,18 @@ def itsm_job_starter(df: pd.DataFrame, runtime, logs, timestamp_fn, user_email, 
 
 
 def circle_checker(df: pd.DataFrame):
+    """Build a per-CR circle presence map in a module global.
+
+    Sets ``cr_to_circle_checker_dictionary`` to
+    ``{cr: (circle != "TempNA")}`` from ``df``'s ``CR No`` and ``Circle``
+    columns (keys taken from ``df.set_index("CR No")`` values without extra
+    stripping). ``TempNA`` is the sentinel filled in by ``run_task`` for
+    missing Circle values. Mutates the global dict and returns None; the
+    map is not read elsewhere in this module.
+
+    Args:
+        df: DataFrame containing ``CR No`` and ``Circle`` columns.
+    """
     global cr_to_circle_checker_dictionary
     # df["Circle"] = df["Circle"].where(df["Circle"].notna(), "TempNA")
     # print(f"{df.columns.to_list() = }")
@@ -872,6 +1263,24 @@ def circle_checker(df: pd.DataFrame):
 
 
 def cr_pre_hygiene_dictionary_maker():
+    """Merge queued ITSM relationship nodes and work details into per-CR dicts.
+
+    Drains ``relationship_nodes_queue`` and ``work_detail_queue`` (each
+    item ``(cr, payload)``) into lists. If their lengths match, pairs them
+    by list position ``i`` (assuming both queues received items in the same
+    CR order) and populates ``cr_itsm_details_dictionary[cr]`` with
+    ``"relationship_nodes"`` (empty list when payload is not a list, tuple
+    or ndarray) and ``"work_details"``, and
+    ``cr_to_relationship_node_count_dictionary[cr]`` with the node count.
+
+    Args: None (uses module-global queues and dictionaries).
+
+    Returns: None. Mutates global dictionaries in place.
+
+    Raises:
+        CustomException: If the two queues yielded different numbers of
+            items (``" CR Work Details and CR Relationship Details length Mismatch!!"``).
+    """
     global relationship_nodes_queue, work_detail_queue
     global cr_itsm_details_dictionary, cr_to_relationship_node_count_dictionary
     
@@ -886,6 +1295,7 @@ def cr_pre_hygiene_dictionary_maker():
     
     if len(relationship_nodes_list) == len(work_detail_list):
         i = 0
+        # Pairs queues positionally, assuming identical CR production order.
         while i < len(relationship_nodes_list):
             cr, relationship_nodes = relationship_nodes_list[i]
             if isinstance(relationship_nodes, (list, np.ndarray, tuple)):
@@ -911,6 +1321,24 @@ def cr_pre_hygiene_dictionary_maker():
 
 
 def node_count_mismatch_checker(df: pd.DataFrame):
+    """Compare planning ``Node Count`` against ITSM relationship node counts.
+
+    Builds ``cr_to_node_count_dictionary`` from stripped ``CR No`` and
+    ``Node Count`` converted via ``float`` then ``int`` (later duplicate
+    rows for a CR overwrite earlier ones in ``zip``). Sets
+    ``nodes_count_remarks_dictionary[cr]`` to True when equal to
+    ``cr_to_relationship_node_count_dictionary[cr]`` and False otherwise
+    (including CRs missing from the ITSM relationship count map).
+
+    Args:
+        df: DataFrame containing ``CR No`` and numeric ``Node Count``
+            (callers fill NaN with 0 first).
+
+    Returns: None. Updates module global ``nodes_count_remarks_dictionary``.
+
+    Raises:
+        ValueError / TypeError: If ``Node Count`` contains non-numeric text.
+    """
     global nodes_count_remarks_dictionary
     global cr_to_relationship_node_count_dictionary
     
@@ -933,6 +1361,16 @@ def node_count_mismatch_checker(df: pd.DataFrame):
 
 
 def node_counts_remarks_maker(cr: str):
+    """Return display text for a CR's node-count comparison result.
+
+    Args:
+        cr: CR number key (looked up directly without stripping).
+
+    Returns:
+        str: ``"Valid"`` when ``nodes_count_remarks_dictionary[cr]`` is True,
+        ``"Invalid"`` when False, or ``"Cannot Determine"`` when ``cr`` is
+        absent from the dictionary.
+    """
     global nodes_count_remarks_dictionary
     
     if cr in nodes_count_remarks_dictionary:
@@ -968,6 +1406,36 @@ def file_reader_and_checker(
     logs: list, 
     selected_date:datetime 
 ) -> Tuple[pd.DataFrame, "np.ndarray", list]:
+    """Run pre-checks removing CRs outside the night maintenance window.
+
+    Sets ``runtime["status"] = "Performing pre-checks"``. Defines the window
+    as strictly between ``selected_date`` at 21:00 and ``selected_date + 1``
+    day at 06:00, and checks each row's ``Scheduled Start Date+`` via
+    ``datetime_check`` (end-date column is not checked). Removes all rows
+    belonging to any CR that has an out-of-window row. On success sets
+    ``runtime["status"] = "Pre-checks completed"``.
+
+    Known behavior: when out-of-window rows are found, their unique CR
+    numbers are assigned to local variable ``cr_arrays_with_problem``
+    (plural), while the returned value is ``cr_array_with_problem``
+    (singular), which stays the initially created empty ``np.array``.
+    Therefore the returned CR array is ALWAYS empty even though
+    ``raw_planning_sheet_df`` is filtered.
+
+    Args:
+        raw_planning_sheet_df: Candidate CR rows to filter.
+        runtime: Shared runtime dict updated with pre-check statuses.
+        logs: Mutable log list for exception tracebacks.
+        selected_date: Night start ``datetime`` (21:00 anchor).
+
+    Returns:
+        Tuple[pd.DataFrame, np.ndarray, list]:
+        ``(filtered_df, empty_problem_cr_array, logs)``.
+
+    Raises:
+        Exception: Appends traceback details to ``logs`` and re-raises any
+            error (e.g. missing ``Scheduled Start Date+`` column).
+    """
     runtime["status"] = "Performing pre-checks"
     try:
         # raw_planning_sheet_df = raw_planning_sheet_df.loc[
@@ -986,6 +1454,7 @@ def file_reader_and_checker(
 
         print(f"{df_with_datatime_problem =}")
         
+        # Returned unchanged: non-empty matches below use plural variable name.
         cr_array_with_problem = np.array([], dtype=str)
         
         if df_with_datatime_problem.shape[0] > 0:
@@ -1023,6 +1492,103 @@ def run_task(
     user_name=None, 
     regions=None
 ):
+    """Execute Task 2 ("CR Hygiene Checks (Non-BPMS)") end to end.
+
+    Flow:
+        1. Resets ``runtime`` flags (``status="Running"``, ``download_ready=False``,
+           password/OTP flags and values cleared while keeping the existing
+           ``Event`` objects from ``make_runtime()``), and creates fresh
+           module-global queues (``glogs``, ``relationship_nodes_queue``,
+           ``work_detail_queue``) and lookup dictionaries (note ``glogs``
+           is assigned a Queue twice).
+        2. Resolves ``parsed_date``, ``primary_region(regions)`` and
+           ``selected_region_keys`` from the original ``regions`` argument
+           (so when ``regions`` is None, ``selected_region_keys`` is ``[]``
+           and no region filter is applied to ``selected_data_df``). Builds
+           ``selected_data_df`` from active ``SelectedDateTable`` rows for
+           ``execution_date == parsed_date + 1 day`` via
+           ``ed.selected_date_df_maker``. If none exist, deletes all rows
+           from ``SelectedDateTable``, queries active ``MasterCRDatabase``
+           for that execution date, and returns an HTTP 400 ``JsonResponse``
+           if still empty; otherwise bulk-creates ``SelectedDateTable``
+           rows atomically on ``default`` and reloads them.
+        3. Filters ``selected_data_df`` to ``Planning Status == "planned"``,
+           ``BPMS CR (Yes/No) == "no"`` (normalised via ``ed._norm_series``),
+           CRs whose ``CRWiseStatus.CR_Hygiene_Checks`` (built by
+           ``ed.cr_wise_status_df_maker``) is not ``"success"``, and
+           ``selected_region_keys`` (case-insensitive) when non-empty.
+        4. Calls ``file_reader_and_checker`` (sets ``runtime["status"]`` to
+           ``"Performing pre-checks"`` then ``"Pre-checks completed"``) and
+           loops over ``crs_with_problem`` to set ``"Failed"`` status.
+           Because of that helper's return-variable bug, ``crs_with_problem``
+           is always empty so those ``"Failed"`` writes never execute.
+        5. When ``filtered_df`` is non-empty: sets ``runtime["status"]``
+           back to ``"Running"``, fills ``Circle`` NaN with ``"TempNA"`` and
+           ``Node Count`` NaN with 0, runs ``itsm_job_starter`` (headed
+           Playwright ITSM login, sequential batches, logout via
+           ``pcm.session_breaker``), calls ``cr_pre_hygiene_dictionary_maker``,
+           then runs four concurrent ``Thread``s joined before continuing:
+           ``interdomain_kpi_activity_name_interdomain_kpi_required_check``,
+           ``circle_checker``, ``node_count_mismatch_checker`` and
+           ``plan_files_cr_hygiene``. Finally calls
+           ``validation_summary_writer_and_planning_sheet_updater`` to
+           write per-region workbooks, update planning sheets and persist DB
+           results (per-CR ``CRWiseStatus`` ``"Success"`` / ``"Unsuccess"``).
+
+    Runtime status values:
+        Starts at ``"Running"``; becomes ``"Performing pre-checks"`` and
+        ``"Pre-checks completed"`` inside ``file_reader_and_checker``; set
+        back to ``"Running"`` before ITSM checks; may be updated by
+        ``pcm`` login helpers (password/OTP prompts via ``runtime`` flags);
+        ``"Failed"`` on session-creation failure inside ``itsm_job_starter``
+        or by ``views._runner`` when any exception escapes. On normal exit
+        the returned dict carries ``"Completed"`` and ``views._runner``
+        assigns it to ``runtime["status"]`` (and publishes region status).
+
+    Playwright / ITSM usage:
+        Uses ``pcm.session_maker`` (which internally uses ``itsm_logger``)
+        to create one storage-state session file per run, then
+        ``itsm_thread_task`` opens one headed Chromium context per batch of
+        up to 10 CRs reusing that storage state to read work details and
+        relationship nodes, and logs out once via ``pcm.session_breaker``.
+
+    File writes:
+        Updates ``Standard_Planning_Sheet.xlsx`` per region (sheet
+        ``Planning_Sheet``) and writes ``CR_Hygiene_Checks_<region>.xlsx``
+        (sheet ``Non_BPMS_CR_Hygiene_Checks``) for each selected region
+        (or ``"all"`` when ``selected_region_keys`` is empty), only when
+        ``filtered_df`` has rows.
+
+    Args:
+        request: Django request (interface compatibility; unused here).
+        task: Task dict with ``name`` used for logs and return message.
+        runtime: Per-run runtime dict mutated in place.
+        GLOBAL_LOGS: Log list (defaults to a new list when falsy).
+        timestamp_fn: Timestamp callable (defaults to ``_timestamp``).
+        selected_date: Selected night date string (parsed via dateutil).
+        user_email: ITSM account email.
+        user_name: Accepted for interface compatibility; unused here.
+        regions: Selected regions iterable (None means no region filter on
+            input CRs, primary region ``"all"`` for return path, and
+            ``["all"]`` fallback inside the summary writer).
+
+    Returns:
+        JsonResponse | dict:
+        - ``JsonResponse({"ok": False, "message": "No CR found for the selected date."}, status=400)``
+          when no active ``MasterCRDatabase`` rows exist for the execution
+          date. (When run via ``dashboard.views._runner``, any non-dict
+          result is normalised to ``{"status": "Completed", "download_ready": False}``.)
+        - Otherwise a dict ``{"status": "Completed", "message": ...,
+          "download_ready": True, "download_name": <summary path for primary_region>,
+          "counts": {}}``. Note ``download_ready`` is True on normal exit
+          even if ``filtered_df`` was empty after pre-checks (in which case
+          no summary files were written by this run).
+
+    Raises:
+        CustomException: From ``itsm_job_starter`` (session or batch failure)
+            or ``cr_pre_hygiene_dictionary_maker`` (queue count mismatch).
+        Exception: Propagates other ITSM, Excel or database exceptions.
+    """
     global glogs
     global relationship_nodes_queue
     global work_detail_queue
@@ -1085,6 +1651,7 @@ def run_task(
     
     else:
         # print("Line No. 793")
+        # Clears the whole SelectedDateTable cache before rebuilding for this date.
         SelectedDateTable.objects.all().delete()
         objects = MasterCRDatabase.objects.filter(execution_date=parsed_date + timedelta(days=1), is_active=True).values(*settings.SELECTED_DATE_TABLE_FIELDS)
         # print(f"{objects = }")

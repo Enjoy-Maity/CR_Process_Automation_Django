@@ -56,6 +56,25 @@ Related documentation: [`PROJECT_DOCUMENTATION.md`](PROJECT_DOCUMENTATION.md) fo
 
 ## 2. Request/response architecture
 
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant M as Middleware stack
+    participant V as View / API
+    participant R as RUN_REGISTRY
+    participant T as Task thread
+    participant D as DB (default / replica)
+    B->>M: HTTP request
+    M->>M: session, CSRF, device and idle checks
+    M->>V: authenticated request
+    V->>D: read / write
+    V->>R: begin(run_key) on start_task
+    R->>T: daemon thread run_task(...)
+    T->>D: persist results and artefacts
+    V-->>B: JSON or rendered page
+    T-->>R: status, logs, download metadata
+```
+
 ### Middleware and error shape
 
 - Settings installs `whitenoise.middleware.WhiteNoiseMiddleware` when available, then session/common/CSRF/auth, `dashboard.middleware.SingleDeviceSessionMiddleware`, `dashboard.middleware.SessionIdleTimeoutMiddleware`, messages, clickjacking, and `dashboard.middleware.CustomExceptionMiddleware`.

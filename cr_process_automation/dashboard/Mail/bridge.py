@@ -32,6 +32,8 @@ def _bridge_root() -> Path:
 PACKAGE_ALLOWLIST = (
     "CLIENT_GUIDE.md",
     "extension",
+    "installer",
+    "local_helper/helper.py",
     "native_host/native_host.py",
     "native_host/install.ps1",
     "native_host/uninstall.ps1",

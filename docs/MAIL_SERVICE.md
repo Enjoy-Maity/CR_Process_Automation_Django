@@ -17,6 +17,8 @@ Scope: the Outlook mail queue (Mail Center), the Mail ID Database, and the
 
 ## 2. Pages
 
+![Mail ID Database with the Outlook bridge status card](images/mail-id-database.png)
+
 - **`/mail/recipients/` - Mail ID Database**: CRUD for the recipient
   directory (domain/circle/noc scope, To/Cc lists, active flag), Validator+
   (`mail_id_database` registry key). It also hosts the **Outlook mail bridge
@@ -36,7 +38,7 @@ registry entry so its API gate keeps working).
 | --- | --- |
 | `GET /mail/client-bridge/downloads/` | JSON: `extension`/`package` `{url, available}`, `helper_health_url`, `loopback_only`. |
 | `GET /mail/client-bridge/extension.zip` | The browser extension alone (`outlook_bridge/extension/`), zipped on demand. |
-| `GET /mail/client-bridge/client.zip` | Client package: allowlisted files only (`PACKAGE_ALLOWLIST` in `dashboard/Mail/bridge.py`) - `CLIENT_GUIDE.md`, the extension, `native_host.py`, `install.ps1`/`uninstall.ps1` and the double-click `Install-OutlookBridge.cmd`/`Uninstall-OutlookBridge.cmd`; developer files (README, host manifest template, `run_host.bat`) are excluded. |
+| `GET /mail/client-bridge/client.zip` | Client package: allowlisted files only (`PACKAGE_ALLOWLIST` in `dashboard/Mail/bridge.py`) - `CLIENT_GUIDE.md`, the extension, `installer/` (GUI + core), `local_helper/helper.py`, `native_host.py`, `install.ps1`/`uninstall.ps1` and the double-click `Install-OutlookBridge.cmd`/`Uninstall-OutlookBridge.cmd`; developer files (README, host manifest template, `run_host.bat`) are excluded. |
 
 All three are Validator+ JSON-gated and return `404` JSON when
 `outlook_bridge/` is not deployed next to the Django project.
@@ -79,8 +81,30 @@ profile sends the mail; the server only queues.
 | --- | --- |
 | Extension content bridge + background service worker | Page ↔ extension `postMessage` protocol `outlook-native-bridge` / `outlook-native-bridge-result`; the service worker drives the native host. |
 | `native_host.py` | Outlook COM logic (creates/replies/sends with attachments and inline images). |
-| Install / uninstall PowerShell scripts | Registers the native messaging host. |
-| `local_helper/helper.py` | Fallback HTTP helper on `127.0.0.1:8765`, used **only when the bridge is unavailable**. |
+| Install / uninstall PowerShell scripts | Registers the native messaging host (legacy/manual path). |
+| `installer/outlook_bridge_installer.py` | GUI/`--silent` installer: detects Chromium browsers, registers the native host for each selected one, adds the helper to sign-in startup, starts it and checks `/health`. |
+| `local_helper/helper.py` | Fallback HTTP helper on `127.0.0.1:8765`, used **only when the bridge is unavailable**; loopback/private origins only unless `OUTLOOK_HELPER_ALLOWED_ORIGINS` is set. |
+
+```mermaid
+sequenceDiagram
+    participant U as User browser
+    participant E as Extension
+    participant N as Native host
+    participant O as Outlook COM
+    participant H as Local helper :8765
+    U->>E: postMessage(outlook-native-bridge)
+    E->>N: sendNativeMessage(payload)
+    N->>O: create / send / reply
+    O-->>N: result
+    N-->>E: JSON response
+    E-->>U: postMessage(result)
+    alt extension or native host unavailable
+        U->>H: POST /mail-task (fallback only)
+        H->>O: same COM code
+        O-->>H: result
+        H-->>U: JSON response
+    end
+```
 
 Install/uninstall steps and prerequisites: see
 [`outlook_bridge/README.md`](../outlook_bridge/README.md).

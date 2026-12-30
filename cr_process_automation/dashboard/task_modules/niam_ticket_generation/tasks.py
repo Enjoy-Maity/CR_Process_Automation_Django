@@ -1,3 +1,65 @@
+"""NIAM input template generation and Fetch CRs automation (tasks 7 and 8).
+
+Serves two NIAM Template Database flows selected by ``task["id"]`` in
+``run_task`` (plus a strict-generation fallback for unexpected ids). This
+module performs database and Excel workbook work only: despite importing
+``sync_playwright``, it launches no browser and does not log in to ITSM or NIAM
+(actual NIAM ticket submission runs in task 9,
+``niam_ticket_generation.niam_ticket_generation_tasks``).
+
+* Task 7, ``NIAM Ticket Generation`` (``NIAM_GENERATE_TASK_ID``): strict NIAM
+  input template generation for CRs that are Planned, have ``NIAM Ticket
+  Required (Yes/No) = Yes`` and a non-blank ``NIAM Node Type`` (and non-empty
+  node details from ``Node Details`` for row creation), reusing existing
+  ``NIAMTicketGenerationTable`` rows when present.
+* Task 8, ``Fetch CRs`` (``FETCH_CRS_TASK_ID``): validates the selected night
+  date, rebuilds ``SelectedDateTable`` for execution date ``night + 1 day``
+  from active ``MasterCRDatabase`` rows, then adds NIAM template rows for CRs
+  marked ``NIAM Ticket Required = Yes`` while keeping existing NIAM rows.
+* Any other task id: logs the unexpected id and runs strict generation
+  (``include_all_crs=False``) without copying the workbook to other region
+  folders.
+
+Inputs:
+    ``selected_date`` (night date ``YYYY-MM-DD``; CRs execute ``night + 1 day``),
+    ``regions`` (first/primary region sets module-global ``active_region`` and
+    determines ``runtime["niam_template_path"]``; known region keys in
+    ``selected_region_names(regions)`` receive published workbook copies),
+    active ``MasterCRDatabase`` and ``SelectedDateTable`` rows,
+    ``CRWiseStatus`` (optional ``NIAM_Ticket`` column exclusion when present),
+    ``NIAMTicketGenerationTable`` (existing rows and manual edits are
+    authoritative and reused), and reference tables used by
+    ``mail_id_worksheet_df_maker`` (``UserManagement``, ``NIAMCircleTable``
+    and the five dropdown source tables: ``NIAMProjectNameTable``,
+    ``NIAMActivityNameTable``, ``NIAMAccessTypeTable``, ``NIAMRequestForTable``,
+    ``NiamDomainsTable``).
+
+Outputs (files written):
+    ``RITM Input_PS_Core_<dd_Mon_yyyy>.xlsx`` at
+    ``niam_template_path_for(night, region=active_region)`` under
+    ``HOST_DOWNLOAD_FOLDER/<dd_Mon_yyyy>/NIAM_Excel_files/<region>/``.
+    Contains visible sheet ``RITM_INPUT`` (list ``DataValidation`` dropdowns,
+    styled headers/body) and hidden sheet ``Mail_ID_Worksheet``. For task 7 and
+    task 8 (and when reused from existing rows), ``_publish_niam_workbook``
+    copies the same full-night workbook into each selected region's folder so
+    per-row Save by region finds a workbook there.
+
+Side effects:
+    Uses the ``default`` (master) database (replica used only for
+    ``cr_wise_status_df_maker`` and ``mail_id_worksheet_df_maker`` reads via
+    their default managers): upserts ``NIAMTicketGenerationTable`` rows via
+    ``niam_data_updater`` (which also verifies replication), prunes unraised
+    rows no longer marked required and renumbers ``SL. No`` compactly after
+    deletions, and (task 8) rebuilds ``SelectedDateTable`` rows. Acquires
+    blocking ``file_lock`` locks around workbook writes (timeout caught where
+    handled by callers). Mutates ``runtime`` (``status="Running"``,
+    ``download_ready=False``, password/OTP flags reset, ``total_crs``,
+    ``niam_template_path``) and appends messages to ``GLOBAL_LOGS``. Returned
+    dict ``status`` values are ``"Completed"`` or ``"Failed"`` (initial workbook
+    lock timeout); task 8 date/data validation raises ``ValidationException``
+    or ``NotFoundException`` which propagate to the task runner.
+"""
+
 import os
 import queue
 import re
@@ -51,12 +113,35 @@ active_region = DEFAULT_REGION
 
 
 def niam_workbook_path_for(date_: datetime, region=None) -> Path:
-    """RITM Input workbook path for one night and region."""
+    """RITM Input workbook path for one night and region.
+
+    Delegates to ``niam_template_path_for``. Uses ``active_region`` (module
+    global set by ``run_task``, initially ``DEFAULT_REGION`` = ``"all"``) when
+    ``region`` is None or empty.
+
+    Args:
+        date_: Night date used to build the ``%d_%b_%Y`` label.
+        region: Optional region name/key overriding ``active_region``.
+
+    Returns:
+        Path: Full RITM Input workbook path (not created by this function).
+    """
     return niam_template_path_for(date_, region=region or active_region)
 
 
 def get_max_row_in_column(worksheet, column_index: int) -> int:
-    """Return the last row holding a value in the given 1-based column."""
+    """Return the last row holding a value in the given 1-based column.
+
+    Scans rows ``1..worksheet.max_row`` for values other than None or ``""``.
+    Returns ``1`` when the column has no non-empty cells.
+
+    Args:
+        worksheet: openpyxl worksheet to inspect.
+        column_index: 1-based column index.
+
+    Returns:
+        int: 1-based index of the last non-empty row (minimum 1).
+    """
     last_row = 1
     for row in range(1, worksheet.max_row + 1):
         if worksheet.cell(row=row, column=column_index).value not in (None, ""):
@@ -65,7 +150,19 @@ def get_max_row_in_column(worksheet, column_index: int) -> int:
 
 
 def _cell_text(value) -> str:
-    """Return a cell value as text, mapping None/NaN/NaT to an empty string."""
+    """Return a cell value as text, mapping None/NaN/NaT to an empty string.
+
+    Maps scalar ``pd.isna(value)`` True to ``""`` (ignoring TypeError/ValueError
+    from non-scalar ``isna`` checks) and also maps strings equal to ``"nan"``,
+    ``"nat"`` or ``"none"`` (case-insensitive after stripping) to ``""``. Other
+    values return ``str(value)`` verbatim (without stripping surrounding spaces).
+
+    Args:
+        value: Cell value from a DataFrame or worksheet.
+
+    Returns:
+        str: Cleaned string value, or ``""`` for missing/placeholder values.
+    """
     if value is None:
         return ""
     try:
@@ -78,8 +175,7 @@ def _cell_text(value) -> str:
 
 
 def node_names_checker(node_type_var_list, node_names):
-    """
-    Decide which NIAM node rows to create for a single CR.
+    """Decide which NIAM node rows to create for a single CR.
 
     The helper used by the legacy automation script was never committed to this
     repository, so this is a faithful-contract stand-in: it returns
@@ -91,6 +187,14 @@ def node_names_checker(node_type_var_list, node_names):
         de-duplicated while preserving order.
 
     Swap in the canonical implementation if/when it becomes available.
+
+    Args:
+        node_type_var_list: Candidate ``NIAM Node Type`` values (comma-split list).
+        node_names: Candidate node names parsed from ``Node Details``.
+
+    Returns:
+        Tuple[bool, list]: ``(False, [])`` when no non-blank/non-nan type or no
+        non-blank/non-nan node name remains; otherwise ``(True, cleaned_names)``.
     """
     types = [
         str(t).strip()
@@ -114,6 +218,34 @@ def node_names_checker(node_type_var_list, node_names):
 
 
 def niam_workbook_template_maker(df: pd.DataFrame, mail_id_worksheet_df: pd.DataFrame, date_: datetime):
+    """Write and style the RITM Input workbook with dropdown data validation.
+
+    Creates parent folders, unlinks any existing file at
+    ``niam_workbook_path_for(date_)`` (using ``active_region``), writes ``df`` to
+    sheet ``RITM_INPUT`` and ``mail_id_worksheet_df`` to ``Mail_ID_Worksheet``
+    (index=False), then hides ``Mail_ID_Worksheet``. For every field in
+    ``NIAM_DROPDOWN_SOURCES`` whose mapped column name exists in both DataFrames,
+    builds an openpyxl list ``DataValidation`` formula pointing at
+    ``'Mail_ID_Worksheet'!$<col>$2:$<col>$<last>`` (where ``<last>`` is the last
+    non-empty cell in that source column, skipping the field when ``<last> < 2``)
+    and applies it to ``<target_col>2:<target_col><input_max_row>`` with
+    ``allow_blank=True`` and an "Invalid Option" error alert. Saves via openpyxl,
+    then runs ``ExcelModifier(..., wrap_text=True).special_styler`` with peach
+    ``F4B084`` fills on header cells A-S and Y and green ``92D050`` on T-X plus body
+    borders/wrapping/alignment, width adjustment and save.
+
+    Args:
+        df: RITM input rows and header names for ``RITM_INPUT``.
+        mail_id_worksheet_df: Lookup/dropdown lists for hidden ``Mail_ID_Worksheet``.
+        date_: Night date selecting the workbook location.
+
+    Returns:
+        str: Path string of the saved workbook.
+
+    Raises:
+        OSError: If an existing file is locked or the directory is not writable.
+        Exception: Propagates openpyxl/pandas/ExcelModifier write errors.
+    """
     niam_workbook_path = niam_workbook_path_for(date_)
 
     niam_workbook_path.parent.mkdir(parents=True, exist_ok=True)
@@ -181,6 +313,7 @@ def niam_workbook_template_maker(df: pd.DataFrame, mail_id_worksheet_df: pd.Data
         wrap_text=True
     )
     
+    # Excel styling: peach header fill on A-S and Y, green on T-X; special_styler saves.
     column_index_color_dict = {
         "F4B084": ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "Y"],
         "92D050": ["T", "U", "V", "W", "X"]
@@ -198,13 +331,57 @@ def niam_input_initiator(
     niam_circle_df: pd.DataFrame, 
     date_: datetime,
     include_all_crs: bool = False):
-    """
-    Build the RITM input frame (one row per CR per access type) from the
-    (already filtered) CR frame.
+    """Build the RITM input frame (one row per CR, full node list) from ``filtered_df``.
 
     ``include_all_crs`` keeps CRs whose NIAM fields are still blank so the user
     can fill the row in on the NIAM Template Database page. Strict ticket
     generation leaves it False so only fully-specified CRs produce rows.
+
+    Processes each unique ``CR No`` (using the first matching row's fields):
+    ``NIAM Node Type`` is split on commas and ``Node Details`` has commas removed
+    and is split on newlines into non-blank node names; both feed
+    ``node_names_checker``. When that check fails and ``include_all_crs=True``, a
+    placeholder ``[""]`` node list allows the CR through. Rows are only appended
+    inside ``try`` blocks that swallow per-CR exceptions and skip to the next CR.
+    Unlike the legacy per-node/per-access-type expansion, one output row is
+    appended per eligible CR and ``NIAM Nodes`` stores the original
+    ``node_details_value`` text.
+
+    Defaulted values and windows (anchored to ``date_``, the night date):
+    ``Request Type="NIAM"``, ``Node Managed By="Ericsson"``, ``Subtype="Bharti
+    Airtel"``, ``UID Type="OLMID"``, ``Policy period="TEMPORARY"``, ``Request
+    IP>10 ?="No"``, ``Execution Location="Partner Office"``; ``Request For``,
+    ``Domain``, ``Access Type``, ``Activity Name``, ``Project Name`` start blank.
+    ``SR_CR_Start`` is next-day 00:00:00 and ``SR_CR_End`` next-day 06:00:00;
+    ``NIAM Access Start`` is ``date_`` 22:00:00 and ``NIAM Access END`` next-day
+    08:00:00. ``Requested For(email)`` maps ``Activity Executor`` via ``Mail ID``;
+    ``User Type`` maps ``Circle`` -> ``NIAM Circles`` -> ``NIAM Circle Name``
+    (both lookups from ``mail_id_worksheet_df``). ``Business Justification``
+    embeds the mapped NIAM circle name and the 10PM-08AM access note.
+
+    Produces a 23-column DataFrame (columns A-W, no ``NIAM Ticket Status``
+    column), upserts it into ``NIAMTicketGenerationTable`` via
+    ``niam_data_updater`` for ``execution_date = date_ + 1 day`` (upsert key
+    ``execution_date, sr_or_change_number, access_type``; ``SL. No`` managed by
+    ``renumber_niam_sno`` inside that helper) and writes the workbook with
+    ``niam_workbook_template_maker``.
+
+    Args:
+        filtered_df: Pre-filtered CR rows with planning and NIAM columns.
+        mail_id_worksheet_df: Mail ID, circle mapping and dropdown list frame.
+        niam_circle_df: Accepted for caller compatibility; not used in this body
+            (circle mappings come from ``mail_id_worksheet_df``).
+        date_: Night date for schedule windows, execution date and workbook path.
+        include_all_crs: Keep CRs lacking valid node details as placeholders.
+
+    Returns:
+        Path or None: ``niam_workbook_path_for(date_)`` (``Path`` object) when
+        ``filtered_df`` is non-empty; implicit ``None`` when ``filtered_df`` is empty.
+
+    Raises:
+        KeyError: If required columns (e.g. ``Activity Executor``, ``NIAM Node
+            Type``) are missing from a non-empty ``filtered_df``.
+        Exception: Database upsert or workbook write failures propagate.
     """
     
     if filtered_df.shape[0] > 0:
@@ -287,6 +464,7 @@ def niam_input_initiator(
         cr_end_date_time = tomorrow_date + timedelta(hours=6)
         cr_end_date_time = cr_end_date_time.strftime("%Y-%m-%d %H:%M:%S")
 
+        # NIAM access window is 22:00 on the night date to 08:00 the next morning.
         niam_access_start_date_var = today_date.replace(hour=22)
         niam_access_start_date_var = niam_access_start_date_var.strftime(
             "%Y-%m-%d %H:%M:%S"
@@ -309,6 +487,7 @@ def niam_input_initiator(
             node_details_value = _cell_text(
                 selected_cr_df.iloc[0, node_details_index]
             )
+            # Remove commas so nodes are separated by newlines only.
             node_names = re.sub(r",", "", node_details_value)
             node_names = [str(element).strip() for element in re.split("\n", node_names) if len(str(element).strip())> 0]
             # print(f"{cr = }\n{node_type_var = }\n{node_type_var_list = }\n{node_names = }\n")
@@ -523,7 +702,18 @@ def _rebuild_selected_date_rows(execution_date, source):
     untouched, but any active row for a CR being written here is released first,
     whatever date it currently sits on.
 
-    Returns the number of rows written.
+    Args:
+        execution_date: Date stored in ``SelectedDateTable.execution_date``.
+        source: Iterable of row dicts (e.g. from ``MasterCRDatabase.values(...)``);
+            empty/falsy source writes nothing after deleting the date's rows.
+
+    Returns:
+        int: Number of instances bulk-created (0 when ``source`` is empty).
+            Duplicate ``cr_no`` entries in ``source`` are collapsed to the row
+            with the largest ``(version or 0, id or 0)``.
+
+    Raises:
+        Exception: Database errors roll back the transaction and propagate.
     """
     with transaction.atomic(using="default"):
         SelectedDateTable.objects.using("default").filter(
@@ -578,6 +768,34 @@ def fetch_crs_for_date(selected_date, GLOBAL_LOGS, timestamp_fn, runtime=None):
 
     The synchronous presence gate in start_task surfaces those errors to the
     page as dialogs before this runs; this function is the task-side job.
+
+    When neither ``SelectedDateTable`` nor ``MasterCRDatabase`` has active rows
+    for the execution date, still returns ``Completed`` (``download_ready=False``,
+    ``counts={"total_crs": niam_count, "execution_date": ...}``) if
+    ``NIAMTicketGenerationTable`` already has rows for that execution date, so
+    the page can keep showing them; otherwise raises ``NotFoundException`` with
+    a hint when rows actually exist under ``picked_date`` itself. Otherwise
+    rebuilds ``SelectedDateTable`` from master via ``_rebuild_selected_date_rows``
+    and logs a deduplication note when ``written != len(source)``. Sets
+    ``runtime["total_crs"]`` (to ``niam_count`` on the reuse path or ``len(source)``
+    on rebuild) when ``runtime`` is supplied. Never sets ``download_ready=True``
+    or writes a workbook itself.
+
+    Args:
+        selected_date: Night date string (``YYYY-MM-DD``) or date-parseable value.
+        GLOBAL_LOGS: List appended in place with progress messages.
+        timestamp_fn: Zero-argument callable returning a timestamp string.
+        runtime: Optional runtime dict updated with ``total_crs``.
+
+    Returns:
+        dict: ``{"status": "Completed", "download_ready": False, "message": str,
+            "counts": {"total_crs": int, "execution_date": "YYYY-MM-DD"}}``.
+
+    Raises:
+        ValidationException: ``"Missing Date"`` when ``selected_date`` is falsy,
+            or ``"Invalid Date Format"`` on ValueError/TypeError during parsing.
+        NotFoundException: ``"No Data"`` when no selected/master CRs and no
+            existing NIAM rows exist for the execution date.
     """
     if not selected_date:
         raise ValidationException(
@@ -700,7 +918,22 @@ def fetch_crs_for_date(selected_date, GLOBAL_LOGS, timestamp_fn, runtime=None):
 
 
 def _niam_template_df_from_rows(rows):
-    """Convert NIAMTicketGenerationTable rows into the 24-column RITM frame."""
+    """Convert NIAMTicketGenerationTable rows into the 24-column RITM frame.
+
+    Builds columns in ``NIAM_COLUMN_TO_FIELD_MAPPING`` order (24 columns, ending
+    with ``NIAM Ticket Status`` in column X, unlike the 23-column frame from
+    ``niam_input_initiator`` which omits ``NIAM Ticket Status``). Converts
+    ``NIAM_DATETIME_FIELDS`` columns with ``pd.to_datetime(..., errors="coerce")``
+    and renders timezone-aware values in ``Asia/Kolkata`` as naive local
+    wall-clock datetimes so openpyxl can store them (NaT becomes blank in Excel).
+
+    Args:
+        rows: Iterable of dict-like model rows (e.g. ``QuerySet.values()`` output).
+
+    Returns:
+        pd.DataFrame: 24-column RITM DataFrame (empty frame with those columns when
+            ``rows`` is empty).
+    """
     df = pd.DataFrame(
         {
             column: [row.get(field) for row in rows]
@@ -725,12 +958,30 @@ def _niam_template_df_from_rows(rows):
 
 
 def _reuse_existing_niam_rows(rows, parsed_date, label, GLOBAL_LOGS, timestamp_fn):
-    """
-    Rebuild the dated workbook from NIAM rows that were generated previously.
+    """Rebuild the dated workbook from NIAM rows that were generated previously.
 
     Existing NIAM rows are authoritative: they may contain values a user edited
     on the NIAM Template Database page, so they are never re-derived from the
     CR tables (which would overwrite those edits).
+
+    Converts ``rows`` with ``_niam_template_df_from_rows`` and rewrites the
+    workbook under ``file_lock(niam_workbook_path_for(parsed_date))`` (lock
+    acquired with default timeout) using ``mail_id_worksheet_df_maker()``. Any
+    exception during lock acquisition or workbook writing is caught and logged
+    and reported with ``download_ready=False`` (database rows are unaffected).
+
+    Args:
+        rows: Existing ``NIAMTicketGenerationTable`` row dicts for the night.
+        parsed_date: Night date as a ``datetime``.
+        label: Human-readable night date label used in messages (``YYYY-MM-DD``).
+        GLOBAL_LOGS: Log list appended in place.
+        timestamp_fn: Zero-argument timestamp callable.
+
+    Returns:
+        dict: ``status="Completed"`` result with ``download_ready=True``,
+            ``download_name=str(workbook_file)`` and ``message`` on success, or
+            ``download_ready=False`` and a non-fatal message when writing fails
+            (``download_name`` omitted in the failure shape).
     """
     execution_date = (parsed_date + timedelta(days=1)).date()
     GLOBAL_LOGS.append(
@@ -776,6 +1027,18 @@ def _niam_cr_source_candidates(execution_date):
 
     Reads go to the master DB: this runs in the same pipeline that has just
     rebuilt SelectedDateTable, so it must not race replication lag.
+
+    Reads active rows (``is_active=True``) for ``execution_date`` on ``"default"``
+    using ``settings.SELECTED_DATE_TABLE_FIELDS`` and yields non-empty sources in
+    priority order: ``SelectedDateTable`` first, then ``MasterCRDatabase`` as a
+    fallback (even when ``SelectedDateTable`` already yielded rows, so callers
+    can try it if ``SelectedDateTable`` rows filter down to empty).
+
+    Args:
+        execution_date: Execution date (``date`` or ``datetime``) to query.
+
+    Yields:
+        Tuple[str, list]: Source label and list of row dicts (never yields empty lists).
     """
     fields = settings.SELECTED_DATE_TABLE_FIELDS
 
@@ -805,6 +1068,23 @@ def _filter_niam_eligible(df, cr_whitelist, include_all=False):
     are kept (used by "Fetch CRs" so the NIAM Template Database page is scoped
     to CRs that need a ticket, even when their node details are still blank).
     Strict ticket generation keeps ``include_all=False``.
+
+    Comparison uses ``_norm_series`` (strips non-breaking/zero-width spaces,
+    strips whitespace, casefolds). In ``include_all=True`` mode, ``cr_whitelist``
+    is ignored and a missing flag column returns an empty slice. In strict mode,
+    requires columns ``CR No``, ``Planning Status``, ``NIAM Ticket Required
+    (Yes/No)``, ``NIAM Node Type`` (otherwise empty slice), keeps rows with
+    ``planning_status == "planned"``, flag ``"yes"``, and non-empty
+    ``NIAM Node Type`` not in ``nan``/``tempna``/``na``, and applies
+    ``cr_whitelist`` only when that list/set is non-empty (truthy).
+
+    Args:
+        df: Planning DataFrame (None or empty returned as-is).
+        cr_whitelist: Optional iterable of allowed CR numbers (strict mode only).
+        include_all: Use only the ``NIAM Ticket Required = Yes`` gate.
+
+    Returns:
+        pd.DataFrame: Filtered view (caller treats it as read-only).
     """
     if df is None or df.empty:
         return df
@@ -859,6 +1139,16 @@ def _niam_required_cr_numbers(execution_date):
     Reads both SelectedDateTable and MasterCRDatabase (Region CRs edits the
     master; fetch mirrors it into SelectedDateTable) and treats a CR as
     required if either table says Yes.
+
+    Only active rows (``is_active=True``) for ``execution_date`` on ``"default"``
+    are considered; ``niam_ticket_required`` is compared case-insensitively after
+    stripping against ``"yes"``.
+
+    Args:
+        execution_date: Execution date to look up.
+
+    Returns:
+        set: Normalised CR numbers (``str(cr).strip().casefold()``), excluding blanks.
     """
     required = set()
     for model in (SelectedDateTable, MasterCRDatabase):
@@ -884,7 +1174,26 @@ def _prune_niam_rows_not_required(execution_date):
     2. it already carries a raised ticket status (Success / RITM number).
 
     Every other row for the date is removed, whether the flag says No, ``-``
-    or is missing. Returns ``(removed, kept_raised)``.
+    or is missing.
+
+    A status is considered unraised when its stripped lower-case value is in
+    ``_UNRAISED_NIAM_STATUSES`` (``""``, ``"failure"``, ``"failed"``, ``"na"``,
+    ``"nan"``, ``"n/a"``, ``"none"``); every other status string (including
+    ``"Success"`` or a RITM number) counts as raised and is always kept. Deletes
+    matching unraised rows in one ``default`` transaction and calls
+    ``renumber_niam_sno(execution_date, using="default", compact=True)`` when
+    anything was deleted.
+
+    Args:
+        execution_date: Execution date whose NIAM rows are pruned.
+
+    Returns:
+        Tuple[int, int]: ``(removed_count, kept_raised_count)``. Note
+            ``removed`` comes from Django ``QuerySet.delete()``, which may count
+            cascading related objects if any exist on the model.
+
+    Raises:
+        Exception: Database errors roll back the deletion transaction.
     """
     required = _niam_required_cr_numbers(execution_date)
 
@@ -924,6 +1233,24 @@ def _publish_niam_workbook(workbook_file, night_date, regions):
     The workbook holds every NIAM row for the night, so the copies are
     identical. Save Changes resolves the workbook by each row's region, which
     needs the file to exist in that region's folder.
+
+    No-op when ``workbook_file`` is falsy or not an existing file. Iterates
+    ``selected_region_names(regions)`` (only recognised keys: north, west, east,
+    south; empty when ``regions`` is None or has only unknown/all values),
+    creates target parent folders and copies with ``shutil.copy2`` under
+    ``file_lock(target)``, skipping targets that resolve to the source path.
+
+    Args:
+        workbook_file: Source workbook path string (from ``generate_niam_input``).
+        night_date: Night date/datetime used by ``niam_template_path_for``.
+        regions: Selected region values.
+
+    Returns:
+        None.
+
+    Raises:
+        OSError: Filesystem copy/lock errors other than ``file_lock`` timeouts
+            propagate to ``run_task`` (not caught inside ``run_task``).
     """
     if not workbook_file:
         return
@@ -949,10 +1276,10 @@ def generate_niam_input(
     runtime=None,
     include_all_crs=False,
 ):
-    """
-    Build the NIAM input template for the night date ``night_date`` and:
+    """Build the NIAM input template for the night date ``night_date`` and:
 
-      * upsert one row per CR per node into NIAMTicketGenerationTable, and
+      * upsert template rows (one row per CR, holding its full node list) into
+        NIAMTicketGenerationTable, and
       * (re)write the dated RITM workbook
         (RITM Input_PS_Core_<night_date>.xlsx).
 
@@ -970,10 +1297,59 @@ def generate_niam_input(
     ``NIAM Ticket Required = Yes`` are considered, existing NIAM rows are kept
     as-is (including rows whose ticket was never raised), and template rows are
     added only for Yes CRs that do not have a row yet. Strict generation (id 7)
-    keeps the full eligibility gate (planned + Yes + node details).
+    keeps the full eligibility gate (planned + Yes + NIAM Node Type set, plus
+    node names from Node Details needed by ``niam_input_initiator``).
 
-    Returns a dict in the same shape the task runner expects
-    (``status`` / ``download_ready`` / ``message`` / optional ``download_name``).
+    Detailed flow and edge behaviour:
+
+    * Normalises ``night_date`` (str via ``dp.parse``, ``date`` via
+      ``datetime.combine``) to a ``datetime``; ``execution_date = night + 1 day``.
+    * Always prunes ``NIAMTicketGenerationTable`` first via
+      ``_prune_niam_rows_not_required`` (keeping still-required or raised rows).
+    * Reuses existing NIAM rows immediately in strict mode; in ``include_all_crs``
+      mode it still checks for additional Yes CRs and later rewrites the workbook
+      from ALL NIAM rows for the execution date so new rows and existing edits
+      appear together.
+    * Candidate filter uses ``cr_wise_status_df_maker`` (when ``NIAM_Ticket``
+      column exists, excludes ``"success"`` values; when ``cr_wise_status_df`` is
+      empty, strict mode returns ``empty_result`` while ``include_all_crs``
+      proceeds with an empty ``to_be_filter_crs`` that applies no CR whitelist).
+      Tries ``_niam_cr_source_candidates`` in order and stops at the first source
+      yielding a non-empty filtered frame.
+    * Updates ``runtime["total_crs"] = len(selected_data_df)`` (new candidate CR
+      count, not total DB row count) when ``runtime`` is passed, builds dropdown
+      lookup frames and calls ``niam_input_initiator`` inside
+      ``file_lock(niam_workbook_path_for(parsed_date))`` (path uses
+      ``active_region``). Only ``TimeoutError`` from this first locked block is
+      caught (returns ``status="Failed"``); later workbook rebuild lock/write
+      errors are logged and non-fatal.
+
+    Args:
+        night_date: Night date string, ``date`` or ``datetime``.
+        GLOBAL_LOGS: Optional log list (new list when None).
+        timestamp_fn: Optional timestamp callable (defaults to ``_timestamp``).
+        runtime: Optional runtime dict updated with ``total_crs``.
+        include_all_crs: True for Fetch CRs additive flow, False for strict.
+
+    Returns:
+        dict: Shape follows the dashboard task runner convention with ``status``
+        (``"Completed"`` or ``"Failed"``), ``download_ready`` and ``message``, plus
+        ``download_name`` when ``download_ready=True``:
+
+        * Workbook written (or reused) successfully: ``status="Completed"``,
+          ``download_ready=True``, ``download_name=str(workbook_file)``.
+        * No eligible/new CRs (and nothing reusable): ``status="Completed"``,
+          ``download_ready=False``, ``message`` explaining why (``download_name``
+          and ``counts`` omitted).
+        * Initial workbook ``file_lock`` timeout: ``status="Failed"``,
+          ``download_ready=False``, lock-failure ``message``.
+        * Reuse path where workbook rewrite failed: ``status="Completed"``,
+          ``download_ready=False``, explanatory ``message``.
+
+    Raises:
+        ValueError: When a string ``night_date`` cannot be parsed by ``dateutil``.
+        Exception: Database or workbook errors other than the handled lock timeout
+            / reuse-write / post-build-rewrite cases propagate.
     """
     if GLOBAL_LOGS is None:
         GLOBAL_LOGS = []
@@ -1057,6 +1433,7 @@ def generate_niam_input(
             ]
         # else include all CRs from cr_wise_status_df
 
+        # An empty list is falsy, so _filter_niam_eligible then applies no CR whitelist.
         to_be_filter_crs = list(
             cr_wise_status_df["cr_no"].astype(str).str.strip().unique()
         )
@@ -1218,6 +1595,83 @@ def run_task(
     user_name=None, 
     regions=None
 ):
+    """Entry point for NIAM task 7 (``NIAM Ticket Generation``) and task 8 (``Fetch CRs``).
+
+    Full flow:
+        1. Ensures ``GLOBAL_LOGS`` list and ``timestamp_fn`` (default ``_timestamp``),
+           sets ``runtime["status"] = "Running"`` and ``download_ready = False``.
+        2. Computes ``night`` as ``dp.parse(str(selected_date))`` when
+           ``selected_date`` is truthy else ``datetime.now()``; sets
+           ``active_region = primary_region(regions)`` and records the
+           primary-region RITM Input path in ``runtime["niam_template_path"]``.
+           Resets password/OTP values without replacing ``make_runtime`` events.
+        3. Dispatches on ``task.get("id")``:
+           * ``8`` (``FETCH_CRS_TASK_ID``): runs ``fetch_crs_for_date`` (raises on
+             missing/invalid date or no data; returns early on its non-Completed
+             dict result if ever returned), then ``generate_niam_input(...,
+             include_all_crs=True)``, copies the resulting workbook (when present)
+             to each selected region via ``_publish_niam_workbook`` and sets
+             ``gen_result["counts"] = fetch_result.get("counts", {})``.
+           * ``7`` (``NIAM_GENERATE_TASK_ID``): runs strict ``generate_niam_input``
+             (default ``include_all_crs=False``) and calls
+             ``_publish_niam_workbook`` on its ``download_name``.
+           * Any other id: appends an unexpected-id notice to ``GLOBAL_LOGS`` and
+             returns strict ``generate_niam_input`` WITHOUT calling
+             ``_publish_niam_workbook`` (``active_region`` still gets the file if
+             written).
+
+    Playwright / ITSM / NIAM usage:
+        None. No browser is launched and no ITSM or NIAM portal login is performed
+        in this task; it builds Excel templates and database rows only. NIAM portal
+        ticket raising is task 9.
+
+    File writes:
+        Writes ``RITM Input_PS_Core_<dd_Mon_yyyy>.xlsx`` (sheets ``RITM_INPUT`` and
+        hidden ``Mail_ID_Worksheet``) under ``niam_template_path_for`` for
+        ``active_region`` and, for task ids 7 and 8, copies it into each known
+        selected region folder under ``NIAM_Excel_files``. Mutates
+        ``SelectedDateTable`` (task 8 rebuild) and ``NIAMTicketGenerationTable``
+        (prune, upsert, renumber).
+
+    Runtime status values:
+        Sets ``runtime["status"]`` to ``"Running"`` and never sets a terminal value
+        itself. The outer ``views.start_task`` ``_runner`` sets final
+        ``runtime["status"]`` from ``result.get("status", "Completed")`` on return
+        (``"Completed"`` or ``"Failed"`` from the lock-timeout branch) or to
+        ``"Failed"`` when an exception (including ``ValidationException`` /
+        ``NotFoundException`` raised from task 8's ``fetch_crs_for_date``) escapes.
+        After return, ``views._runner`` treats tasks 7 and 8 as non-region tasks
+        (neither is in ``REGION_TASK_IDS = (1, 2, 3, 4, 5, 9)``) and copies a
+        non-empty ``download_name`` into the private run directory via
+        ``task_runtime.isolate_output``.
+
+    Args:
+        request: Django request (unused; accepted for runner signature).
+        task: Task definition dict (``task.get("id")`` selects flow; ``task`` is
+            expected to be a dict by ``start_task``).
+        runtime: Mutable per-run runtime dictionary.
+        GLOBAL_LOGS: Log list appended in place (new list when None).
+        timestamp_fn: Optional timestamp callable.
+        selected_date: Night date string (``YYYY-MM-DD``). Required for task 8;
+            for other branches a missing/None value fails in ``generate_niam_input``
+            when no existing NIAM rows shortcut it (``datetime.combine(None, ...)``).
+        user_email: Unused (accepted for runner signature compatibility).
+        user_name: Unused (accepted for runner signature compatibility).
+        regions: Selected region names/keys for ``active_region`` and fan-out.
+
+    Returns:
+        dict: Result from ``fetch_crs_for_date`` (only if non-Completed),
+            ``generate_niam_input`` (possibly with ``counts`` added for task 8),
+            with keys ``status``, ``download_ready``, ``message`` and optional
+            ``download_name`` / ``counts``.
+
+    Raises:
+        ValidationException: Task 8 missing/invalid ``selected_date``.
+        NotFoundException: Task 8 finds no CRs and no existing NIAM rows.
+        ValueError: Unparseable ``selected_date`` in ``dp.parse``.
+        Exception: Unhandled database, lock (outside handled blocks) or filesystem
+            errors propagate to the task runner.
+    """
     global glogs, active_region
     if GLOBAL_LOGS is None:
         GLOBAL_LOGS = []

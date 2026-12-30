@@ -158,6 +158,27 @@
         }
         .status-message.success { color: var(--success); }
         .status-message.error { color: var(--danger); margin-top: 10px; text-align: left; background: var(--danger-bg); border: 1px solid var(--danger); border-radius: 6px; padding: 10px 12px; }
+        .password-field { display: flex; align-items: center; gap: 6px; }
+        .password-field .form-control { flex: 1 1 auto; min-width: 0; }
+        /* Edge/IE inject their own reveal eye; ours is the single visible toggle. */
+        .password-field .form-control::-ms-reveal,
+        .password-field .form-control::-ms-clear { display: none; }
+        .password-toggle {
+            flex: 0 0 auto;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 30px;
+            height: 30px;
+            padding: 0;
+            border: 1px solid var(--border-strong);
+            border-radius: 5px;
+            background: var(--surface-2);
+            color: var(--accent-text);
+            cursor: pointer;
+        }
+        .password-toggle:hover { background: var(--primary-soft); }
+        .password-toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
         @media (prefers-reduced-motion: reduce) {
             .form-control, .btn { transition: none !important; }
         }
@@ -201,11 +222,31 @@
                     <label class="form-label" for="{% if form.fields.password %}{{ form.password.id_for_label }}{% else %}{{ form.two_factor_code.id_for_label }}{% endif %}">
                         {% if form.fields.password %}Password{% else %}OTP Code{% endif %}
                     </label>
-                    {% for field in form %}
-                        {% if field.name != 'job_id' and field.name != 'task_id' and field.name != 'run_key' %}
-                            {{ field }}
-                        {% endif %}
-                    {% endfor %}
+                    {% if form.fields.password %}
+                    <div class="password-field">
+                        {{ form.password }}
+                        <button type="button" class="password-toggle"
+                                data-password-toggle="{{ form.password.id_for_label }}"
+                                aria-label="Show password" aria-pressed="false" title="Show password">
+                            <svg class="icon-eye" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                                <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12Z"/>
+                                <circle cx="12" cy="12" r="3"/>
+                            </svg>
+                            <svg class="icon-eye-off" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" hidden>
+                                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-7 0-11-7-11-7a18.45 18.45 0 0 1 5.06-5.94"/>
+                                <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 7 11 7a18.5 18.5 0 0 1-2.16 3.19"/>
+                                <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/>
+                                <line x1="1" y1="1" x2="23" y2="23"/>
+                            </svg>
+                        </button>
+                    </div>
+                    {% else %}
+                        {% for field in form %}
+                            {% if field.name != 'job_id' and field.name != 'task_id' and field.name != 'run_key' %}
+                                {{ field }}
+                            {% endif %}
+                        {% endfor %}
+                    {% endif %}
                     {% if form.job_id %}{{ form.job_id }}{% endif %}
                     {% if form.task_id %}{{ form.task_id }}{% endif %}
                     {% if form.run_key %}{{ form.run_key }}{% endif %}
@@ -216,5 +257,26 @@
             </form>
         {% endif %}
     </div>
+    <script>
+        (function () {
+            var toggles = document.querySelectorAll("[data-password-toggle]");
+            Array.prototype.forEach.call(toggles, function (btn) {
+                btn.addEventListener("click", function () {
+                    var input = document.getElementById(btn.getAttribute("data-password-toggle"));
+                    if (!input) return;
+                    var show = input.type === "password";
+                    input.type = show ? "text" : "password";
+                    btn.setAttribute("aria-pressed", show ? "true" : "false");
+                    btn.setAttribute("aria-label", show ? "Hide password" : "Show password");
+                    btn.setAttribute("title", show ? "Hide password" : "Show password");
+                    var eye = btn.querySelector(".icon-eye");
+                    var eyeOff = btn.querySelector(".icon-eye-off");
+                    if (eye) eye.hidden = show;
+                    if (eyeOff) eyeOff.hidden = !show;
+                    input.focus();
+                });
+            });
+        })();
+    </script>
 </body>
 </html>

@@ -8,6 +8,11 @@ task artefacts::
 
 The night date is the date shown in the UI (``%d_%b_%Y``).  Credentials and
 browser session files stay per user/run; only the workbooks are region-based.
+
+Imported by ``dashboard.views``, ``dashboard.utils.region_paths`` (task 9
+path resolution) and the NIAM task modules
+(``dashboard.task_modules.niam_ticket_generation.tasks`` and
+``niam_ticket_generation_tasks``). Paths are only built here, never created.
 """
 
 from __future__ import annotations
@@ -25,12 +30,27 @@ NIAM_TASK_FOLDER = "NIAM_Excel_files"
 
 
 def niam_date_folder(date_: datetime) -> str:
-    """Night label used by both NIAM workbook file names."""
+    """Return the night folder label ``%d_%b_%Y`` used by both NIAM workbooks.
+
+    Delegates to ``task_date_label(9, date_)`` (e.g. ``30_Dec_2026``); month
+    abbreviations follow the process locale like other ``strftime`` labels.
+    """
     return task_date_label(9, date_)
 
 
 def niam_region_root(date_: datetime, region: Optional[str] = None) -> Path:
-    """Root folder holding one night's NIAM workbooks for one region."""
+    """Return the root folder for one night's NIAM workbooks in one region.
+
+    Resolves to ``<HOST_DOWNLOAD_FOLDER>/<dd_Mon_yyyy>/NIAM_Excel_files/<safe_region>``.
+    A falsy or ``None`` *region* falls back to ``DEFAULT_REGION`` (``"all"``).
+
+    Args:
+        date_: Night date used for the folder label.
+        region: Optional region name or key.
+
+    Returns:
+        Full directory ``Path`` (not created on disk).
+    """
     return (
         Path(settings.HOST_DOWNLOAD_FOLDER)
         / niam_date_folder(date_)
@@ -43,7 +63,18 @@ def niam_template_path_for(
     date_: datetime,
     region: Optional[str] = None,
 ) -> Path:
-    """RITM Input (template) workbook for one night and region."""
+    """Return the RITM Input (template) workbook path for a night and region.
+
+    File name is ``RITM Input_PS_Core_<date_folder>.xlsx`` inside
+    :func:`niam_region_root`.
+
+    Args:
+        date_: Night date.
+        region: Optional region name/key (defaults to ``"all"``).
+
+    Returns:
+        Full workbook ``Path`` (not created on disk).
+    """
     return (
         niam_region_root(date_, region)
         / f"RITM Input_PS_Core_{niam_date_folder(date_)}.xlsx"
@@ -54,7 +85,18 @@ def niam_output_path_for(
     date_: datetime,
     region: Optional[str] = None,
 ) -> Path:
-    """RITM Output (result) workbook for one night and region."""
+    """Return the RITM Output (result) workbook path for a night and region.
+
+    File name is ``RITM Output_PS_Core_<date_folder>.xlsx`` inside
+    :func:`niam_region_root`.
+
+    Args:
+        date_: Night date.
+        region: Optional region name/key (defaults to ``"all"``).
+
+    Returns:
+        Full workbook ``Path`` (not created on disk).
+    """
     return (
         niam_region_root(date_, region)
         / f"RITM Output_PS_Core_{niam_date_folder(date_)}.xlsx"

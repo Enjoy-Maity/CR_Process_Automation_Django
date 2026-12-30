@@ -1601,23 +1601,34 @@ class UserLogFileTests(SimpleTestCase):
                 line = log_file.read_text(encoding="utf-8").strip()
         self.assertRegex(
             line,
-            r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \[tester\] hello world$",
+            r"^\[\d{2}-[A-Z][a-z]{2}-\d{4}, \d{2}:\d{2}:\d{2} [AP]M\] - "
+            r"\[tester\] - \[-\] - \[-\] - \[INFO\]:- hello world$",
         )
 
     def test_user_logs_are_prefixed_with_username(self):
         entry = SimpleNamespace(
-            message="task started", created_at=datetime(2026, 12, 1, 10, 0, 0)
+            message="task started",
+            level="INFO",
+            created_at=datetime(2026, 12, 1, 10, 0, 0, tzinfo=dt_timezone.utc),
+            run_id=1,
+            run=SimpleNamespace(task_id=1, task=SimpleNamespace(name="Task A")),
         )
         ordered = MagicMock()
         ordered.__getitem__.return_value = [entry]
         with patch.object(views.TaskLog.objects, "using") as using:
-            using.return_value.filter.return_value.order_by.return_value = ordered
+            using.return_value.select_related.return_value.filter.return_value.order_by.return_value = ordered
             request = SimpleNamespace(
-                user=SimpleNamespace(is_authenticated=True, username="tester"),
+                user=SimpleNamespace(
+                    is_authenticated=True, username="tester", role="Validator"
+                ),
                 session=SimpleNamespace(session_key="s1"),
             )
             logs = views._user_logs(request)
-        self.assertEqual(logs, ["[tester] task started ---- 2026-12-01 10:00:00"])
+        self.assertRegex(
+            logs[0],
+            r"^\[\d{2}-[A-Z][a-z]{2}-\d{4}, \d{2}:\d{2}:\d{2} [AP]M\] - "
+            r"\[tester\] - \[Validator\] - \[Task A\] - \[INFO\]:- task started$",
+        )
 
 
 class NiamExcelFormattingTests(SimpleTestCase):

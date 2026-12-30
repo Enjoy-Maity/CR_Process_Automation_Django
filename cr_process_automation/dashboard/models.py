@@ -1,3 +1,23 @@
+"""Database models for the CR Process Automation ``dashboard`` app.
+
+Defines the custom user/role model, automation task and run tracking, the
+Copy-on-Write (CoW) CR tables (``MasterCRDatabase``, ``SelectedDateTable``,
+``CRWiseStatus``) and their cross-table synchronisation, NIAM ticket reference
+tables, region locks, device sessions, team availability, mail jobs and holiday
+calendars.
+
+Imported throughout the project: ``dashboard.views``, ``dashboard.services``,
+``dashboard.signals``, ``dashboard.middleware``, ``dashboard.admin``,
+``dashboard.niam_seed``, ``dashboard.apps``, sub-area views (``Mail``,
+``Team``, ``Region_CRs``, ``CR_Wise_Status``, ``Night_Execution``,
+``vendor_dashboard``), task modules under ``dashboard.task_modules``,
+``dashboard.utils`` helpers, management commands, and test suites.
+
+Non-obvious persistence convention: CoW writes, row locks and cross-table syncs
+explicitly pin to the ``"default"`` (primary/write) database so read-replica lag
+cannot cause lost updates or multiple active versions for the same CR.
+"""
+
 import logging
 
 from django.conf import settings
@@ -42,6 +62,26 @@ class CoWModel(models.Model):
         abstract = True
 
     def save(self, *args, skip_cow=False, **kwargs):
+        """Persist this row using Copy-on-Write versioning on ``"default"``.
+
+        With ``skip_cow=True`` (or when no existing row matches ``self.pk``),
+        inserts a single active row (version defaults to 1 if unset). Otherwise,
+        inside ``transaction.atomic(using="default")`` and under a
+        ``select_for_update`` row lock, deactivates the old row in place (also
+        stamping ``updated_at``), then inserts ``self`` as a new row with a
+        cleared ``pk``, ``version + 1``, ``is_active=True`` and
+        ``parent_reference`` pointing to the deactivated row. Runs
+        ``_after_cow_save`` inside the same transaction. Never updates rows in
+        place on the CoW path (so ``update_fields`` is ignored there).
+
+        Args:
+            *args: Positional arguments passed to ``Model.save``.
+            skip_cow (bool): Bypass versioning and perform a plain save on
+                ``"default"`` (used by sync helpers building new rows directly).
+            **kwargs: Keyword arguments passed to ``Model.save`` (``using`` is
+                forced to ``"default"``; ``force_insert``/``update_fields`` are
+                dropped on the CoW update path).
+        """
         # Plain insert/update, bypass CoW. Used by sync helpers that have
         # already built a fully-formed new version row.
         if skip_cow:
@@ -89,12 +129,32 @@ class CoWModel(models.Model):
             self._after_cow_save(is_update=old is not None)
 
     def _after_cow_save(self, is_update):
-        """Hook for subclasses (e.g. cross-table sync). Default: no-op."""
+        """Hook for subclasses (e.g. cross-table sync). Default: no-op.
+
+        Called by ``CoWModel.save`` inside the same ``"default"`` transaction,
+        after the new active row has been inserted.
+
+        Args:
+            is_update (bool): True if an existing row was superseded by this
+                save; False if this was a brand-new logical record (or a
+                non-existent pk inserted as v1).
+        """
         pass
 
 
 
 class AutomationTask(models.Model):
+    """Catalog entry for a configurable automation task (``dashboard_automationtask``).
+
+    ``sequence_no`` orders tasks on the dashboard. ``current_status`` uses
+    ``STATUS_CHOICES`` (``Pending``, ``In Progress``, ``Successful``,
+    ``Unsuccessful``) to summarise the task's latest/overall state, whereas
+    individual executions are tracked in ``TaskRun`` with its own status choices.
+    ``upload_required`` / ``download_required`` declare whether the task needs a
+    template file uploaded before running or produces a downloadable output;
+    ``active`` enables/disables the task without deleting it.
+    """
+
     STATUS_CHOICES = [
         ('Pending', 'Pending'),
         ('In Progress', 'In Progress'),
@@ -115,10 +175,22 @@ class AutomationTask(models.Model):
         ordering = ['sequence_no']
 
     def __str__(self):
+        """Return ``"<sequence_no>. <name>"`` for admin and dropdown display."""
         return f"{self.sequence_no}. {self.name}"
 
 
 class TaskRun(models.Model):
+    """One execution attempt of an ``AutomationTask`` (``dashboard_taskrun``).
+
+    Lifecycle ``status`` follows ``RUN_STATUS_CHOICES`` (``Queued`` -> ``Running``
+    -> ``Successful``/``Unsuccessful``). ``triggered_by`` records the requesting
+    user; ``uploaded_template`` and ``output_file`` store input/output workbooks.
+    ``run_key`` correlates DB rows with the in-memory runtime registry and
+    interactive credential prompts, and ``session_key`` links the initiating
+    browser session. ``message`` holds progress or final error/result text;
+    ``started_at`` is set on creation and ``completed_at`` when finished.
+    """
+
     RUN_STATUS_CHOICES = [
         ('Queued', 'Queued'),
         ('Running', 'Running'),
@@ -141,10 +213,18 @@ class TaskRun(models.Model):
         ordering = ['-started_at']
 
     def __str__(self):
+        """Return ``"Run <id> - <task name>"``."""
         return f"Run {self.id} - {self.task.name}"
 
 
 class TaskLog(models.Model):
+    """A single timestamped log line belonging to a ``TaskRun``.
+
+    ``level`` stores the severity label (default ``'INFO'``) and ``message``
+    the log text. Rows are ordered chronologically by ``created_at`` and are
+    deleted automatically if their parent ``TaskRun`` is deleted.
+    """
+
     run = models.ForeignKey(TaskRun, on_delete=models.CASCADE, related_name='logs')
     level = models.CharField(max_length=20, default='INFO')
     message = models.TextField()
@@ -154,9 +234,29 @@ class TaskLog(models.Model):
         ordering = ['created_at']
 
     def __str__(self):
+        """Return ``"<level>: <first 60 chars of message>"``."""
         return f"{self.level}: {self.message[:60]}"
 
 class MasterCRDatabase(CoWModel):
+    """Master CR repository holding all CR attributes with CoW history.
+
+    Table ``master_cr_database``. Inherits CoW tracking fields (``is_active``,
+    ``version``, ``parent_reference``, ``created_at``, ``updated_at``) from
+    ``CoWModel``. A partial unique constraint (``unique_active_master_cr_no``)
+    guarantees at most one active row per ``cr_no`` while historical versions
+    accumulate with ``is_active=False``; ``(cr_no, is_active)`` is indexed.
+
+    Non-obvious field conventions:
+      - ``bpms_cr_yes_no``, ``service_affecting``, ``inter_domain_activity``,
+        ``inter_domain_kpi_required``, ``cli_availability`` and
+        ``niam_ticket_required`` store Yes/No-style flags as short strings.
+      - ``planning_status`` / ``activity_status`` track planning versus execution
+        state; ``activity_executor``, ``auditor_name``, ``technical_validator``
+        and ``kpi_spoc_*`` hold assigned staff names/logins.
+      - ``scheduled_start_date`` / ``scheduled_end_date`` are datetimes, whereas
+        ``execution_date`` is the planned calendar date.
+    """
+
     sno = models.IntegerField(null=True, blank=True)
     ms_project = models.CharField(max_length=100, null=True, blank=True)
     execution_date = models.DateField(null=True, blank=True)
@@ -281,6 +381,26 @@ class MasterCRDatabase(CoWModel):
     #     super().save(*args, **kwargs)
 
     def save(self, *args, skip_cow=False, **kwargs):
+        """Save on ``"default"`` using CoW versioning instead of in-place updates.
+
+        Overrides ``CoWModel.save``: when ``self.pk`` is set (and ``skip_cow``
+        is False), locks and loads the existing row via ``.get()`` inside a
+        ``"default"`` transaction, marks it inactive (updating ``updated_at``),
+        and inserts a new active row with ``version + 1`` and
+        ``parent_reference`` pointing to it. When ``self.pk`` is None, saves
+        directly on ``"default"``.
+
+        Args:
+            *args: Positional arguments forwarded to ``Model.save``.
+            skip_cow (bool): Perform a plain save on ``"default"`` without
+                deactivating or linking a previous version.
+            **kwargs: Keyword arguments forwarded to ``Model.save``
+                (``force_insert`` and ``update_fields`` are stripped on CoW).
+
+        Raises:
+            MasterCRDatabase.DoesNotExist: If ``self.pk`` is not None,
+                ``skip_cow`` is False, and no row with that pk exists.
+        """
         if skip_cow:
             kwargs.setdefault("using", "default")
             super().save(*args, **kwargs)
@@ -290,6 +410,7 @@ class MasterCRDatabase(CoWModel):
             kwargs.pop("force_insert", None)
             kwargs.pop("update_fields", None)
             with transaction.atomic(using="default"):
+                # Lock and read on primary DB so replica lag cannot revert CoW.
                 old_instance = MasterCRDatabase.objects.using("default").select_for_update().get(pk=self.pk)
                 MasterCRDatabase.objects.using("default").filter(pk=self.pk).update(
                     is_active=False, updated_at=timezone.now()
@@ -306,10 +427,22 @@ class MasterCRDatabase(CoWModel):
 
 
     def __str__(self):
+        """Return ``"<cr_no> (v<version>)"``."""
         return f"{self.cr_no} (v{self.version})"
 
 
 class UserManagement(AbstractUser):
+    """Custom user model extending ``AbstractUser`` with role and NIAM details.
+
+    Configured as ``AUTH_USER_MODEL``. Adds a unique ``email``,
+    ``employee_name`` and unique ``employee_signum``, ``role`` (one of
+    ``ROLE_CHOICES``: ``Admin``, ``Validator``, ``Night-SPOC``, ``Executor``;
+    defaults to ``Admin``), NIAM automation credentials (``niam_olm_id`` and
+    ``niam_password``) and ``office_location`` used to pick the employee's
+    holiday calendar. Role-based access control is enforced via
+    ``dashboard.access`` rather than Django permissions alone.
+    """
+
     ROLE_ADMIN = "Admin"
     ROLE_VALIDATOR = "Validator"
     ROLE_NIGHT_SPOC = "Night-SPOC"
@@ -337,6 +470,7 @@ class UserManagement(AbstractUser):
     )
 
     def __str__(self):
+        """Return ``"<username> (<role>)"``."""
         return f"{self.username} ({self.role})"
 
 # class CRWiseStatus(models.Model):
@@ -364,6 +498,20 @@ class UserManagement(AbstractUser):
 
 
 class CRWiseStatus(models.Model):
+    """Per-CR hygiene and pre-execution checklist state with CoW versioning.
+
+    Table ``cr_wise_status``. Unlike ``MasterCRDatabase``/``SelectedDateTable``,
+    this model subclasses ``models.Model`` directly and declares its own CoW
+    columns (``is_active``, ``version``, ``parent_reference``). The partial
+    unique constraint ``unique_active_cr_wise_status_no`` ensures only one
+    active row per ``cr_no`` while keeping prior versions for audit.
+
+    The status-flag columns ``CR_Hygiene_Checks``, ``Install_Test_Plan_Downloads``,
+    ``MOP_Attachment`` and ``CR_Approvals`` hold per-stage status strings written
+    by their respective automation tasks (and read on the CR Wise Status page).
+    ``cr_no`` is intentionally NOT globally unique at the column level.
+    """
+
     sno = models.IntegerField(null=True, blank=True)
     execution_date = models.DateField(null=True, blank=True)
     maintenance_window = models.CharField(max_length=50, null=True, blank=True)
@@ -420,6 +568,25 @@ class CRWiseStatus(models.Model):
 
 
     def save(self, *args, skip_cow=False, **kwargs):
+        """Persist a new CoW version on ``"default"`` and link prior history.
+
+        Args:
+            *args: Positional arguments passed to ``Model.save``.
+            skip_cow (bool): If True, do a plain save on ``"default"`` without
+                deactivating existing rows or bumping ``version``.
+            **kwargs: Keyword arguments passed to ``Model.save`` (``using`` is
+                forced to ``"default"``; ``force_insert`` and ``update_fields``
+                are removed when superseding an existing row).
+
+        Details:
+            All operations run in one ``transaction.atomic(using="default")``
+            block. A non-None ``self.pk`` is looked up with ``select_for_update``
+            via ``.filter().first()``; if found, that row is marked
+            ``is_active=False`` and a new active row with ``version + 1`` (and
+            ``parent_reference`` set to it) is inserted. Missing/non-set pks
+            insert a fresh active v1 row. Unlike ``MasterCRDatabase.save``, a
+            stale pk does not raise ``DoesNotExist``.
+        """
         # CoW Save Override: deactivate the current active row and insert a new
         # version. Wrapped in a single transaction with a row lock so concurrent
         # task runs (multi-user) cannot flip the flag twice or create drift.
@@ -441,6 +608,7 @@ class CRWiseStatus(models.Model):
             if old_instance is not None:
                 kwargs.pop("force_insert", None)
                 kwargs.pop("update_fields", None)
+                # Deactivate via .update() on primary so the flip never lags a read.
                 CRWiseStatus.objects.using('default').filter(pk=self.pk).update(is_active=False)
                 self.parent_reference_id = old_instance.pk
                 self.version = (old_instance.version or 0) + 1
@@ -456,16 +624,39 @@ class CRWiseStatus(models.Model):
             super().save(*args, **kwargs)
     
     def __str__(self):
+        """Return ``"<cr_no> (v<version>)"``."""
         return f"{self.cr_no} (v{self.version})"
 
 
 class FlagTable(models.Model):
+    """Lightweight coordination flag row (``dashboard_flagtable``).
+
+    Maps an external/source identifier (``source_id``, unique) to a Boolean
+    ``status`` flag and a monotonically bumped ``version`` counter used by
+    callers as a simple optimistic-locking token (clients compare versions to
+    detect concurrent changes). Does not use Copy-on-Write.
+    """
+
     source_id = models.CharField(max_length=50, unique=True)
     status = models.BooleanField(default=False)
     version = models.IntegerField(default=0) # Optimistic locking helper
 
 
 class SelectedDateTable(CoWModel):
+    """Selected/planned CR rows for specific execution dates, with CoW history.
+
+    Table ``selected_date_table``. Shares the CR column layout with
+    ``MasterCRDatabase`` and inherits ``is_active``, ``version``,
+    ``parent_reference``, ``created_at`` and ``updated_at`` from ``CoWModel``.
+    ``unique_active_selected_table_cr_no`` restricts each ``cr_no`` to one
+    active row while preserving prior selections as inactive versions.
+
+    Saving an active change also mirrors the CR fields into
+    ``MasterCRDatabase`` (as a new CoW version there) inside the same
+    ``"default"`` transaction so the planned selection and master repository
+    stay consistent.
+    """
+
     sno = models.IntegerField(null=True, blank=True)
     ms_project = models.CharField(max_length=100, null=True, blank=True)
     execution_date = models.DateField(null=True, blank=True)
@@ -530,9 +721,22 @@ class SelectedDateTable(CoWModel):
         indexes = [models.Index(fields=["cr_no", "is_active"])]
 
     def __str__(self):
+        """Return the CR number (``cr_no``)."""
         return self.cr_no
 
     def _after_cow_save(self, is_update):
+        """Mirror this row into ``MasterCRDatabase`` after a ``CoWModel.save``.
+
+        Invoked by ``CoWModel.save`` inside its transaction. Because
+        ``SelectedDateTable.save`` clears ``self.pk`` before calling
+        ``super().save()`` (which runs ``CoWModel.save`` without ``skip_cow``),
+        ``CoWModel`` invokes this hook with ``is_update=False``, and then
+        ``SelectedDateTable.save`` also calls ``_sync_to_master_cr_database``
+        directly. Both paths delegate to the same idempotent-per-row sync helper.
+
+        Args:
+            is_update (bool): Forwarded to ``_sync_to_master_cr_database``.
+        """
         self._sync_to_master_cr_database(is_update)
 
     # def save(self, *args, **kwargs):
@@ -615,10 +819,29 @@ class SelectedDateTable(CoWModel):
 
 
     def save(self, *args, skip_cow=False, **kwargs):
+        """Save a CoW version on ``"default"`` and sync ``MasterCRDatabase``.
+
+        Runs the version flip and master sync in one
+        ``transaction.atomic(using="default")`` transaction so a failure in
+        either table rolls back both (preventing 0 or 2 active rows per CR or
+        master/selection drift). Locks the prior row with ``select_for_update``;
+        a non-existent pk is treated as a new active v1 row rather than raising.
+
+        Args:
+            *args: Positional arguments passed to the parent save.
+            skip_cow (bool): If True, delegate straight to ``CoWModel.save``
+                with ``skip_cow=True`` (plain save on ``"default"``, no master
+                sync from this method).
+            **kwargs: Keyword arguments passed to the parent save.
+
+        Raises:
+            ValueError: If ``cr_no`` is empty when master sync runs.
+        """
         if skip_cow:
             super().save(*args, **kwargs)
             return
 
+        # Single primary-DB transaction keeps selection and master CoW atomic.
         with transaction.atomic(using="default"):
             old_instance = None
             if self.pk is not None:
@@ -758,6 +981,31 @@ class SelectedDateTable(CoWModel):
 
 
     def _sync_to_master_cr_database(self, is_update):
+        """Upsert this CR's fields into ``MasterCRDatabase`` as a new CoW version.
+
+        Must be called inside an open ``"default"`` transaction (as done by
+        ``SelectedDateTable.save``); deliberately opens no inner atomic block so
+        there is no independent savepoint that could commit master changes while
+        rolling back the selection. Locks active master rows for ``cr_no`` with
+        ``select_for_update().using('default')`` to serialise concurrent writers.
+
+        Behaviour:
+          - Empty ``cr_no``: raises ``ValueError`` before touching the DB.
+          - No active master row: inserts a fresh active ``MasterCRDatabase``
+            v1 row with ``skip_cow=True``.
+          - Existing active row(s): picks the highest ``version`` as parent,
+            logs a warning if drift left >1 active rows, deactivates ALL active
+            rows for that ``cr_no`` on ``"default"``, and inserts one new active
+            row (``version = old.version + 1``, ``parent_reference_id = old.pk``)
+            via ``skip_cow=True``.
+
+        Args:
+            is_update (bool): Accepted for hook symmetry with ``_after_cow_save``;
+                the sync logic keys off existing active master rows, not this flag.
+
+        Raises:
+            ValueError: If ``self.cr_no`` is empty or falsy.
+        """
         if not self.cr_no:
             raise ValueError("cr_no is required to sync to MasterCRDatabase")
 
@@ -814,6 +1062,7 @@ class SelectedDateTable(CoWModel):
             cr_no=self.cr_no, is_active=True
         ).update(is_active=False, updated_at=timezone.now())
 
+        # skip_cow=True: plain insert; active rows above were just deactivated.
         MasterCRDatabase(
             is_active=True,
             version=old.version + 1,
@@ -866,10 +1115,17 @@ class NIAMTicketGenerationTable(models.Model):
         db_table = "niam_ticket_generation_table"
 
     def __str__(self):
+        """Return the CR/SR number (``sr_or_change_number``), or ``""`` if unset."""
         return self.sr_or_change_number or ""
 
 
 class NiamDomainsTable(models.Model):
+    """Lookup list of NIAM domain names (``niam_domains_table``).
+
+    Reference options for NIAM request dropdowns; seeded from
+    ``dashboard.niam_seed`` and editable via admin/database maintenance.
+    """
+
     sno = models.IntegerField(("SNO"), blank=True, null=True)
     domain = models.CharField(("Domain"), max_length=50, blank=True, null=True)
 
@@ -877,10 +1133,18 @@ class NiamDomainsTable(models.Model):
         db_table = "niam_domains_table"
 
     def __str__(self):
+        """Return the domain name."""
         return self.domain
 
 
 class NIAMCircleTable(models.Model):
+    """Lookup mapping from planning circles to NIAM circle identifiers.
+
+    Table ``niam_circle_table``. ``circle`` is the source/planning circle label,
+    while ``niam_circles`` (returned by ``__str__``) and ``circle_name`` hold the
+    NIAM-specific circle code and display name used on NIAM forms.
+    """
+
     sno = models.IntegerField(("SNO"), blank=True, null=True)
     circle = models.CharField(("Circle"), max_length=50, blank=True, null=True)
     niam_circles = models.CharField(("NIAM Circles"), max_length=50, blank=True, null=True)
@@ -890,10 +1154,13 @@ class NIAMCircleTable(models.Model):
         db_table = "niam_circle_table"
 
     def __str__(self):
+        """Return the NIAM circle identifier (``niam_circles``)."""
         return self.niam_circles
 
 
 class NIAMProjectNameTable(models.Model):
+    """Lookup list of valid NIAM project names (``niam_project_name_table``)."""
+
     sno = models.IntegerField(("SNO"), blank=True, null=True)
     project_name = models.CharField(("Project Name"), max_length=50, blank=True, null=True)
 
@@ -901,10 +1168,13 @@ class NIAMProjectNameTable(models.Model):
         db_table = "niam_project_name_table"
 
     def __str__(self):
+        """Return the project name."""
         return self.project_name
 
 
 class NIAMRequestForTable(models.Model):
+    """Lookup list of NIAM ``Request For`` categories (``niam_request_for_table``)."""
+
     sno = models.IntegerField(("SNO"), blank=True, null=True)
     request_for = models.CharField(("Request For"), max_length=50, blank=True, null=True)
 
@@ -912,10 +1182,13 @@ class NIAMRequestForTable(models.Model):
         db_table = "niam_request_for_table"
 
     def __str__(self):
+        """Return the request-for label."""
         return self.request_for
 
 
 class NIAMAccessTypeTable(models.Model):
+    """Lookup list of NIAM access types (``niam_access_type_table``)."""
+
     sno = models.IntegerField(("SNO"), blank=True, null=True)
     access_type = models.CharField(("Access Type"), max_length=50, blank=True, null=True)
 
@@ -923,10 +1196,13 @@ class NIAMAccessTypeTable(models.Model):
         db_table = "niam_access_type_table"
 
     def __str__(self):
+        """Return the access type label."""
         return self.access_type
 
 
 class NIAMActivityNameTable(models.Model):
+    """Lookup list of NIAM activity names (``niam_activity_name_table``)."""
+
     sno = models.IntegerField(("SNO"), blank=True, null=True)
     activity_name = models.CharField(("Activity Name"), max_length=255, blank=True, null=True)
 
@@ -934,6 +1210,7 @@ class NIAMActivityNameTable(models.Model):
         db_table = "niam_activity_name_table"
 
     def __str__(self):
+        """Return the activity name."""
         return self.activity_name
 
 
@@ -969,9 +1246,15 @@ class RegionLock(models.Model):
         db_table = "region_locks"
 
     def is_expired(self):
+        """Check whether the soft lock's TTL has elapsed.
+
+        Returns:
+            bool: True if ``expires_at`` is less than or equal to current time.
+        """
         return self.expires_at <= timezone.now()
 
     def __str__(self):
+        """Return ``"<region> locked by <username>"`` (``unknown`` if no user)."""
         owner = self.locked_by.username if self.locked_by_id else "unknown"
         return f"{self.region} locked by {owner}"
 
@@ -1002,6 +1285,7 @@ class UserDeviceSession(models.Model):
         db_table = "user_device_sessions"
 
     def __str__(self):
+        """Return ``"<user_id>:<device_label or fingerprint prefix>"``."""
         return f"{self.user_id}:{self.device_label or self.fingerprint[:12]}"
 
 
@@ -1057,6 +1341,7 @@ class TeamAvailability(models.Model):
         ]
 
     def __str__(self):
+        """Return ``"<user_id> <date>: <status>"``."""
         return f"{self.user_id} {self.date}: {self.status}"
 
 
@@ -1064,7 +1349,8 @@ class MailRecipient(models.Model):
     """To/Cc recipient directory per domain, circle and NOC.
 
     Maintained by Admin/Validator on the Mail ID Database page and used to
-    prefill mail drafts.
+    prefill mail drafts. Unique per ``(domain, circle, noc)`` tuple, with an
+    empty ``noc`` string representing a scope not tied to a specific NOC.
     """
 
     domain = models.CharField(max_length=100)
@@ -1097,6 +1383,7 @@ class MailRecipient(models.Model):
         ]
 
     def __str__(self):
+        """Return ``"<domain>/<circle>/<noc or '-'>"``."""
         return f"{self.domain}/{self.circle}/{self.noc or '-'}"
 
 
@@ -1108,6 +1395,19 @@ class MailJob(models.Model):
     ``127.0.0.1:8765`` helper fallback) and reports the result back to the
     ``api/mail/jobs/<pk>/result/`` endpoint. Jobs are queued (pending) and
     dispatched by the client page one at a time.
+
+    Non-obvious fields and choices:
+      - ``action``: ``create`` (save draft), ``send`` (compose and send), or
+        ``reply`` (reply to an existing message in Outlook).
+      - ``status`` lifecycle: ``pending`` -> ``processing`` -> ``done``/``failed``
+        (``retry_count``, ``error`` and ``detail`` track failures/transport info).
+      - Reply targeting: ``reply_target`` chooses the currently selected/open
+        Outlook mail (``current``) versus searching the mailbox (``search``).
+        For ``search``, ``reply_match`` selects Message-ID lookup
+        (``in_reply_to``) versus subject search (``subject_match`` comparison
+        after stripping RE:/FW: prefixes, restricted to ``reply_within_days``).
+      - ``reply_mode`` (``reply``/``reply_all``) and ``recipient_mode``
+        (``keep``/``replace``/``add``) control how original recipients are treated.
     """
 
     CHANNEL_CLIENT = "client"
@@ -1245,10 +1545,30 @@ class MailJob(models.Model):
         ]
 
     def __str__(self):
+        """Return ``"#<pk> [<channel>/<action>] <subject>"``."""
         return f"#{self.pk} [{self.channel}/{self.action}] {self.subject or '(no subject)'}"
 
     def payload(self, request=None) -> dict:
-        """The JSON handed to the Outlook COM bridge."""
+        """Build the JSON-serialisable payload handed to the Outlook COM bridge.
+
+        Includes all compose/reply fields plus serialised lists of related
+        ``attachments`` and ``inline_images`` (each with ``url`` pointing to
+        this app's download endpoints). Related managers are queried lazily,
+        so callers fetching many jobs should prefetch ``attachments`` and
+        ``inline_images`` to avoid N+1 queries.
+
+        Args:
+            request (HttpRequest | None): Optional current request used to build
+                absolute download URLs via ``request.build_absolute_uri``.
+                When None (e.g. CLI/background contexts), each URL is None.
+
+        Returns:
+            dict: Bridge payload with keys ``job_id``, ``action``, ``to``,
+                ``cc``, ``bcc``, ``subject``, ``body``, ``html``,
+                ``inline_images``, ``in_reply_to``, ``reply_match``,
+                ``subject_match``, ``reply_within_days``, ``reply_mode``,
+                ``recipient_mode``, ``reply_target`` and ``attachments``.
+        """
         attachments = []
         for att in self.attachments.all():
             url = None
@@ -1300,16 +1620,28 @@ class MailJob(models.Model):
 
 
 class MailAttachment(models.Model):
+    """File attachment belonging to a ``MailJob`` (``dashboard_mailattachment``).
+
+    Stored under ``mail/attachments/<YYYY>/<MM>/<DD>/``; ``original_name``
+    preserves the filename shown to recipients. Deleted along with its job.
+    """
+
     job = models.ForeignKey(MailJob, related_name="attachments", on_delete=models.CASCADE)
     file = models.FileField(upload_to="mail/attachments/%Y/%m/%d/")
     original_name = models.CharField(max_length=255)
 
     def __str__(self):
+        """Return the original attachment filename."""
         return self.original_name
 
 
 class MailInlineImage(models.Model):
-    """An image referenced as cid:<content_id> inside an HTML body."""
+    """An image referenced as cid:<content_id> inside an HTML body.
+
+    ``content_id`` matches the ``cid:`` reference in ``MailJob.body`` so the
+    Outlook bridge can attach and embed the file inline rather than as a
+    separate attachment. ``content_type`` stores its MIME type if known.
+    """
 
     job = models.ForeignKey(MailJob, related_name="inline_images", on_delete=models.CASCADE)
     file = models.FileField(upload_to="mail/inline_images/%Y/%m/%d/")
@@ -1318,14 +1650,17 @@ class MailInlineImage(models.Model):
     content_type = models.CharField(max_length=100, blank=True, default="")
 
     def __str__(self):
+        """Return ``"<original_name> (<content_id>)"``."""
         return f"{self.original_name} ({self.content_id})"
 
 
 class HolidayCalendar(models.Model):
     """One public holiday for an Ericsson office on a given date.
 
-    Imported from the Ericsson holiday calendar (Excel/CSV) and rendered in
-    the Team Management calendar. Weekends are derived, not stored.
+    Imported from Ericsson holiday calendar files (Excel/CSV/PDF via
+    ``dashboard.utils.holiday_import``) and rendered in the Team Management
+    calendar. Weekends are derived from the date, not stored here. Unique per
+    ``(date, office_location)``; ``source`` records the originating file/name.
     """
 
     date = models.DateField(db_index=True)
@@ -1347,5 +1682,6 @@ class HolidayCalendar(models.Model):
         ]
 
     def __str__(self):
+        """Return ``"<date> <name> (<office_location>)"``."""
         return f"{self.date} {self.name} ({self.office_location})"
         

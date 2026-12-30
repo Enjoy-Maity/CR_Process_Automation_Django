@@ -337,6 +337,17 @@ these into the JSON shape above. Some NIAM endpoints instead return ad-hoc
 
 ### 5.1 Start-to-finish task flow
 
+```mermaid
+flowchart TD
+    A["start_task: validate id, date, regions + region locks"] --> B["RUN_REGISTRY.begin() + TaskRun record"]
+    B --> C["Publish Running marker per region"]
+    C --> D["Daemon thread: run_task on a fresh module copy"]
+    D --> E["Update runtime status, logs, counts, download metadata"]
+    E --> F["Tasks 2-5 write region files; 1/9 publish to region folders"]
+    F --> G["Final status markers + close TaskRun"]
+    G --> H["Clear auth flags, drop the temporary module"]
+```
+
 1. `start_task()` validates task id, date and regions, enforces region locks,
    pre-imports the mapped module and checks for `run_task`.
 2. `RUN_REGISTRY.begin()` creates a fresh per-user runtime; `TaskRun` records

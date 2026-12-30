@@ -108,6 +108,7 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'dashboard.middleware.LogContextMiddleware',
     'dashboard.middleware.SingleDeviceSessionMiddleware',
     'dashboard.middleware.SessionIdleTimeoutMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
@@ -291,12 +292,13 @@ LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
     'formatters': {
+        # Project-wide line format:
+        # [30-Dec-2026, 11:27:00 AM] - [user] - [Role] - [Task] - [INFO]:- message
+        'bridge': {
+            '()': 'dashboard.utils.log_format.BridgeFormatter',
+        },
         'verbose': {
             'format': '{levelname} {asctime} {module} {process:d} {thread:d} {message}',
-            'style': '{',
-        },
-        'simple': {
-            'format': '{asctime} {message}',
             'style': '{',
         },
     },
@@ -305,18 +307,26 @@ LOGGING = {
             'level': 'ERROR',
             'class': 'logging.FileHandler',
             'filename': LOGS_DIR / 'errors.log',
-            'formatter': 'verbose',
+            'formatter': 'bridge',
         },
         'console': {
             'level': 'ERROR',
             'class': 'logging.StreamHandler',
-            'formatter': 'verbose',
+            'formatter': 'bridge',
         },
         'notice_file': {
             'level': 'INFO',
             'class': 'logging.FileHandler',
             'filename': LOGS_DIR / 'notice_timing.log',
-            'formatter': 'simple',
+            'formatter': 'bridge',
+        },
+        'app_file': {
+            'level': 'INFO',
+            'class': 'logging.handlers.RotatingFileHandler',
+            'filename': LOGS_DIR / 'app.log',
+            'maxBytes': 5 * 1024 * 1024,
+            'backupCount': 3,
+            'formatter': 'bridge',
         },
     },
     'root': {
@@ -325,8 +335,8 @@ LOGGING = {
     },
     'loggers': {
         'dashboard': {
-            'handlers': ['file', 'console'],
-            'level': 'ERROR',
+            'handlers': ['file', 'console', 'app_file'],
+            'level': 'INFO',
             'propagate': False,
         },
         'dashboard.notice': {

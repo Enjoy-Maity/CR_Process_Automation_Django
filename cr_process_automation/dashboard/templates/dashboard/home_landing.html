@@ -24,6 +24,7 @@
             </div>
             <div class="home-hub-grid">
                 {% for module in section.entries %}
+                {% if not module.home_hidden %}
                 <a class="home-hub-card" href="{% url module.url_name %}">
                     <span class="home-hub-icon" aria-hidden="true">
                         {% include 'dashboard/_module_icon.html' with icon=module.icon %}
@@ -33,6 +34,7 @@
                         <span class="home-hub-desc">{{ module.description }}</span>
                     </span>
                 </a>
+                {% endif %}
                 {% endfor %}
             </div>
         </section>

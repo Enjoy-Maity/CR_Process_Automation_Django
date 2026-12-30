@@ -16,7 +16,26 @@ is **not** imported by the Django server.
 | `CLIENT_GUIDE.md` | Plain-language setup guide for non-technical users (shipped in the client download). |
 | `extension/` | Chrome/Edge MV3 extension (`manifest.json`, `background.js`, `content_bridge.js`, `icons/`). Name/description updated for CR Process Automation; pinned `key` unchanged. |
 | `native_host/` | `native_host.py` (all Outlook COM logic), `install.ps1` / `uninstall.ps1` (plus double-clickable `Install-OutlookBridge.cmd` / `Uninstall-OutlookBridge.cmd`), host manifest template `com.example.outlook_draft_helper.json`, and a portable `run_host.bat`. |
-| `local_helper/` | `helper.py`: loopback HTTP service on `127.0.0.1:8765` reusing `../native_host/native_host.py`. |
+| `local_helper/` | `helper.py`: loopback HTTP service on `127.0.0.1:8765` reusing `../native_host/native_host.py`. Only loopback/private-network page origins are trusted unless `OUTLOOK_HELPER_ALLOWED_ORIGINS` is set. |
+| `installer/` | `outlook_bridge_installer.py` (tkinter GUI plus `--silent` CLI) and `installer_core.py`: detects Chrome-based browsers, copies the payload to `%LOCALAPPDATA%\CRProcessAutomation\OutlookBridge`, registers the native host for each selected browser (Chrome, Edge, Brave, Vivaldi, Opera, Chromium), and keeps the helper running at sign-in. |
+
+## Quick install (client PC)
+
+```powershell
+# GUI: pick browsers, install, open the extension pages
+python outlook_bridge\installer\outlook_bridge_installer.py
+
+# Unattended (IT / packaging)
+python outlook_bridge\installer\outlook_bridge_installer.py --silent
+python outlook_bridge\installer\outlook_bridge_installer.py --silent --uninstall
+```
+
+The installer writes a per-user startup entry
+(`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`,
+value `CRProcessAutomationOutlookHelper`) that launches the helper with
+`pythonw.exe` (no console window), starts it immediately, and prints the
+helper's `/health` response. Loading the unpacked extension is still done in
+each browser (`chrome://extensions` -> Developer mode -> Load unpacked).
 
 ## Architecture and routing rules
 
@@ -39,6 +58,19 @@ Django page (in the user's browser on the client PC)
                  └─ local_helper/helper.py (GET /health for probing)
                         └─ native_host.handle(payload)
                                └─ Outlook COM (Outlook.exe)
+```
+
+```mermaid
+flowchart TD
+    Page["Django page in the user's browser"] --> Ext{"Extension bridge available?"}
+    Ext -- yes --> Content["content_bridge.js"]
+    Content --> Bg["background.js service worker"]
+    Bg --> Host["Native host com.example.outlook_draft_helper"]
+    Host --> Com["Outlook COM (Outlook.exe)"]
+    Ext -- "no: bridgeUnavailable" --> Helper["Local helper 127.0.0.1:8765"]
+    Helper --> Com
+    Com --> Result["Draft / send / reply result"]
+    Result --> Page
 ```
 
 **Never retry through the helper when a job returns `ok: false`.** Both routes run

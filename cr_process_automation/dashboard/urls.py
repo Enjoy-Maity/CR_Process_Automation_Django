@@ -1,4 +1,4 @@
-from django.urls import path
+from django.urls import include, path
 from . import views
 from dashboard.Region_CRs import views as Region_views
 from dashboard.CR_Wise_Status import views as CR_Wise_Status_views
@@ -8,9 +8,13 @@ from dashboard.Night_Execution import views as NightExecution_views
 from dashboard.Team import views as Team_views
 from dashboard.Mail import views as Mail_views
 from dashboard.Mail import bridge as Mail_bridge
+from dashboard.features.admin import urls as admin_feature_urls
+from dashboard.features.validator import urls as validator_feature_urls
 
 
 urlpatterns = [
+    path("", include(admin_feature_urls)),
+    path("", include(validator_feature_urls)),
     path("", views.login_view, name="login"),
     path("login/", views.login_view, name="login"),
     path("health", views.health_check, name="health"),

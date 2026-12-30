@@ -1,3 +1,48 @@
+"""Install/Test Plan Downloads automation (task 3, ``Install/Test Plan Downloads``).
+
+Downloads Install Plan, Backout Plan and Test Plan attachments from ITSM (BMC
+Remedy) for planned CRs of the selected night that have not yet succeeded in
+``CRWiseStatus.Install_Test_Plan_Downloads``, organised under each CR's own
+region folder. ``zip_maker`` is a standalone archiving helper and is never
+called by ``run_task``: ``run_task`` produces a directory tree and the
+dashboard Download endpoint builds the consolidated zip on demand.
+
+Inputs:
+    ``selected_date`` (night date; CR execution date queried as
+    ``selected_date + 1 day``), ``regions`` (selected region keys), active
+    ``SelectedDateTable`` rows (rebuilt from ``MasterCRDatabase`` when absent
+    for that execution date), ``CRWiseStatus`` rows, and ``Planning Status``
+    equal to ``"planned"``. ITSM login uses ``pcm.session_maker`` (password/OTP
+    entered through ``runtime`` events) and writes a per-run storage-state file
+    from ``pcm.get_itsm_session_file_path(runtime)`` (falling back to
+    ``ITSM_SESSION_FILE`` inside workers only when no session path is passed;
+    ``run_download_tasks`` always passes the per-run path).
+
+Outputs (files written):
+    Plan attachments downloaded beneath ``PLAN_FILES_DOWNLOAD_FOLDER``
+    (``HOST_DOWNLOAD_FOLDER/<dd-Mon-yy>/Plan_Files_Download/<region>/``) into
+    ``<CR No>_<Circle>/Install Plans``, ``Backout Plans`` and ``Test Plans``
+    subfolders (subfolders are created inside the ``pcm`` downloader helpers).
+    Every key in ``selected_region_names(regions)`` gets its folder created up
+    front. No zip or Excel report is written by ``run_task``. The ITSM session
+    JSON is written on login and deleted on ``session_breaker`` teardown.
+
+Side effects:
+    Updates ``CRWiseStatus.Install_Test_Plan_Downloads`` to ``"Success"`` (for
+    every CR processed without a per-CR exception, even when plans are
+    ``"Not Available"``) or ``"Failed"`` on the ``default`` database. When
+    ``SelectedDateTable`` has no active rows for the execution date, deletes
+    ALL rows of ``SelectedDateTable`` and bulk-inserts active
+    ``MasterCRDatabase`` rows. Launches up to 5 headed Chromium threads against
+    ITSM (auto-accepting JS dialogs, acknowledging modal iframes via
+    ``pcm.call_with_modal_ack``), logs out of ITSM and deletes the session
+    storage file via ``pcm.session_breaker`` (when worker futures succeed).
+    Enqueues per-CR availability lists on module-level ``queue_`` (never drained
+    in this flow), collects worker logs on ``glogs`` and mutates ``runtime``
+    and ``GLOBAL_LOGS``. Module globals are private per run because the task
+    runner loads a fresh module copy.
+"""
+
 import os
 import shutil
 import traceback
@@ -38,6 +83,24 @@ def cr_wise_status_modifier_update_func(
     cr: str,
     status: str = "Success"
 ):
+    """Update ``CRWiseStatus.Install_Test_Plan_Downloads`` for one active CR.
+
+    Locks the active ``CRWiseStatus`` row (``cr_no=cr, is_active=True``) with
+    ``select_for_update`` inside a ``default`` database transaction, sets
+    ``Install_Test_Plan_Downloads`` to ``status`` and saves. Replica sync hook is
+    commented out. Designed to be run in a short-lived joined ``Thread``.
+
+    Args:
+        cr: CR number matching ``CRWiseStatus.cr_no``.
+        status: New status string (default ``"Success"``; callers pass ``"Failed"``).
+
+    Returns:
+        None.
+
+    Raises:
+        CRWiseStatus.DoesNotExist: If no active row exists for ``cr`` (when run in a
+            worker ``Thread`` this is not propagated to the joining thread).
+    """
     with transaction.atomic(using='default'):
         cr_wise_status = CRWiseStatus.objects.using('default').select_for_update().get(cr_no=cr, is_active=True)
         cr_wise_status.Install_Test_Plan_Downloads = status
@@ -57,6 +120,32 @@ def cr_wise_status_modifier_update_func(
 
 
 def zip_maker(folder: str, logs: list, file_name: str):
+    """Create a zip archive of ``folder`` at ``file_name``, replacing any old zip.
+
+    If ``file_name`` already exists, makes it writable (``os.chmod`` ``0o777``)
+    and deletes it (``os.remove`` with ``Path.unlink(missing_ok=True)`` fallback).
+    First tries ``shutil.make_archive``; on any exception falls back to writing a
+    ``ZipFile`` with ``ZIP_DEFLATED`` that walks ``folder`` and writes explicit
+    directory entries (preserving empty folders) plus files, all with paths
+    relative to ``os.path.dirname(folder)`` (so entries sit under the top-level
+    folder name). Logs start and success messages.
+
+    Standalone helper: not invoked by ``run_task`` or ``plan_files_downloader``
+    (the dashboard's Download endpoint archives task 3 region folders itself).
+
+    Args:
+        folder: Directory tree to archive.
+        logs: Log list appended in place.
+        file_name: Destination zip path (``shutil`` variant strips ``.zip`` via
+            ``str.replace('.zip', '')`` when deriving the archive base name).
+
+    Returns:
+        list: The same ``logs`` list.
+
+    Raises:
+        Exception: Errors deleting an existing zip or any failure of the fallback
+            ``ZipFile`` walk propagate (the inner ``except`` re-raises immediately).
+    """
     logs.append(f"Zipping {os.path.basename(folder)}")
 
     if os.path.exists(file_name):
@@ -69,6 +158,7 @@ def zip_maker(folder: str, logs: list, file_name: str):
         shutil.make_archive(file_name.replace('.zip', ''), 'zip', folder)
         logs.append(f"{os.path.basename(folder)} zipped to {os.path.basename(file_name)}")
     except:
+        # Fallback walk writes explicit directory entries so empty folders survive zipping.
         exception_raised = False
         try:
             with ZipFile(file_name, 'w', ZIP_DEFLATED) as zipf:
@@ -94,6 +184,7 @@ def zip_maker(folder: str, logs: list, file_name: str):
             exception_raised = True
             raise
         
+        # Unreachable on fallback failure: the inner except block re-raises first.
         if exception_raised:
             logs.append(f"Failed to zip {os.path.basename(folder)} to {os.path.basename(file_name)}")
             
@@ -108,6 +199,53 @@ def page_tasks(
     date_: datetime,
     session_file: Optional[str] = None,
 ):
+    """Worker: download Install, Backout and Test plans for one batch of CRs.
+
+    Opens a headed Chromium browser (``headless=False``) via Playwright sync API
+    with executable ``pcm.get_browser()`` and a context using ``storage_state``
+    from ``session_file`` or ``ITSM_SESSION_FILE``. Opens an ITSM page with
+    ``pcm.new_page_opener`` and auto-accepts all browser dialogs. For each CR in
+    ``cr_batch``:
+
+    * Creates ``cr_folder`` from ``PLAN_FILES_DOWNLOAD_FOLDER`` using
+      ``task_date_label(3, date_)`` (``%d-%b-%y``) and ``cr_to_region_dict[cr]``
+      (default ``"all"``), so each CR's downloads land under its own region.
+    * Searches via ``pcm.search_for_cr`` and polls the work-detail table header
+      locator until its text is not ``"Table has Not been Loaded"`` (locator
+      exceptions ``continue`` immediately with no sleep), waits for DOM/load and
+      fixed 1s delays, and reads the table with ``pcm.work_detail_table_reader``.
+    * Coerces ``Files`` with ``pd.to_numeric(..., errors="coerce").fillna(0).astype(int)``
+      and fills remaining NA cells with ``"TempNA"``. Checks the first row matching
+      exact ``Type`` values ``"Install Plan"``, ``"Backout Plan"`` and ``"Test Plan"``
+      for ``Files > 0``.
+    * When present, downloads via ``pcm.install_plan_downloader`` (with
+      ``need_install_plan=True``), ``pcm.backout_plan_downloader`` and
+      ``pcm.test_plan_downloader`` wrapped in ``pcm.call_with_modal_ack(...,
+      max_retries=2)``, threading ``token_for_locking`` through all three calls.
+      Missing plan types keep ``["Not Available", "Not Available"]``.
+    * Puts ``(cr, install_list, backout_list, test_list)`` on module-level
+      ``queue_`` and runs ``cr_wise_status_modifier_update_func(cr, "Success")``
+      in a joined thread (status marks processing completion, not plan presence).
+      Any per-CR exception instead runs the updater with ``"Failed"`` and continues.
+
+    Outer batch exceptions after page setup hit ``logs.append(a, b)`` which itself
+    raises ``TypeError`` (two positional arguments to list.append) before the
+    bare ``raise``; ``future.result()`` in the caller therefore surfaces
+    ``TypeError`` (or setup exceptions). ``finally`` pushes serializable ``logs``
+    to ``glogs``, closes page and context, stops Playwright and sets ``stop_event``.
+
+    Args:
+        batch_number: Batch index used for log labels (note ``batch_dict`` keys in
+            the caller are zero-based ``batch_0``, etc.).
+        cr_batch: CR numbers in this worker's batch.
+        cr_to_circle_dict: CR -> circle mapping (indexed directly for downloads).
+        cr_to_region_dict: CR -> region mapping for download folder placement.
+        date_: Night date used for the folder date label and downloader arguments.
+        session_file: Per-run ITSM storage-state JSON path.
+
+    Returns:
+        None: Results go to ``queue_``, ``glogs`` and ``CRWiseStatus``.
+    """
     global glogs
     stop_event = Event()
     with sync_playwright() as thread_playwright_instance:
@@ -148,6 +286,7 @@ def page_tasks(
 
                         wait_var = True
                         # Waiting for the table to load
+                        # Poll until the work-detail table loads; locator errors retry immediately.
                         while wait_var:
                             try:
                                 if (
@@ -173,6 +312,7 @@ def page_tasks(
                         _, cr_work_table = pcm.work_detail_table_reader(page, cr)
                             
                         # cr_work_table["Files"] = cr_work_table["Files"].apply(lambda x: int(x) if pd.notna(x) else 0)
+                        # Coerce non-numeric attachment counts to 0 so `Files > 0` comparisons are safe.
                         cr_work_table["Files"] = pd.to_numeric(cr_work_table["Files"], errors="coerce").fillna(0).astype(int)
                         cr_work_table = cr_work_table.where(pd.notna(cr_work_table), "TempNA")
                         
@@ -188,6 +328,7 @@ def page_tasks(
                             install_plan_found = True if install_plan_df.iloc[0]['Files'] > 0 else False
 
                         if install_plan_found:
+                            # Modal-aware wrapper threads token_for_locking through to later downloaders.
                             install_plan_attached_to_cr, token_for_locking, logs = (
                                 pcm.call_with_modal_ack(
                                     pcm.install_plan_downloader,
@@ -256,6 +397,7 @@ def page_tasks(
                             )
                         
                         
+                        # Queue is always truthy and is never drained by run_task; DB status below is used.
                         if queue_:
                             queue_.put(
                                 (
@@ -266,6 +408,7 @@ def page_tasks(
                                 )
                             )
 
+                        # "Success" records that processing completed even when plans were "Not Available".
                         thread = Thread(target=cr_wise_status_modifier_update_func, args=(
                             cr,
                             "Success"
@@ -323,10 +466,43 @@ def run_download_tasks(
     timestamp_fn: Callable,
     date_: datetime
 ):
+    """Establish ITSM session, run download batches concurrently and log out.
+
+    Gets ``session_file = pcm.get_itsm_session_file_path(runtime)`` and loops
+    ``pcm.session_maker(logs, task, False, runtime, timestamp_fn, user_email)``
+    until it returns ``session_created=True`` (no sleep between retries; login
+    drives password/OTP prompts via ``runtime``). When ``batches`` is truthy,
+    submits every batch to ``ThreadPoolExecutor(max_workers=5)`` as
+    ``page_tasks(i, batch, ...)`` and calls ``future.result()`` for each future.
+    After all futures succeed, calls ``pcm.session_breaker(runtime=runtime)``
+    (ITSM logout and session file deletion, swallowing its own errors) and drains
+    ``glogs`` into ``logs``.
+
+    Args:
+        batches: List of CR-number batches (may be None/empty).
+        cr_to_circle_dict: CR -> circle lookup forwarded to workers.
+        cr_to_region_dict: CR -> region lookup forwarded to workers.
+        logs: Log list extended and returned.
+        user_email: User email forwarded to ``pcm.session_maker``.
+        runtime: Runtime dict for ITSM login handshakes and session file paths.
+        task: Task dict forwarded to ``pcm.session_maker``.
+        timestamp_fn: Timestamp callable forwarded to ``pcm.session_maker``.
+        date_: Night date forwarded to ``page_tasks``.
+
+    Returns:
+        list: The ``logs`` list with worker log entries appended.
+
+    Raises:
+        Exception: Propagates ``pcm.session_maker`` failures or unhandled worker
+            exceptions from ``future.result()``. When a future raises, the loop
+            exits before ``pcm.session_breaker`` runs, leaving session cleanup to
+            a later run / timeout.
+    """
     global glogs
 
     session_created = False
     session_file = pcm.get_itsm_session_file_path(runtime)
+    # Retry ITSM login until session_maker reports success (password/OTP via runtime).
     while not session_created:
         session_created, logs = pcm.session_maker(
             logs,
@@ -357,6 +533,7 @@ def run_download_tasks(
         for future in futures:
                 future.result()
 
+    # Reached only when every worker future succeeded above.
     pcm.session_breaker(runtime=runtime)
 
     if glogs:
@@ -377,6 +554,33 @@ def plan_files_downloader(
     timestamp_fn: Callable,
     date_: datetime
 ) -> List[str]:
+    """Batch CR numbers and run the ITSM plan download workers.
+
+    Asserts ``unique_crs`` is a list and calls ``bm.main_method(unique_crs, logs)``
+    (which splits lists into batches of 10 and returns ``(False, None, logs)``
+    for an empty list). Logs batch creation success and count when True. Calls
+    ``run_download_tasks(batches, ...)`` unconditionally: even when ``batches``
+    is ``None`` or empty, ITSM login and ``session_breaker`` still execute.
+
+    Args:
+        unique_crs: Unique CR numbers to download plans for.
+        cr_to_circle_dict: CR -> circle mapping.
+        cr_to_region_dict: CR -> region mapping.
+        logs: Log list extended and returned.
+        user_email: User email for ITSM login.
+        runtime: Runtime dict for login/session handling.
+        task: Task dict passed to ``pcm.session_maker``.
+        timestamp_fn: Timestamp callable for login logging.
+        date_: Night date for download folder labels.
+
+    Returns:
+        List[str]: Log list returned by ``run_download_tasks`` (may contain tuples
+        if propagated from helpers, though entries appended here are strings).
+
+    Raises:
+        AssertionError: If ``unique_crs`` is not a ``list``.
+        Exception: Login or worker errors propagated from ``run_download_tasks``.
+    """
     assert isinstance(unique_crs, list)
     # print(f"{unique_crs = }")
     batch_creation_status, batches,logs = bm.main_method(unique_crs, logs)
@@ -388,6 +592,7 @@ def plan_files_downloader(
         number_of_batches = len(batches)
         logs.append(f"Got {number_of_batches} batches and now downloading the backout plans and install plans in batches")
 
+    # Runs even for None/empty batches, so ITSM login/teardown still execute.
     logs = run_download_tasks(batches, cr_to_circle_dict, cr_to_region_dict, logs, user_email, runtime, task, timestamp_fn, date_)
     
     return logs
@@ -404,6 +609,90 @@ def run_task(
     user_name=None, 
     regions=None
 ):
+    """Entry point for task 3 (``Install/Test Plan Downloads``) run by ``start_task``.
+
+    Full flow:
+        1. Replaces module-level ``queue_`` and ``glogs`` with fresh ``Queue()``
+           instances, sets ``runtime["status"] = "Running"`` and
+           ``download_ready = False``, and clears password/OTP values without
+           replacing the ``Event`` objects created by ``make_runtime()``.
+        2. Parses ``selected_date`` via ``dp.parse`` (night date; execution date
+           queried as ``parsed_date + timedelta(days=1)``). Computes
+           ``region_name = primary_region(regions)`` and ``selected_region_keys =
+           selected_region_names(regions)`` before reassigning local ``regions``
+           to an upper-case list (or ``["NORTH", "SOUTH", "EAST", "WEST"]`` when
+           ``regions is None``); that reassigned ``regions`` variable is not used
+           afterwards.
+        3. Loads active ``SelectedDateTable`` rows for the execution date via
+           ``selected_date_df_maker``. When none exist, deletes ALL
+           ``SelectedDateTable`` rows and bulk-creates active ``MasterCRDatabase``
+           rows for that execution date in one transaction; returns an HTTP 400
+           ``JsonResponse`` when master has no rows.
+        4. Builds ``cr_wise_status_df_maker(parsed_date)`` filtered to
+           ``Install_Test_Plan_Downloads != "success"`` and keeps planning rows
+           with ``_norm_series("Planning Status") == "planned"``, CR numbers in
+           that non-succeeded status set, non-blank CR numbers not in
+           ``tempna``/``nan``/``na``, and ``Region`` in ``selected_region_keys``
+           (when ``selected_region_keys`` is non-empty). Derives ``unique_crs``
+           and CR -> ``Circle`` / ``Region`` dictionaries.
+        5. Pre-creates ``PLAN_FILES_DOWNLOAD_FOLDER`` directories for each
+           ``selected_region_keys`` entry, then runs ``plan_files_downloader`` ->
+           ``run_download_tasks`` -> ``page_tasks``.
+
+    Playwright / ITSM usage:
+        ``pcm.session_maker`` logs in to ITSM (headed login flow with password/OTP
+        through ``runtime``) and writes storage state to
+        ``pcm.get_itsm_session_file_path(runtime)``. Up to 5 worker threads launch
+        headed Chromium with that storage state, search each CR on ITSM, read the
+        work-detail table and download plans via ``pcm.install_plan_downloader``,
+        ``pcm.backout_plan_downloader`` and ``pcm.test_plan_downloader`` wrapped in
+        ``pcm.call_with_modal_ack`` (ITSM modal acknowledgement / locking token).
+        ``pcm.session_breaker`` logs out and deletes the session file once all
+        worker futures succeed.
+
+    File writes:
+        Attachment files are saved under each CR's region folder
+        ``PLAN_FILES_DOWNLOAD_FOLDER/<date>/<region>/<CR>_<circle>/{Install,Backout,Test}
+        Plans/``. Selected region root folders are pre-created. ``run_task`` writes
+        no zip or workbook; ``download_name`` is the primary region's directory
+        path and the Download endpoint builds a consolidated zip on demand.
+
+    Runtime status values:
+        Sets ``runtime["status"]`` to ``"Running"`` only (plus ``download_ready``
+        False at start). ``views.start_task``'s ``_runner`` sets final
+        ``runtime["status"]`` to ``result["status"]`` (``"Completed"``) for dict
+        returns, ``"Completed"`` with ``download_ready=False`` for the non-dict
+        ``JsonResponse`` early return, and ``"Failed"`` if an exception escapes.
+
+    Args:
+        request: Django request (accepted for runner signature; unused here).
+        task: Task dict with ``name`` (passed to login helpers as well).
+        runtime: Mutable per-run runtime dictionary.
+        GLOBAL_LOGS: Log list appended/extended (new list when falsy).
+        timestamp_fn: Optional timestamp callable (defaults to ``_timestamp``).
+        selected_date: Night date string parseable by ``dateutil.parser.parse``.
+        user_email: User email used for ITSM login/credential lookup.
+        user_name: Unused (accepted for runner signature compatibility).
+        regions: Selected region names/keys (when None, per-CR regions still drive
+            download subfolders and no region filter is applied).
+
+    Returns:
+        dict: ``{"status": "Completed", "message": f"{task['name']} completed
+            successfully.", "download_ready": True, "download_name": str(primary
+            region plan folder), "counts": {}}`` on normal completion (even when
+            zero CRs matched or no attachments existed).
+
+        ``django.http.JsonResponse``: HTTP 400 ``{"ok": False, "message": "No CR
+            found for the selected date."}`` when no master CRs exist for the
+            execution date.
+
+    Raises:
+        ValueError: If ``selected_date`` cannot be parsed by ``dateutil``.
+        TypeError: If ``selected_date`` is None/invalid type, or from the
+            two-argument ``logs.append`` in ``page_tasks`` on a batch-level error.
+        Exception: Database errors and worker/login exceptions are appended (with
+            traceback) to ``GLOBAL_LOGS`` and re-raised (bare ``raise``).
+    """
     global glogs
     global queue_
 
@@ -446,6 +735,7 @@ def run_task(
         
         else:
             # print("Line No. 793")
+            # Fallback clears all SelectedDateTable rows, not only this execution date.
             SelectedDateTable.objects.all().delete()
             objects = MasterCRDatabase.objects.filter(execution_date=parsed_date + timedelta(days=1), is_active=True).values(*settings.SELECTED_DATE_TABLE_FIELDS)
             # print(f"{objects = }")

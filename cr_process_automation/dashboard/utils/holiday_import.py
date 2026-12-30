@@ -10,6 +10,20 @@ Two layouts are supported:
 
 PDF calendars are read through ``pdfplumber`` table extraction and then parsed
 with the same matrix/flat logic as spreadsheets.
+
+Accepted upload suffixes: ``.xlsx``/``.xlsm``/``.xltx``, ``.pdf`` and CSV (any
+other suffix, including ``.csv`` or no suffix, is decoded as UTF-8-with-BOM CSV).
+Legacy ``.xls`` is rejected with ``ValueError``. Office matrix columns are
+mapped through ``OFFICE_ALIASES`` (case-insensitively) to canonical Team
+Availability office labels and unmapped labels are stored with normalised
+whitespace. Only the first matrix header is used; footnote/note cells
+containing ``"please note"`` or ``"highlighted in orange"`` are ignored as
+headers even though they contain words like "Holiday" (EGI PDF quirk).
+``pdfplumber`` and ``openpyxl`` are imported lazily inside the row readers.
+
+Imported by ``dashboard.Team.views`` (Team Availability file upload and
+ERIlink download helpers), ``dashboard.management.commands.sync_holidays``
+(CLI ``--file``/``--url`` import), and ``Tests.dashboard.test_holidays``.
 """
 
 from __future__ import annotations
@@ -60,7 +74,26 @@ OFFICE_ALIASES = {
 
 
 def _to_date(value, default_year: int | None = None):
-    """Best-effort conversion of a spreadsheet cell to a ``date``."""
+    """Convert a spreadsheet/PDF cell value to a ``date``, or ``None``.
+
+    ``datetime`` returns ``.date()``; ``date`` returns itself; ``None`` and
+    blank strings return ``None``. Strings are tried against ``DATE_FORMATS``
+    in order (so day-first ``%d/%m/%Y`` wins over ``%m/%d/%Y`` on ambiguous
+    slash dates). Only when those fail and *default_year* is truthy are
+    ``YEARLESS_FORMATS`` tried via ``strptime(text, fmt).replace(year=default_year)``.
+    Note Python 3.14 ``strptime`` initially substitutes default year 1900
+    (emitting a ``DeprecationWarning`` for yearless dates), so ``"29-Feb"``
+    fails before ``replace`` and is skipped rather than resolved to a leap
+    ``default_year``. Strings matching no format return ``None``.
+
+    Args:
+        value: Cell value (date/datetime/string/None).
+        default_year: Optional year to apply to yearless strings such as
+            ``"26-Dec"``.
+
+    Returns:
+        ``datetime.date`` instance or ``None``.
+    """
     if isinstance(value, datetime):
         return value.date()
     if isinstance(value, date):
@@ -86,12 +119,34 @@ def _to_date(value, default_year: int | None = None):
 
 
 def _looks_like_header(text: str) -> bool:
+    """Return True when *text* is blank or contains any ``HEADER_WORDS`` word.
+
+    Uses case-insensitive substring matching (``holiday``, ``date``, ``name``,
+    ``occasion``, ``occassion``, ``location``, ``office``), so phrases like
+    ``"Holiday Name"`` or ``"Office Date"`` match.
+    """
     lowered = text.strip().lower()
     return not lowered or any(word in lowered for word in HEADER_WORDS)
 
 
 def parse_rows(rows, default_year: int | None = None) -> list:
-    """Return deduplicated ``(date, name)`` pairs from raw spreadsheet rows."""
+    """Return sorted, deduplicated ``(date, name)`` pairs from flat rows.
+
+    Fallback parser for non-matrix sheets/CSVs. Each row with fewer than 2
+    non-empty cells (cells equal to ``None`` or ``""`` are dropped) is skipped.
+    Within a row the first value parsing as a date (via ``_to_date``) becomes
+    ``day`` and is not reused for the name; the first remaining ``str`` cell
+    that is not itself a date and does not look like a header becomes ``name``
+    (a text name column may precede or follow the date column). When several
+    rows produce the same date, the last row's name wins.
+
+    Args:
+        rows: Iterable of row sequences (already loaded from bytes).
+        default_year: Optional year for yearless date strings.
+
+    Returns:
+        List of ``(date, name)`` tuples sorted by date.
+    """
     parsed = {}
     for row in rows:
         cells = [cell for cell in row if cell not in (None, "")]
@@ -114,10 +169,17 @@ def parse_rows(rows, default_year: int | None = None) -> list:
 
 
 def _clean_label(value) -> str:
+    """Collapse whitespace in *value* to single spaces (``""`` for ``None``)."""
     return " ".join(str(value).split()) if value is not None else ""
 
 
 def _canonical_office(label: str) -> str:
+    """Map a sheet office column label to its canonical office location.
+
+    Cleans whitespace first, then looks up ``OFFICE_ALIASES`` (exact match
+    first, then case-insensitive match). Labels not in ``OFFICE_ALIASES`` are
+    returned cleaned but otherwise verbatim.
+    """
     cleaned = _clean_label(label)
     if cleaned in OFFICE_ALIASES:
         return OFFICE_ALIASES[cleaned]
@@ -129,21 +191,36 @@ def _canonical_office(label: str) -> str:
 
 
 def _is_day_header(text: str) -> bool:
+    """Return True for weekday column headers (``day``, ``days``, ``weekday``...)."""
     return _clean_label(text).lower() in ("day", "days", "weekday", "day of week")
 
 
 def _is_date_header(text: str) -> bool:
+    """Return True when the cleaned lowercase label contains ``"date"``."""
     return "date" in _clean_label(text).lower()
 
 
 def _is_note_cell(text) -> bool:
-    """True for footnote cells such as 'Please note- ... highlighted in orange'."""
+    """Return True for footnote cells such as 'Please note- ... highlighted in orange'.
+
+    Matches ``NOTE_MARKERS`` (``"please note"``, ``"highlighted in orange"``)
+    case-insensitively as substrings.
+    """
     lowered = _clean_label(text).lower()
     return any(marker in lowered for marker in NOTE_MARKERS)
 
 
 def _is_occasion_header(text: str) -> bool:
+    """Return True when a header cell names the holiday/occasion column.
+
+    Excludes note cells first: EGI PDFs include a footnote mentioning
+    "Holiday" and "highlighted in orange" on the header line, which must not
+    be mistaken for an occasion or office header. Also accepts EGI's
+    ``"Occassion"`` spelling (``occassion``/``occasions``) alongside exact
+    ``"name"`` and substring matches of ``occasion``/``holiday``/``festival``.
+    """
     lowered = _clean_label(text).lower()
+    # Footnotes often contain the word "Holiday"; never treat them as headers.
     if _is_note_cell(lowered):
         return False
     return lowered in ("name", "occassion", "occasions") or any(
@@ -152,7 +229,24 @@ def _is_occasion_header(text: str) -> bool:
 
 
 def _matrix_header(row):
-    """Return ``(date_idx, occasion_idx, office_cols)`` if *row* is a matrix header."""
+    """Return ``(date_idx, occasion_idx, office_cols)`` if *row* is a matrix header.
+
+    Iterates string cells, skipping blanks, note cells, day headers, date
+    headers (first ``date_idx`` wins) and occasion headers (first
+    ``occasion_idx`` wins). Every other non-blank string cell is treated as an
+    office column ``{column_index: cleaned_label}``. Returns the triple only
+    when at least one of ``date_idx``/``occasion_idx`` was found AND at least
+    2 office columns were found (so a flat ``Date | Occasion | <one extra
+    text column>`` export is not mistaken for a wide office matrix). Otherwise
+    returns ``None``.
+
+    Args:
+        row: Raw row sequence of cell values.
+
+    Returns:
+        ``(date_idx, occasion_idx, office_cols)`` (either index may be ``None``)
+        or ``None``.
+    """
     date_idx = None
     occasion_idx = None
     office_cols = {}
@@ -178,6 +272,13 @@ def _matrix_header(row):
 
 
 def _has_mark(value) -> bool:
+    """Return True when an office matrix cell carries an observation mark.
+
+    ``None`` returns False. Strings are tested by ``bool(value.strip())`` so
+    whitespace-only cells are unmarked (and ``"0"`` is a non-empty mark);
+    non-string values use ``bool(value)`` (so numeric ``0``/``False`` are
+    unmarked and ``1``/``True`` are marked).
+    """
     if value is None:
         return False
     if isinstance(value, str):
@@ -186,6 +287,25 @@ def _has_mark(value) -> bool:
 
 
 def _matrix_occasion(row, date_idx, occasion_idx, office_cols, default_year):
+    """Extract the holiday/occasion name from one matrix data row.
+
+    Prefers a non-blank, non-date string in the ``occasion_idx`` column (when
+    that index exists and is within *row*). Otherwise scans columns not in
+    ``office_cols`` and not at ``date_idx``/``occasion_idx`` for the first
+    non-blank string cell that is not a date, not a weekday name (``WEEKDAY_NAMES``)
+    and not header-like (``_looks_like_header``). Returns cleaned label text
+    or ``""`` when no occasion name can be found.
+
+    Args:
+        row: Matrix data row supporting ``len`` and integer indexing.
+        date_idx: Date column index (or ``None``).
+        occasion_idx: Preferred occasion column index (or ``None``).
+        office_cols: Mapping of office column indices to labels.
+        default_year: Year passed to ``_to_date`` for yearless values.
+
+    Returns:
+        Cleaned occasion name string, or ``""``.
+    """
     if occasion_idx is not None and occasion_idx < len(row):
         value = row[occasion_idx]
         if (
@@ -213,6 +333,25 @@ def parse_matrix_rows(rows, default_year: int | None = None):
     Returns ``None`` when no matrix header row is found (so callers can fall back
     to :func:`parse_rows`). Multiple occasions on the same date for the same
     canonical office are merged into one name separated by ``"; "``.
+
+    Consumes *rows* as an iterator: rows before the first matrix header (and
+    the header itself) are discarded, and all subsequent rows are interpreted
+    using that single header - later header/side-table blocks are not treated
+    as new matrices (only the first matrix header is used). Each data row must
+    yield a valid date (at ``date_idx`` when set, else the first non-office /
+    non-occasion date cell) and a non-empty occasion name, otherwise it is
+    skipped. Office labels come from the header's ``office_cols`` and are
+    canonicalised via ``_canonical_office``; duplicate names for the same
+    ``(day, office)`` are not repeated when joined.
+
+    Args:
+        rows: Iterable of indexable row sequences (``len(row)`` and ``row[i]``
+            must work; rows themselves are not re-iterated).
+        default_year: Optional year for yearless date strings.
+
+    Returns:
+        Sorted list of ``(date, office, name)`` tuples, or ``None`` when no
+        matrix header row is found.
     """
     iterator = iter(rows)
     header = None
@@ -261,7 +400,27 @@ def parse_matrix_rows(rows, default_year: int | None = None):
 
 
 def rows_from_pdf(data: bytes):
-    """Yield normalised table rows from an uploaded/exported PDF calendar."""
+    """Yield normalised table rows from an uploaded/exported PDF calendar.
+
+    Imports ``pdfplumber`` lazily and opens ``data`` via ``io.BytesIO``. Yields
+    one list per extracted table row across all pages and all tables, with
+    string cells whitespace-collapsed (``" ".join(cell.split())``) and
+    non-string cells (typically ``None``) passed through unchanged. Closes the
+    PDF handle in ``finally``.
+
+    Because this is a generator function, the PDF is not opened until the
+    caller starts iterating.
+
+    Args:
+        data: Raw PDF file bytes.
+
+    Yields:
+        Lists of cells (``str`` or original non-string value).
+
+    Raises:
+        ValueError: Chained from the original exception when ``pdfplumber``
+            cannot open *data* (raised on first iteration).
+    """
     import pdfplumber
 
     try:
@@ -281,7 +440,33 @@ def rows_from_pdf(data: bytes):
 
 
 def rows_from_bytes(data: bytes, filename: str = ""):
-    """Yield rows from an uploaded/exported Excel, CSV or PDF file."""
+    """Yield rows from an uploaded/exported Excel, CSV or PDF file.
+
+    Dispatches on lowercase filename extension (``.`` + text after last dot):
+    - ``.pdf``: delegates to ``rows_from_pdf`` (PDF table rows).
+    - ``.xls``: raises ``ValueError`` (legacy binary ``.xls`` unsupported).
+    - ``.xlsx``, ``.xlsm``, ``.xltx``: opens with ``openpyxl.load_workbook``
+      (``read_only=True, data_only=True``) and yields ``values_only=True`` rows
+      from every worksheet in workbook order, closing the workbook in
+      ``finally``. Load failures (``InvalidFileException``, ``OSError``,
+      ``KeyError``, ``ValueError``, ``BadZipFile`` and similar) are wrapped in
+      ``ValueError``.
+    - Any other extension (including ``.csv`` or no extension): decodes *data*
+      as ``utf-8-sig`` with ``errors="replace"`` and yields ``csv.reader`` rows.
+
+    This is a generator: parsing and any ``ValueError`` occur when iterated,
+    not when the generator object is created.
+
+    Args:
+        data: Raw uploaded file bytes.
+        filename: File name used only to determine the extension.
+
+    Yields:
+        Row tuples/lists of raw cell values.
+
+    Raises:
+        ValueError: For ``.xls`` files or unreadable/invalid Excel/PDF data.
+    """
     suffix = ("." + filename.rsplit(".", 1)[-1].lower()) if "." in filename else ""
     if suffix in PDF_SUFFIXES:
         yield from rows_from_pdf(data)
@@ -313,11 +498,41 @@ def rows_from_bytes(data: bytes, filename: str = ""):
 
 def import_holiday_data(data: bytes, filename: str, office: str, year: int | None = None,
                         source: str = "", dry_run: bool = False) -> dict:
-    """Parse an Excel/CSV holiday calendar and upsert its holiday rows.
+    """Parse an Excel/CSV/PDF holiday calendar and upsert its holiday rows.
 
     Matrix files store each marked ``(date, office)`` under its own office label;
     flat files store ``(date, name)`` pairs under the *office* argument. ``year``
-    filters rows by the date's year in both cases.
+    filters rows by the date's year in both cases (and also supplies
+    ``default_year`` for parsing yearless dates).
+
+    Layout is chosen by ``parse_matrix_rows``: when a matrix header is found,
+    stored rows use each row's canonical matrix office label (the *office*
+    argument is then used only for validation and ``summary["office"]``); in
+    flat mode all stored rows use *office*. Rows are upserted on ``default``
+    via ``HolidayCalendar.objects.using("default").update_or_create`` keyed by
+    ``(date, office_location)`` with ``name[:200]``, ``year=day.year`` and
+    ``source[:255]``. When ``dry_run=True`` (or nothing parsed after filtering),
+    no database writes or DB model import occur.
+
+    Args:
+        data: Raw file bytes of the calendar.
+        filename: Original filename (extension selects parser).
+        office: Required target office for flat files (stripped, max 100 chars);
+            must be non-blank even for matrix files.
+        year: Optional year filter and yearless-date default year.
+        source: Source label stored on rows (truncated to 255 chars).
+        dry_run: When True, parse and count only; write nothing.
+
+    Returns:
+        Summary dict with keys ``office`` (stripped argument), ``parsed``
+        (number of target tuples after year filtering), ``created``, ``updated``
+        (both 0 on dry-run/no targets), ``dry_run`` and ``sample`` (up to 10
+        ``(iso_date, label)`` tuples, ``label`` being ``"office: name"`` in matrix
+        mode or ``name`` in flat mode).
+
+    Raises:
+        ValueError: If *office* is blank, filename ends in ``.xls``, or the
+            Excel/PDF bytes cannot be parsed.
     """
     if not office or not str(office).strip():
         raise ValueError("An office location is required.")
@@ -372,7 +587,22 @@ def import_holiday_data(data: bytes, filename: str, office: str, year: int | Non
 
 
 def cookie_header_from_file(path) -> str:
-    """Build a Cookie header from a Netscape cookies.txt export."""
+    """Build a Cookie header string from a Netscape ``cookies.txt`` export.
+
+    Reads *path* as UTF-8 (``errors="replace"``), strips each line, skips empty
+    lines and lines starting with ``#`` (comment lines and ``#HttpOnly_``
+    prefixed rows are both skipped), and for lines with at least 7 tab-separated
+    fields emits ``name=value`` from columns 6 and 7 (0-based 5 and 6).
+
+    Args:
+        path: Path to the cookies file (``str`` or path-like).
+
+    Returns:
+        ``"; "``-joined cookie pairs (``""`` when no cookie rows matched).
+
+    Raises:
+        OSError: If the file cannot be opened or read.
+    """
     cookies = []
     for line in open(path, "r", encoding="utf-8", errors="replace"):
         line = line.strip()
@@ -385,7 +615,30 @@ def cookie_header_from_file(path) -> str:
 
 
 def download_holiday_calendar(url: str, cookie: str = "", timeout: int = 30):
-    """Download the calendar file from ERIlink; returns ``(bytes, filename)``."""
+    """Download the calendar file from ERIlink; return ``(bytes, filename)``.
+
+    Sends an HTTP GET via ``urllib.request.urlopen`` with a custom User-Agent,
+    an Accept header covering Excel/CSV/PDF, and optional ``Cookie`` header when
+    *cookie* is non-empty. Filename is taken from ``Content-Disposition``
+    (regex matches ``filename=`` or ``filename*=UTF-8''...`` without decoding
+    RFC 5987 percent-encoding), falling back to the last non-empty URL path
+    segment before ``?`` or ``"holidays.xlsx"``.
+
+    Args:
+        url: ERIlink download URL (required, non-empty).
+        cookie: Optional raw Cookie header value (e.g. from
+            :func:`cookie_header_from_file`).
+        timeout: Socket timeout in seconds for ``urlopen``.
+
+    Returns:
+        Tuple ``(data_bytes, filename_str)``.
+
+    Raises:
+        ValueError: If *url* is empty, or on HTTP 401/403 (wrapped with login /
+            ``--cookie`` instructions and chained from ``HTTPError``).
+        urllib.error.HTTPError: Re-raised for non-401/403 HTTP errors.
+        urllib.error.URLError: Propagated for connection/timeout failures.
+    """
     if not url:
         raise ValueError("No URL given (use --url or ERICSSON_HOLIDAY_URL).")
     request = urllib.request.Request(

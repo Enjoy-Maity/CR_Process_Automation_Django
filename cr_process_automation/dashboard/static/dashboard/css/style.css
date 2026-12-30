@@ -10,7 +10,7 @@
     color-scheme: light;
 
     /* Surfaces & structure: cool paper canvas with crisp white cards */
-    --bg: #f1f3f8;
+    --bg: #f7f4ee;
     --surface: #ffffff;
     --surface-2: #f8fafc;
     --surface-3: #edf0f5;
@@ -715,7 +715,7 @@ input[type="radio"]:disabled {
 .module-content-card {
     background:
         radial-gradient(circle at 88% -10%, rgba(0, 114, 180, 0.06), transparent 46%),
-        linear-gradient(150deg, #ffffff 0%, #f7fafd 60%, #eef5fb 100%);
+        linear-gradient(150deg, #fffdf9 0%, #faf7f0 60%, #f4efe6 100%);
 }
 :root[data-theme="dark"] .module-content-card {
     background:

@@ -786,6 +786,23 @@ class TeamAvailabilityAnalysisTests(TeamAvailabilityBase):
         self.assertEqual(default_data["totals"], expected_totals["working"])
         self.assertEqual(default_data["day_counts"], expected_day_counts)
 
+    def test_analysis_date_param_shifts_window(self):
+        target = timezone.localdate() - timedelta(days=40)
+        data = self.client.get(
+            self.url, {"range": "1m", "date": target.isoformat()}
+        ).json()
+        self.assertEqual(data["end"], target.isoformat())
+        self.assertEqual(
+            data["start"], (target - timedelta(days=29)).isoformat()
+        )
+
+    def test_analysis_invalid_date_returns_400(self):
+        for bad in ("not-a-date", "2026-13-01", "01-01-2026"):
+            with self.subTest(date=bad):
+                resp = self.client.get(self.url, {"range": "1m", "date": bad})
+                self.assertEqual(resp.status_code, 400)
+                self.assertIn("error", resp.json())
+
     def test_day_type_one_month_day_counts_match_categories(self):
         HolidayCalendar.objects.using("default").all().delete()
         today = timezone.localdate()

@@ -1,3 +1,48 @@
+"""Raise NIAM Tickets automation (task 9, ``Raise NIAM Tickets``).
+
+Raises NIAM access requests in the NIAM ServiceNow portal
+(``airtel.service-now.com``) with Playwright for pending rows on the NIAM
+Template Database page, writes each row's result (RITM number or failure
+reason/status) back to ``NIAMTicketGenerationTable``, and exports the styled
+RITM Output workbook for download. Never uses ITSM and never overwrites the
+RITM Input workbook.
+
+Inputs:
+    ``selected_date`` (night date; NIAM access window starts at 22:00 that
+    night and CRs execute ``night + 1 day``), ``regions`` (``primary_region``
+    sets module-global ``active_region``, which selects the output workbook
+    folder), ``NIAMTicketGenerationTable`` rows for the night's 22:00 access
+    window still lacking a raised status (filtered by ``pre_checks``), and
+    per-run browser storage state at
+    ``settings.MEDIA_ROOT/niam_sessions/niam_session_<run_key>.json`` (exported
+    in ``os.environ["NIAM_SESSION_FILE"]``). Credentials are the user's saved
+    NIAM OLM ID/password loaded by ``pcm.niam_session_maker`` for
+    ``request.user.username`` (or ``user_name`` fallback), with Microsoft
+    Authenticator sign-in state surfaced through ``runtime`` notice fields.
+
+Outputs (files written):
+    ``RITM Output_PS_Core_<dd_Mon_yyyy>.xlsx`` at ``get_niam_output_path_for``
+    under ``HOST_DOWNLOAD_FOLDER/<dd_Mon_yyyy>/NIAM_Excel_files/<active_region>/``
+    (``views._runner`` subsequently fans task 9's output file out to every
+    selected region via ``publish_region_output``). Sheet ``RITM Data Table``
+    holds the 24 RITM columns (including ``NIAM Ticket Status``) plus
+    ``Failure Reason`` (25 columns), styled with a yellow ``FFD966`` header,
+    green/red status-cell highlights (literal ``"success"`` vs failure words),
+    borders, widths and frozen header. A per-run NIAM session storage-state JSON
+    file is written under ``MEDIA_ROOT/niam_sessions/``.
+
+Side effects:
+    Launches a Playwright login browser (up to 3 login attempts, aborting early
+    on credential errors, showing ``runtime`` alerts on failure) and up to 3
+    Chromium worker threads (row-index batches of 3 from ``cbm.main_method``)
+    calling ``pcm.niam_tt_raiser``. Updates ``NIAMTicketGenerationTable``
+    ``niam_ticket_status`` and ``failure_reason`` on the ``default`` DB inside
+    atomic blocks. Calls ``pcm.niam_session_breaker`` to clean up the session
+    file, sets ``os.environ["NIAM_SESSION_FILE"]`` (process-wide env var for
+    this run), resets ``runtime`` auth/notice/alert/status keys and appends to
+    logs. Ticket failures for individual rows do not fail the task.
+"""
+
 import os
 import traceback
 from concurrent.futures import ThreadPoolExecutor
@@ -45,7 +90,20 @@ active_region = DEFAULT_REGION
 
 
 def get_niam_workbook_path_for(date_: datetime, region=None) -> Path:
-    """Canonical input-template workbook for a night and region."""
+    """Canonical input-template workbook for a night and region.
+
+    Wraps ``niam_template_path_for`` with ``region or active_region``
+    (``active_region`` defaults to ``"all"`` and is set to
+    ``primary_region(regions)`` in ``run_task``). Task 9 does not write or modify
+    this input workbook; only its path helpers use it (and legacy commented code).
+
+    Args:
+        date_: Night date for the ``%d_%b_%Y`` label.
+        region: Optional region override.
+
+    Returns:
+        Path: Full ``RITM Input_PS_Core_<label>.xlsx`` path (not created here).
+    """
     return niam_template_path_for(
         date_,
         region=region or active_region,
@@ -53,7 +111,19 @@ def get_niam_workbook_path_for(date_: datetime, region=None) -> Path:
 
 
 def get_niam_output_path_for(date_: datetime, region=None) -> Path:
-    """Result workbook for one night and region."""
+    """Result workbook for one night and region.
+
+    Wraps ``niam_output_path_for`` with ``region or active_region``, returning
+    ``<HOST_DOWNLOAD_FOLDER>/<dd_Mon_yyyy>/NIAM_Excel_files/<safe_region>/RITM
+    Output_PS_Core_<dd_Mon_yyyy>.xlsx``. Path only: no directory is created.
+
+    Args:
+        date_: Night date for the ``%d_%b_%Y`` label.
+        region: Optional region override.
+
+    Returns:
+        Path: Full RITM Output workbook path.
+    """
     return niam_output_path_for(date_, region=region or active_region)
 
 
@@ -63,6 +133,32 @@ def thread_task(
     session_file: Union[str, os.PathLike, None] = None,
     headless_var: bool = False,
     ):
+    """Worker: raise NIAM tickets on ServiceNow for a batch of DataFrame positions.
+
+    Launches Chromium (``headless=headless_var``, executable ``pcm.get_browser()``)
+    with storage state from ``session_file`` or ``NIAM_SESSION_FILE`` and opens the
+    NIAM start page via ``pcm.niam_new_page_opener``. For each ``index`` in
+    ``index_batch`` (positional row numbers into ``df``), converts ``df.iloc[index]``
+    to a dict and calls ``pcm.niam_tt_raiser(df_dict, page)``, placing its returned
+    ``(cr, result_dict)`` tuple on the module-level ``queue_``. ``result_dict`` maps
+    each access type (``Access Type`` split on ``"and"`` inside ``niam_tt_raiser``)
+    to the raised RITM number or ``"Failure"`` and may include ``"Failure Reason"``.
+    A per-row exception enqueues ``(cr, {access_type or "Unknown": "Failure",
+    "Failure Reason": str(e)})`` and continues with the rest of the batch. Outer
+    loop errors are caught and logged rather than re-raised. ``finally`` drains
+    local ``logs`` into ``glogs``, closes page/context/browser, stops Playwright
+    and sets the local ``stop_event``.
+
+    Args:
+        index_batch: List of integer positional indices into ``df``.
+        df: NIAM rows DataFrame containing ``SR OR CHANGE NO`` (located via global
+            ``sr_or_change_index``) and RITM form fields.
+        session_file: NIAM storage-state JSON path (default ``NIAM_SESSION_FILE``).
+        headless_var: Launch Chromium headless when True (False from ``run_task``).
+
+    Returns:
+        None: Results and logs are delivered through ``queue_`` and ``glogs``.
+    """
     global queue_, sr_or_change_index, glogs
 
     stop_event = Event()
@@ -88,6 +184,7 @@ def thread_task(
             while i < len(index_batch):
                 # niam_node_names = []
                 # output_dict = {}
+                # index_batch holds positional row indices into df, not CR numbers.
                 index = index_batch[i]
                 cr = df.iloc[index, sr_or_change_index]
                 access_type = ""
@@ -117,6 +214,7 @@ def thread_task(
                         message_string
                     )
                 except Exception as e:
+                    # Keep access_type on failure so niam_database_updater matches the right row.
                     queue_.put(
                         (
                             cr,
@@ -161,12 +259,34 @@ def thread_task(
 
 
 def niam_database_updater(results_list: List[Tuple[str, dict]], _date: datetime = datetime.now()):
-    """
-    Write the raising results back to NIAMTicketGenerationTable.
+    """Write the raising results back to NIAMTicketGenerationTable.
 
     ``results_list`` holds ``(cr, {access_type: status, "Failure Reason": ...})``
     tuples produced by ``thread_task``. A CR may have been raised for more than
     one access type, so every access type in the dict is applied.
+
+    Queries on ``"default"`` by ``sr_or_change_number__iexact=str(cr).strip()``
+    and, when ``day`` is truthy, restricts to rows where
+    ``niam_access_start_date_time__date == day`` OR ``execution_date ==
+    day + timedelta(days=1)`` (so earlier nights for the same CR are untouched).
+    Inside ``transaction.atomic()`` updates each non-empty access-type key other
+    than ``"failure reason"`` (case-insensitive comparison for skipping the key)
+    against rows matching ``access_type__iexact=access_key`` OR
+    ``access_type__icontains=access_key`` (the containment branch matches combined
+    ``"ADMIN and READWRITE"`` rows). Sets ``niam_ticket_status`` to the mapped
+    status/RITM string (stripped) and ``failure_reason`` to the shared string for
+    that result dict.
+
+    Args:
+        results_list: List of ``(cr, access_type_status_dict)`` tuples.
+        _date: Night date used for scoping (default ``datetime.now()`` bound at
+            import time; ``run_task``/``output_df_maker`` pass it explicitly).
+
+    Returns:
+        None.
+
+    Raises:
+        Exception: Database errors roll back the atomic block and propagate.
     """
     day = _date.date() if isinstance(_date, datetime) else _date
 
@@ -204,7 +324,27 @@ def niam_database_updater(results_list: List[Tuple[str, dict]], _date: datetime 
 
 
 def _niam_output_dataframe(_date: datetime) -> pd.DataFrame:
-    """DB rows for the night, in RITM column order, with result columns."""
+    """DB rows for the night, in RITM column order, with result columns.
+
+    Loads rows via ``niam_ticket_generation_df_maker(_date=_date)`` (rows whose
+    ``niam_access_start_date_time`` date equals ``_date.date()`` and hour is 22),
+    returning an empty DataFrame with ``NIAM_OUTPUT_COLUMNS`` when the helper does
+    not return a non-empty DataFrame. Renames ``failure_reason`` to ``"Failure
+    Reason"`` (``niam_ticket_generation_df_maker`` only maps columns in
+    ``NIAM_COLUMN_TO_FIELD_MAPPING``, which excludes ``failure_reason``).
+    Converts ``NIAM_DATETIME_FIELDS`` columns via ``pd.to_datetime``
+    and renders timezone-aware datetimes in ``Asia/Kolkata`` as naive wall-clock
+    values for openpyxl, fills any missing output columns with ``""``, selects
+    ``NIAM_OUTPUT_COLUMNS`` (25 columns: 24 mapped RITM columns including
+    ``NIAM Ticket Status``, plus ``Failure Reason``) and sorts by numeric
+    ``SL. No`` ascending (non-numeric/NaN last, ``reset_index(drop=True)``).
+
+    Args:
+        _date: Night date selecting the 22:00 access window rows.
+
+    Returns:
+        pd.DataFrame: Sorted frame in ``NIAM_OUTPUT_COLUMNS`` order.
+    """
     df = niam_ticket_generation_df_maker(_date=_date)
     if not isinstance(df, pd.DataFrame) or df.empty:
         return pd.DataFrame(columns=NIAM_OUTPUT_COLUMNS)
@@ -227,6 +367,7 @@ def _niam_output_dataframe(_date: datetime) -> pd.DataFrame:
             df[column] = ""
     df = df[NIAM_OUTPUT_COLUMNS]
 
+    # Numeric sort avoids 1, 10, 2 lexicographic order; non-numeric values sort last.
     if "SL. No" in df.columns:
         df = df.sort_values(
             "SL. No",
@@ -237,12 +378,28 @@ def _niam_output_dataframe(_date: datetime) -> pd.DataFrame:
 
 
 def output_df_maker(_date: datetime = datetime.now()):
+    """Drain the result ``queue_`` into the database and build the output DataFrame.
+
+    Pops all items currently in module-level ``queue_`` (non-blocking via
+    ``Queue.empty()`` loop). If any ``(cr, access_type_dict)`` results were
+    collected, persists them first with ``niam_database_updater(all_results,
+    _date)`` so that the subsequent ``_niam_output_dataframe(_date)`` database
+    read includes the new RITM numbers and failure reasons.
+
+    Args:
+        _date: Night date passed to both the DB updater and output frame builder
+            (default ``datetime.now()`` evaluated at import time).
+
+    Returns:
+        pd.DataFrame: Frame in ``NIAM_OUTPUT_COLUMNS`` order sorted by ``SL. No``.
+    """
     global queue_
     all_results = []
     
     while not queue_.empty():
         all_results.append(queue_.get())
 
+    # Persist queued raising results before re-reading the table for export.
     if all_results:
         niam_database_updater(all_results, _date)
 
@@ -459,7 +616,18 @@ def output_df_maker(_date: datetime = datetime.now()):
 
 
 def output_file_checker(_date: Optional[datetime] = None) -> bool:
-    """True when this date's RITM Output workbook has already been written."""
+    """True when this date's RITM Output workbook has already been written.
+
+    Checks ``get_niam_output_path_for(_date or datetime.now()).exists()`` (uses
+    ``active_region`` via ``get_niam_output_path_for``). Retained helper (used by
+    legacy commented flows; ``run_task`` checks ``is_file()`` directly).
+
+    Args:
+        _date: Optional night date (defaults to current local datetime when None).
+
+    Returns:
+        bool: True if a filesystem entry exists at the output workbook path.
+    """
     return get_niam_output_path_for(_date or datetime.now()).exists()
 
 
@@ -474,7 +642,56 @@ def niam_ticket_raise_using_thread(
     task: Optional[dict] = None,
     timestamp_fn=None,
 ) -> List[AnyStr]:
-    """Raise the NIAM tickets for ``df``, with one browser batch per thread."""
+    """Raise the NIAM tickets for ``df``, with one browser batch per thread.
+
+    Full flow:
+        1. If ``df`` is None or has zero rows, logs and returns
+           ``output_niam_file_maker(_date, logs)`` immediately without any NIAM login.
+        2. Updates global ``sr_or_change_index`` to the position of ``"SR OR
+           CHANGE NO"`` in ``df.columns`` (left unchanged when column absent).
+        3. Batches row positions with ``cbm.main_method(df.shape[0], logs)``
+           (``batch_maker_based_on_len`` -> chunks of 3 indices). On failure or
+           empty batches, logs and exports current DB results without raising.
+        4. Resolves ``session_path`` from ``session_file`` or ``NIAM_SESSION_FILE``
+           (raises ``RuntimeError`` if neither is set). Calls
+           ``pcm.niam_session_maker(user_name, logs, session_file=session_path,
+           runtime=runtime, task=task, timestamp_fn=timestamp_fn)`` up to 3 times,
+           breaking early when logs indicate fatal credential errors
+           (``"Could not load NIAM credentials"``, ``"NiamAuthenticationError"``,
+           ``"NiamCredentialsError"``). Keeps the supplied ``session_path`` string
+           on success (the helper's second return value is not the path).
+        5. On login failure: calls ``pcm.clear_user_notice(runtime, status=None)``
+           (best effort), emits ``pcm.show_user_alert`` with a NIAM login-failed
+           dialog only when ``runtime["alert_required"]`` is not already set
+           (best effort), and raises ``RuntimeError`` with last error detail.
+        6. Submits every batch to ``ThreadPoolExecutor(max_workers=3)`` running
+           ``thread_task`` and waits on ``future.result()``. Calls
+           ``pcm.niam_session_breaker(session_file=session_path)`` in a
+           try/except that logs cleanup failures, drains ``glogs`` into ``logs``
+           and returns ``output_niam_file_maker(_date, logs)`` (which writes all
+           results to the DB and exports the workbook).
+
+    Args:
+        df: Pending NIAM rows from ``pre_checks`` (or empty frame).
+        user_name: Django username whose saved NIAM OLM credentials are used.
+        _date: Night date for the output workbook path.
+        logs: Optional log list extended in place (new list when None).
+        headless_mode: Forwarded to ``thread_task`` Chromium launches.
+        session_file: Optional session storage-state JSON path.
+        runtime: Optional runtime dict for notice/alert handshakes.
+        task: Optional task dict forwarded to NIAM login helpers.
+        timestamp_fn: Optional timestamp callable (defaults to ``_timestamp``).
+
+    Returns:
+        List[AnyStr]: ``logs`` after appending export status messages.
+
+    Raises:
+        RuntimeError: When ``session_path`` is missing, when ``pcm.niam_session_maker``
+            returns False on all attempts (or fatally on attempt 1), or when
+            ``pcm.niam_session_maker`` itself raises an unhandled exception
+            (e.g. Playwright errors from its ``with`` block).
+        Exception: Unhandled exceptions from worker ``future.result()`` calls.
+    """
     global glogs, sr_or_change_index
 
     logs = logs if logs is not None else []
@@ -895,16 +1112,35 @@ def niam_ticket_raise_using_thread(
 def output_niam_file_maker(
     _date: datetime, logs: Optional[List[AnyStr]] = None
 ) -> List[AnyStr]:
-    """
-    Write the NIAM ticket results to this date's RITM Output workbook.
+    """Write the NIAM ticket results to this date's RITM Output workbook.
 
     The input template (RITM Input) is never overwritten: the output workbook
     is a separate file next to it, containing the same RITM rows plus the
     raising status and failure reason.
 
-    :param _date: The (night) date for which the results are generated.
-    :param logs: A list of logs to append to.
-    :return: A list of logs.
+    Builds ``df`` with ``output_df_maker(_date)`` (which first flushes queued
+    raising results into ``NIAMTicketGenerationTable``) and resolves
+    ``output_path = get_niam_output_path_for(_date)`` (``active_region``).
+    When ``df`` is non-empty, creates parent folders and writes sheet
+    ``RITM Data Table`` (index=False) with openpyxl, then calls
+    ``style_niam_output_sheet`` before saving. Styling applies a yellow
+    (``FFD966``) header with bold black text, thin borders and wrapped top-aligned
+    body cells, green ``00B050`` fill for literal ``"success"`` status values and
+    dark red ``C00000`` fill with bold white text for ``failure``/``failed``/
+    ``fail``/``unsuccessful`` (RITM number statuses get plain body styling),
+    autosizes widths from up to 300 rows clamped to 10..60 and freezes ``A2``.
+    When ``df`` is empty, writes nothing and leaves any pre-existing file at
+    ``output_path`` untouched (callers check file existence separately).
+
+    Args:
+        _date: The (night) date for which the results are generated.
+        logs: Optional log list appended in place (new list when None).
+
+    Returns:
+        List[AnyStr]: The ``logs`` list with a saved/not-saved status message.
+
+    Raises:
+        OSError: If a non-empty workbook cannot be written (e.g. locked by Excel).
     """
     logs = logs if logs is not None else []
 
@@ -915,6 +1151,7 @@ def output_niam_file_maker(
         output_path.parent.mkdir(parents=True, exist_ok=True)
         with pd.ExcelWriter(str(output_path), engine="openpyxl") as writer:
             df.to_excel(writer, sheet_name="RITM Data Table", index=False)
+            # Status fill matches "success"/failure words only, not RITM number text.
             style_niam_output_sheet(writer.sheets["RITM Data Table"], df)
         logs.append(
             f"NIAM ticket result workbook saved and ready for download: "
@@ -931,11 +1168,27 @@ def output_niam_file_maker(
 def pre_checks(
     _date: datetime, logs: Optional[List[AnyStr]] = None
 ) -> Tuple[bool, Union[pd.DataFrame, None], List[AnyStr]]:
-    """
-    Load this night's NIAM rows and keep only the ones still needing a ticket.
+    """Load this night's NIAM rows and keep only the ones still needing a ticket.
 
     A row needs raising when its NIAM Ticket Status is empty or a previous
     failure. Successful rows (which carry the raised RITM number) are skipped.
+
+    Fetches rows with ``niam_ticket_generation_df_maker(_date=_date)`` (22:00
+    access window on ``_date.date()``). Returns ``(False, None, logs)`` if it
+    does not return a DataFrame or (when non-empty) lacks ``"NIAM Ticket Status"``.
+    Returns ``(True, result_df, logs)`` immediately when the DataFrame is empty.
+    Otherwise lowercases/strips ``NIAM Ticket Status`` (pandas ``"string"``
+    dtype, so NA becomes ``pd.NA``) and keeps rows where status is NA or in
+    ``["failure", "failed", "", "na", "nan", "n/a", "none"]``, reset-indexed.
+
+    Args:
+        _date: Night date for the 22:00 NIAM access window query.
+        logs: Optional log list appended in place.
+
+    Returns:
+        Tuple[bool, Union[pd.DataFrame, None], list]: ``(ok, pending_df_or_None,
+            logs)``. ``ok=True`` with an empty DataFrame means "nothing to raise"
+            (valid state, caller exports current statuses instead).
     """
     logs = logs if logs is not None else []
 
@@ -961,6 +1214,7 @@ def pre_checks(
         .str.strip()
         .str.lower()
     )
+    # Raised rows carry an RITM number (or Success) and are skipped on reruns.
     needs_ticket = status.isna() | status.isin(
         ["failure", "failed", "", "na", "nan", "n/a", "none"]
     )
@@ -975,7 +1229,23 @@ def pre_checks(
 
 
 def _parse_selected_date(value) -> datetime:
-    """Accept the dashboard's YYYY-MM-DD string, a date or a datetime."""
+    """Accept the dashboard's YYYY-MM-DD string, a date or a datetime.
+
+    Returns ``datetime.now()`` when ``value`` is None or ``""``, returns
+    ``datetime`` instances unchanged, and otherwise parses ``str(value)`` with
+    ``dateutil.parser.parse`` (``date`` objects stringify to ``YYYY-MM-DD`` and
+    parse cleanly to midnight datetimes).
+
+    Args:
+        value: None, string, ``datetime.date`` or ``datetime.datetime``.
+
+    Returns:
+        datetime: Parsed date/datetime.
+
+    Raises:
+        ValueError: Raised ``from exc`` with message ``"Invalid date format: ..."``
+            when ``dp.parse`` raises ``TypeError`` or ``ValueError``.
+    """
     if value is None or value == "":
         return datetime.now()
     if isinstance(value, datetime):
@@ -997,13 +1267,99 @@ def run_task(
     user_name=None,
     regions=None,
 ):
-    """
-    Raise the NIAM tickets for the selected night (task 9).
+    """Raise the NIAM tickets for the selected night (task 9).
 
     ``selected_date`` is the page's night date: the NIAM access window starts at
     22:00 that night and the CRs execute the following day. The task updates
     NIAMTicketGenerationTable with each row's RITM number / failure reason and
     writes ``RITM Output_PS_Core_<night>.xlsx`` for download.
+
+    Full flow:
+        1. Uses ``GLOBAL_LOGS`` when not None (else a new list), defaults
+           ``timestamp_fn`` to ``_timestamp``, sets ``runtime["status"] =
+           "Running"`` and ``download_ready = False``, resets password/OTP values
+           (keeping ``make_runtime`` events), and initialises
+           ``notice_required``/``notice_text`` (Microsoft Authenticator sign-in
+           code notice) and ``alert_required``/``alert_title``/``alert_text``/
+           ``alert_seq`` (blocking error dialogs). Replaces ``queue_`` and
+           ``glogs`` with fresh ``Queue()`` objects and resets
+           ``sr_or_change_index = 0``.
+        2. Resolves ``night = _parse_selected_date(selected_date)``, sets
+           ``active_region = primary_region(regions)`` and records
+           ``runtime["niam_output_path"]`` for ``active_region``.
+        3. Creates ``Path(settings.MEDIA_ROOT) / "niam_sessions"`` and builds a
+           per-run session file ``niam_session_<run_key>.json`` (``run_key`` from
+           ``runtime.get("run_key")`` or ``%Y%m%d%H%M%S`` timestamp) and assigns
+           it to ``os.environ["NIAM_SESSION_FILE"]`` so concurrent users get
+           separate cookie jars.
+        4. When ``task.get("id") != GENERATE_NIAM_TICKET_TASK_ID`` (9), returns
+           ``Completed`` / ``download_ready=False`` early ("Nothing to do for this
+           task id.") after writing ``NIAM_SESSION_FILE`` env var and creating
+           ``niam_sessions`` dir, but before any login or DB row updates.
+        5. Determines ``niam_user`` from ``request.user.username`` (or
+           ``user_name``), logs the night and execution day (``night + 1 day``)
+           and calls ``pre_checks(night, logs)``. When ``success`` and rows
+           remain, runs ``niam_ticket_raise_using_thread``; otherwise calls
+           ``output_niam_file_maker(night, logs)`` to export existing statuses.
+        6. Checks ``get_niam_output_path_for(night).is_file()`` (uses
+           ``active_region``) for ``download_ready`` and appends a log line.
+
+    Playwright / ITSM / NIAM usage:
+        NIAM ServiceNow (``airtel.service-now.com``) via Playwright Chromium only;
+        ITSM is never contacted. ``pcm.niam_session_maker`` loads the user's stored
+        NIAM OLM ID/password (queried before entering Playwright's sync event loop
+        to avoid ``SynchronousOnlyOperation``), performs login including
+        Authenticator sign-in via ``runtime`` fields and writes ``session_file``
+        storage state. Up to 3 worker threads open ``pcm.niam_new_page_opener``
+        pages from that storage state and call ``pcm.niam_tt_raiser`` per row (which
+        submits NIAM forms on ServiceNow and reads the newest RITM number from the
+        requests list). ``pcm.niam_session_breaker`` logs out / cleans up the
+        session file.
+
+    File writes:
+        ``MEDIA_ROOT/niam_sessions/`` directory and per-run session storage JSON
+        (deleted by ``niam_session_breaker`` when cleanup succeeds) plus
+        ``RITM Output_PS_Core_<dd_Mon_yyyy>.xlsx`` (sheet ``RITM Data Table``) in
+        ``<HOST_DOWNLOAD_FOLDER>/<dd_Mon_yyyy>/NIAM_Excel_files/<active_region>/``
+        whenever the output DataFrame is non-empty. RITM Input template is never
+        written. After ``run_task`` returns, ``views._runner`` copies
+        ``download_name`` into every selected region folder (task 9 is in
+        ``REGION_FANOUT_TASK_IDS``) and rewrites ``runtime["download_name"]``.
+
+    Runtime status values:
+        Sets ``runtime["status"]`` to ``"Running"`` and never sets a terminal value
+        directly. ``views.start_task``'s ``_runner`` sets ``runtime["status"]`` to
+        ``result["status"]`` (``"Completed"``) on a normal return or ``"Failed"``
+        when an exception escapes (this function has no outer try/except).
+        Individual row raising failures are stored in the DB and output workbook
+        and still yield task-level ``status="Completed"``.
+
+    Args:
+        request: Django request (``request.user.username`` supplies NIAM username).
+        task: Task dict (None treated as ``{}``; ``id`` must be 9 to raise tickets).
+        runtime: Mutable per-run runtime dict (new dict used when None).
+        GLOBAL_LOGS: Log list reused in place when not None.
+        timestamp_fn: Optional timestamp callable (defaults to ``_timestamp``).
+        selected_date: Night date (``YYYY-MM-DD`` string, ``date``/``datetime``,
+            or None/empty for current local datetime).
+        user_email: Unused (accepted for runner signature compatibility).
+        user_name: Fallback username when ``request.user.username`` is absent.
+        regions: Selected regions (primary/first sets ``active_region`` output dir).
+
+    Returns:
+        dict: Normal path ``{"status": "Completed", "download_ready": bool,
+            "download_name": str(output_path) if download_ready else "",
+            "message": message}`` (``message`` mentions raised row count or that
+            no rows needed a ticket). Non-task-9 id returns
+            ``{"status": "Completed", "download_ready": False, "message":
+            "Nothing to do for this task id."}``.
+
+    Raises:
+        ValueError: If ``selected_date`` is a non-empty string that ``dateutil``
+            cannot parse.
+        RuntimeError: If NIAM session file path is unconfigured or NIAM login
+            fails (propagated from ``niam_ticket_raise_using_thread``).
+        Exception: Database, workbook write or worker future errors propagate.
     """
     global glogs, sr_or_change_index, queue_, active_region
 

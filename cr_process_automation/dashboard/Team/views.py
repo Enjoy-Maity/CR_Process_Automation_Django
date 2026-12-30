@@ -9,7 +9,7 @@ import json
 import logging
 import os
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from urllib.parse import urlencode
 
 from asgiref.sync import async_to_sync
@@ -354,6 +354,7 @@ def team_availability_view(request):
 def team_availability_analysis_view(request):
     """Availability trends for the day / 1m / 3m / 6m / 1y (Admin/Validator)."""
     ctx = _page_context(request, "team_availability_analysis")
+    ctx["today"] = timezone.localdate().isoformat()
     return render(request, "dashboard/team_availability_analysis.html", ctx)
 
 
@@ -511,40 +512,64 @@ def team_availability_bulk_update(request):
     )
 
 
-@login_required(login_url="login")
-@access.module_access_json("team_availability_analysis")
-def team_availability_analysis_data(request):
-    """Aggregated availability data for the analysis page (GET)."""
-    if request.method != "GET":
-        return JsonResponse({"error": "GET required"}, status=405)
+def _validate_analysis_args(range_key, day_type, end_date):
+    """Validate and normalise analysis args -> ``(range_key, day_type, date)``.
 
-    range_key = request.GET.get("range") or "day"
+    ``end_date`` may be ``None``/empty (defaults to today), a ``date`` or an
+    ISO ``YYYY-MM-DD`` string. Raises ``ValueError`` on invalid input.
+    """
     if range_key not in ANALYSIS_RANGE_DAYS:
-        return JsonResponse(
-            {
-                "error": (
-                    f"Invalid range {range_key!r}; expected one of "
-                    f"{list(ANALYSIS_RANGE_DAYS)}"
-                )
-            },
-            status=400,
+        raise ValueError(
+            f"Invalid range {range_key!r}; expected one of "
+            f"{list(ANALYSIS_RANGE_DAYS)}"
         )
-
-    day_type = request.GET.get("day_type") or "working"
     if day_type not in ANALYSIS_DAY_TYPES:
-        return JsonResponse(
-            {
-                "error": (
-                    f"Invalid day_type {day_type!r}; expected one of "
-                    f"{list(ANALYSIS_DAY_TYPES)}"
-                )
-            },
-            status=400,
+        raise ValueError(
+            f"Invalid day_type {day_type!r}; expected one of "
+            f"{list(ANALYSIS_DAY_TYPES)}"
         )
+    if end_date is None or end_date == "":
+        end = timezone.localdate()
+    elif isinstance(end_date, datetime):
+        end = end_date.date()
+    elif isinstance(end_date, date):
+        end = end_date
+    else:
+        raw_end = str(end_date).strip()
+        if not DAY_FORMAT_RE.fullmatch(raw_end):
+            raise ValueError("date must be YYYY-MM-DD")
+        try:
+            end = date.fromisoformat(raw_end)
+        except ValueError:
+            raise ValueError(f"Invalid date: {raw_end!r}") from None
+    if not _in_calendar_range(end):
+        raise ValueError("date is outside the supported calendar range")
+    return range_key, day_type, end
 
-    today = timezone.localdate()
-    end = today
-    start = today - timedelta(days=ANALYSIS_RANGE_DAYS[range_key] - 1)
+
+def parse_analysis_query(params):
+    """Validate ``range``, ``day_type`` and ``date`` query params.
+
+    Returns ``(range_key, day_type, end_date)`` with ``end_date`` a ``date``.
+    Raises ``ValueError`` (with a user-facing message) on invalid input.
+    """
+    range_key = params.get("range") or "day"
+    day_type = params.get("day_type") or "working"
+    raw_end = (params.get("date") or "").strip()
+    return _validate_analysis_args(range_key, day_type, raw_end or None)
+
+
+def build_analysis_payload(range_key, day_type, end_date=None):
+    """Aggregated availability payload shared by the analysis API and exports.
+
+    Day categories are exclusive (weekend first, then holiday, else working)
+    and ``availability_pct`` uses ``day_counts[day_type]`` as denominator.
+    Raises ``ValueError`` on invalid arguments.
+    """
+    range_key, day_type, end = _validate_analysis_args(
+        range_key, day_type, end_date
+    )
+    start = end - timedelta(days=ANALYSIS_RANGE_DAYS[range_key] - 1)
     status_keys = [value for value, _ in TeamAvailability.STATUS_CHOICES]
 
     # Exclusive categories for every date in the window. Weekends win over
@@ -647,17 +672,28 @@ def team_availability_analysis_data(request):
             }
         )
 
-    return JsonResponse(
-        {
-            "range": range_key,
-            "day_type": day_type,
-            "day_counts": day_counts,
-            "start": start.isoformat(),
-            "end": end.isoformat(),
-            "totals": totals,
-            "members": members,
-        }
-    )
+    return {
+        "range": range_key,
+        "day_type": day_type,
+        "day_counts": day_counts,
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "totals": totals,
+        "members": members,
+    }
+
+
+@login_required(login_url="login")
+@access.module_access_json("team_availability_analysis")
+def team_availability_analysis_data(request):
+    """Aggregated availability data for the analysis page (GET)."""
+    if request.method != "GET":
+        return JsonResponse({"error": "GET required"}, status=405)
+    try:
+        range_key, day_type, end_date = parse_analysis_query(request.GET)
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    return JsonResponse(build_analysis_payload(range_key, day_type, end_date))
 
 # -- Month calendar & holiday helpers (shared by Team Availability) ---------
 

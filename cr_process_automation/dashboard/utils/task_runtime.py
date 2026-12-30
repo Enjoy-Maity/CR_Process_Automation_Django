@@ -9,6 +9,18 @@ its own OTP/password events, and can load a *fresh* copy of a task module so the
 module-level globals inside it are private to a single run.
 
 Nothing here touches the database; callers decide what to persist.
+
+Thread-safety contract: ``_RuntimeRegistry`` guards every access to its
+``_contexts`` mapping with a ``threading.RLock``, and ``begin_if_idle`` makes
+the check-and-create step atomic. Context dictionaries returned by the
+registry are *live shared objects* (not copies): worker threads and request
+handlers read/write their keys directly without holding the registry lock,
+while password/OTP handshakes synchronise through each context's own
+``threading.Event`` objects. Use ``run_key`` to reject stale auth posts.
+
+Imported by ``dashboard.views``, ``dashboard.middleware``, ``dashboard.apps``
+(startup reconciliation and cleanup) and ``dashboard.utils.device_sessions``,
+and tested in ``Tests.dashboard.test_dashboard``.
 """
 
 from __future__ import annotations
@@ -34,10 +46,12 @@ TASK_REQUIRES_AUTH = {1, 2, 3, 4, 5}
 
 
 def requires_auth(task_id: int) -> bool:
+    """Return True when *task_id* prompts for ITSM password and/or OTP."""
     return task_id in TASK_REQUIRES_AUTH
 
 
 def _empty_counts() -> Dict[str, int]:
+    """Return a fresh dict of zeroed CR counters for a runtime context."""
     return {
         "total_crs": 0,
         "north_crs": 0,
@@ -48,7 +62,19 @@ def _empty_counts() -> Dict[str, int]:
 
 
 def make_runtime(task_id: int) -> Dict[str, Any]:
-    """Build a brand-new runtime context (fresh events, fresh log buffer)."""
+    """Build a brand-new runtime context (fresh events, fresh log buffer).
+
+    Every call creates new ``pwd_event`` and ``otp_event`` ``threading.Event``
+    instances, an empty ``logs`` list, a random hex ``run_key``, and initial
+    status ``"Pending"`` with ``started_at=None`` and ``download_ready=False``.
+    Nothing is registered in ``RUN_REGISTRY`` here.
+
+    Args:
+        task_id: Task identifier; also determines ``requires_auth``.
+
+    Returns:
+        New mutable context dictionary.
+    """
     return {
         "task_id": task_id,
         "run_key": uuid.uuid4().hex,
@@ -81,13 +107,35 @@ def make_runtime(task_id: int) -> Dict[str, Any]:
 
 
 class _RuntimeRegistry:
-    """Thread-safe map of (user_id, task_id) -> runtime context."""
+    """Thread-safe map of ``(user_id, task_id)`` -> runtime context.
+
+    All mapping lookups and mutations acquire ``self._lock`` (a reentrant
+    ``threading.RLock``), so mapping structure is never corrupted by concurrent
+    callers. Values stored in the map are returned by reference: field-level
+    mutations on a context dict are not serialised by the registry lock.
+    Prefer ``begin_if_idle`` over ``peek`` + ``begin`` when starting runs.
+    """
 
     def __init__(self) -> None:
+        """Create an empty registry protected by a reentrant lock."""
         self._lock = threading.RLock()
         self._contexts: Dict[Any, Dict[str, Any]] = {}
 
     def begin(self, user_id: Any, task_id: int) -> Dict[str, Any]:
+        """Create a new context and unconditionally store it for ``(user_id, task_id)``.
+
+        Overwrites any previous context for that key (even an active one), sets
+        ``started_at = time.time()`` and leaves ``status == "Pending"`` (caller
+        updates status when the worker starts). Prefer ``begin_if_idle`` when
+        concurrent start requests are possible.
+
+        Args:
+            user_id: Owning user primary key.
+            task_id: Task identifier.
+
+        Returns:
+            The newly stored (live) context dictionary.
+        """
         ctx = make_runtime(task_id)
         ctx["started_at"] = time.time()
         with self._lock:
@@ -103,6 +151,18 @@ class _RuntimeRegistry:
         can both pass the check, and the second context then replaces the first
         while its thread is still running. Check, mark Running, and insert under
         one lock so a second request cannot slip in while the first is Pending.
+
+        A brand-new context is created and inserted with ``status="Running"``
+        and ``started_at=time.time()`` atomically before this method returns.
+
+        Args:
+            user_id: Owning user primary key.
+            task_id: Task identifier.
+            active_statuses: Collection of status strings considered active.
+
+        Returns:
+            The new context dict, or ``None`` if an existing context's status
+            is in ``active_statuses``.
         """
         with self._lock:
             existing = self._contexts.get((user_id, task_id))
@@ -115,6 +175,11 @@ class _RuntimeRegistry:
             return ctx
 
     def peek(self, user_id: Any, task_id: int) -> Optional[Dict[str, Any]]:
+        """Return the current context for ``(user_id, task_id)`` or ``None``.
+
+        Lookup itself is lock-protected; the returned dict (when present) is
+        the live shared object.
+        """
         with self._lock:
             return self._contexts.get((user_id, task_id))
 
@@ -124,7 +189,19 @@ class _RuntimeRegistry:
         """Return the current context, optionally requiring an exact run key.
 
         Auth submissions must use ``run_key`` so a stale iframe/form cannot set
-        the event of a newer run for the same (user, task).
+        the event of a newer run for the same (user, task). Both sides of the
+        comparison are stringified, so a non-string stored ``run_key`` still
+        compares consistently.
+
+        Args:
+            user_id: Owning user primary key.
+            task_id: Task identifier.
+            run_key: Optional run key that must match ``ctx["run_key"]``; when
+                ``None`` no run-key check is performed.
+
+        Returns:
+            The live context dict, or ``None`` if absent or ``run_key``
+            differs from the stored run key.
         """
         ctx = self.peek(user_id, task_id)
         if ctx is None:
@@ -134,6 +211,17 @@ class _RuntimeRegistry:
         return ctx if str(ctx.get("run_key", "")) == str(run_key) else None
 
     def all_for_user(self, user_id: Any) -> Dict[int, Dict[str, Any]]:
+        """Return ``{task_id: context}`` for all live runs of *user_id*.
+
+        Builds a new mapping under the lock; the context values inside it are
+        still the live shared dictionaries.
+
+        Args:
+            user_id: Owning user primary key.
+
+        Returns:
+            Dict mapping each ``task_id`` to its live context dict.
+        """
         with self._lock:
             return {
                 task_id: ctx
@@ -142,33 +230,66 @@ class _RuntimeRegistry:
             }
 
     def all_contexts(self) -> List[Dict[str, Any]]:
-        """Snapshot every live run context, for startup reconciliation."""
+        """Snapshot every live run context, for startup reconciliation.
+
+        Returns a shallow list copy taken under the lock; context dicts remain
+        shared and mutable.
+        """
         with self._lock:
             return list(self._contexts.values())
 
     def set(self, user_id: Any, task_id: int, ctx: Dict[str, Any]) -> None:
+        """Store caller-supplied context *ctx* for ``(user_id, task_id)``.
+
+        Stores the exact dict reference (no copying or ``run_key`` generation)
+        under the lock, replacing any previous entry.
+        """
         with self._lock:
             self._contexts[(user_id, task_id)] = ctx
 
     def clear(self, user_id: Any, task_id: int) -> None:
+        """Remove the context for ``(user_id, task_id)`` if present (no-op if absent)."""
         with self._lock:
             self._contexts.pop((user_id, task_id), None)
 
     def clear_all_for_user(self, user_id: Any) -> None:
-        """Drop every live run context owned by a user (logout / idle expiry)."""
+        """Drop every live run context owned by a user (logout / idle expiry).
+
+        Removes entries from the registry map only; worker threads holding
+        references to those dicts are not stopped by this method.
+        """
         with self._lock:
             for key in [k for k in self._contexts if k[0] == user_id]:
                 self._contexts.pop(key, None)
 
 
 def load_fresh_module(module_path: str):
-    """
+    """Import *module_path* into a fresh module instance private to this run.
+
     Import *module_path* and return a fresh module object whose globals are
     private to this run. The module body is re-executed onto a new module
-    instance, so module-level state (``glogs`` etc.) used by the automation code
-    is no longer shared between concurrent runs of the same task.
+    instance under a unique ``_cr_run_<hex>`` name in ``sys.modules``, so
+    module-level state (``glogs`` etc.) used by the automation code is no
+    longer shared between concurrent runs of the same task. The canonical
+    ``sys.modules[module_path]`` entry is never overwritten; the uniquely
+    named entry is intentionally kept in ``sys.modules`` so runtime imports
+    referencing it keep resolving.
 
-    Falls back to the shared cached module if a file path cannot be resolved.
+    Falls back to the shared cached module if a file path cannot be resolved
+    (missing ``__file__`` or ``spec_from_file_location`` returns no loader).
+    If module execution raises, the temporary ``sys.modules`` entry is removed
+    before re-raising.
+
+    Args:
+        module_path: Dotted import path of the task module.
+
+    Returns:
+        Fresh module object (or the shared module on fallback).
+
+    Raises:
+        ImportError: If ``module_path`` cannot be imported initially.
+        BaseException: Any exception raised while executing the fresh module
+            body propagates after cleanup.
     """
     base = importlib.import_module(module_path)
     module_file = getattr(base, "__file__", None)
@@ -195,13 +316,29 @@ RUN_REGISTRY = _RuntimeRegistry()
 
 
 def run_output_dir(run_key: str) -> Path:
-    """Per-run directory used to keep each run's downloadable files separate."""
+    """Return (creating it if needed) the private output dir for a run.
+
+    Located at ``Path(settings.MEDIA_ROOT) / "task_runs" / run_key``; created
+    with ``mkdir(parents=True, exist_ok=True)`` before returning.
+
+    Args:
+        run_key: Unique run identifier from the runtime context.
+
+    Returns:
+        Directory ``Path`` that exists on disk.
+    """
     root = Path(settings.MEDIA_ROOT) / "task_runs" / run_key
     root.mkdir(parents=True, exist_ok=True)
     return root
 
 
 def _as_datetime(selected_date: Any) -> datetime:
+    """Parse *selected_date* into a date/datetime for path formatting.
+
+    ``None`` or ``""`` use ``datetime.now()``; values exposing ``strftime``
+    (``date`` or ``datetime``) are returned unchanged; other values (strings)
+    are parsed by ``dateutil.parser.parse``.
+    """
     if selected_date is None or selected_date == "":
         return datetime.now()
     if hasattr(selected_date, "strftime"):
@@ -210,13 +347,31 @@ def _as_datetime(selected_date: Any) -> datetime:
 
 
 def shared_input_paths(selected_date: Any = None, regions=None) -> Dict[str, str]:
-    """
-    Canonical paths of the two shared input files for one night and region.
+    """Return canonical paths of the two shared input files for a night/region.
 
     The files are shared between users (protected by the task-module file
     locks); the region folder is the isolation boundary.  When several regions
     are selected, the primary (first) region is the one recorded here and the
     finished artefact is copied to every selected region by the caller.
+
+    The folder label uses ``task_date_label(1, parsed)`` (``%d-%b-%y``) and the
+    primary region from ``primary_region(regions)`` (``"all"`` when omitted).
+    The raw report filename uses ``%Y-%m-%d`` of *parsed*; the planning sheet
+    filename is ``os.getenv("PLANNING_SHEET_WORKBOOK_NAME",
+    "Standard_Planning_Sheet.xlsx")``. A key is ``""`` when its corresponding
+    env var (``RAW_REPORT_DOWNLOAD_FOLDER`` or
+    ``PLANNING_SHEET_DOWNLOAD_FOLDER``) is unset/empty.
+
+    Args:
+        selected_date: Night date (``None``/``""`` -> today via ``datetime.now()``).
+        regions: Selected regions (primary/first region folder is used).
+
+    Returns:
+        Dict with keys ``"raw_report_file"`` and ``"planning_sheet"`` mapping
+        to path strings (or ``""`` when unconfigured).
+
+    Raises:
+        ValueError: If *selected_date* is a string ``dateutil`` cannot parse.
     """
     parsed = _as_datetime(selected_date)
     folder_date = task_date_label(1, parsed)
@@ -243,10 +398,25 @@ def shared_input_paths(selected_date: Any = None, regions=None) -> Dict[str, str
 
 
 def isolate_output(runtime: Dict[str, Any], source) -> Optional[str]:
-    """
-    Copy a completed run's output file into its private run directory so users
-    downloading the same task never overwrite each other. Returns the new path
-    (or None when there is nothing to copy).
+    """Copy a completed run's output file into its private run directory.
+
+    Copies *source* with ``shutil.copy2`` (preserving metadata and basename)
+    into ``runtime["run_dir"]`` (or ``run_output_dir(runtime["run_key"])`` when
+    ``run_dir`` is falsy), creating the directory if needed, so users
+    downloading the same task never overwrite each other. Does not mutate
+    *runtime* itself; the caller stores the returned path. Returns the new path
+    (or ``None`` when there is nothing to copy).
+
+    Args:
+        runtime: Run context dict providing ``run_dir`` or ``run_key``.
+        source: Path to the completed output artefact.
+
+    Returns:
+        Destination file path string, or ``None`` if *source* is falsy or not
+        an existing file.
+
+    Raises:
+        KeyError: If ``runtime`` has neither a non-empty ``run_dir`` nor ``run_key``.
     """
     if not source:
         return None
@@ -258,6 +428,7 @@ def isolate_output(runtime: Dict[str, Any], source) -> Optional[str]:
     run_dir.mkdir(parents=True, exist_ok=True)
     dest = run_dir / src.name
     try:
+        # Avoid shutil.SameFileError when output was already written to run_dir.
         if src.resolve() == dest.resolve():
             return str(dest)
     except OSError:

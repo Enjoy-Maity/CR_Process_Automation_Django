@@ -17,6 +17,13 @@ For that, two small pieces run on your PC:
 | Background helper | A small program that talks to Outlook | It is the "hands" that create the draft or send the mail in Outlook |
 | Browser extension | A small add-on for Chrome or Edge | It is the "bridge" between the app page and the helper |
 
+```mermaid
+flowchart LR
+    App["CR Process Automation page<br/>in your browser"] --> Ext["Browser extension"]
+    Ext --> Helper["Outlook helper<br/>on your PC"]
+    Helper --> Outlook["Your Outlook"]
+```
+
 Everything stays on your PC: the helper only listens on `127.0.0.1` (your own
 machine) and has no internet access of its own.
 
@@ -28,25 +35,29 @@ machine) and has no internet access of its own.
 
 ## Step 1 - Install the background helper
 
-1. Open the `native_host` folder in this package.
-2. Double-click **`Install-OutlookBridge.cmd`**.
+1. Open the `installer` folder in this package.
+2. Double-click **`outlook_bridge_installer.cmd`** (or run
+   `python outlook_bridge_installer.py`).
    - If Windows shows a blue "Windows protected your PC" box, click
      **More info** then **Run anyway** (the program is unsigned, like many
      internal tools).
-   - A black window opens, prints a few lines and closes when it says done.
-3. That is it - the helper starts automatically every time you sign in to
-   Windows.
+3. Tick the browsers you use, keep **"Start the Outlook helper automatically
+   at Windows sign-in"** enabled, and click **Install**.
+4. The app copies the bridge files, registers the helper for the selected
+   browsers and starts it. The log shows "Helper running" when it is up.
 
 Why: this installs the helper and tells Windows to keep it running in the
 background, so you never have to start it by hand.
 
 ## Step 2 - Add the browser extension
 
-1. In Chrome go to `chrome://extensions` (in Edge: `edge://extensions`).
+1. In the installer click **Open extension pages** (or go to
+   `chrome://extensions` / `edge://extensions` yourself).
 2. Turn on **Developer mode** (a switch in the top-right corner).
 3. Click **Load unpacked**.
-4. Select the `extension` folder inside this package.
-5. The "Outlook Native Bridge" card appears - leave it enabled.
+4. Select the `extension` folder - the installer shows its exact path and the
+   **Open extension folder** button opens it.
+5. The "CR Process Automation - Outlook Bridge" card appears - leave it enabled.
 
 Why: browsers only allow extensions you added yourself when they are loaded
 like this; it takes one minute and only has to be done once per browser.
@@ -83,5 +94,7 @@ place instead of retyping them into every mail.
 
 ## Uninstalling
 
-1. Run `Uninstall-OutlookBridge.cmd` in the `native_host` folder.
+1. Open the installer and click **Uninstall** (removes the browser registrations,
+   the sign-in startup entry and stops the helper). Or run
+   `python outlook_bridge_installer.py --silent --uninstall`.
 2. Remove the extension in `chrome://extensions` (or `edge://extensions`).

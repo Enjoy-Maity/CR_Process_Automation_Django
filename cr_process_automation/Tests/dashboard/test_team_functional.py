@@ -14,7 +14,9 @@ otherwise deadlock the default in-memory SQLite shared-cache DB)::
 
 import json
 import os
+import re
 import unittest
+from datetime import timedelta
 from io import BytesIO
 from urllib.parse import parse_qs, urlencode, urlparse
 
@@ -382,8 +384,68 @@ class TeamAvailabilityFunctionalTests(StaticLiveServerTestCase):
             "active", (holiday_btn.get_attribute("class") or "").split()
         )
         caption = page.locator("#analysis-range-caption")
-        expect(caption).to_contain_text("Holidays", timeout=15000)
-        self.assertRegex(caption.inner_text(), r"Holidays \(\d+ days?\)")
+        # Date range only: a single date when start == end (Today / one day).
+        expect(caption).to_have_text(
+            re.compile(r"^\d{1,2}-[A-Z][a-z]{2}-\d{4}$"),
+            timeout=15000,
+        )
+        expect(page.locator("#analysis-daytype-chip")).to_contain_text(
+            "Holidays (", timeout=15000
+        )
+
+    def test_analysis_date_picker_shifts_window(self):
+        page = self.page
+        page.goto(
+            self.live_server_url + reverse("team_availability_analysis")
+        )
+        page.wait_for_selector("#analysis-date")
+        caption = page.locator("#analysis-range-caption")
+        expect(caption).to_contain_text(
+            str(self.today.day) + "-" + self.today.strftime("%b-%Y"),
+            timeout=15000,
+        )
+
+        target = self.today - timedelta(days=40)
+        api_path = reverse("team_availability_analysis_data")
+        with page.expect_response(
+            lambda resp: api_path in resp.url
+            and f"date={target.isoformat()}" in resp.url,
+            timeout=15000,
+        ) as response_info:
+            page.fill("#analysis-date", target.isoformat())
+            page.dispatch_event("#analysis-date", "change")
+
+        self.assertEqual(response_info.value.status, 200)
+        expect(caption).to_contain_text(
+            str(target.day) + "-" + target.strftime("%b-%Y"), timeout=15000
+        )
+
+    def test_cr_history_interval_buttons_stay_enabled(self):
+        page = self.page
+        page.goto(self.live_server_url + reverse("cr_history"))
+        page.wait_for_selector(".history-range-checkbox")
+        boxes = page.locator(".history-range-checkbox")
+        self.assertEqual(boxes.count(), 4)
+        for index in range(4):
+            self.assertTrue(boxes.nth(index).is_enabled())
+
+        # Selecting one period keeps every other period usable.
+        page.locator(".history-range-option").nth(0).click()
+        self.assertTrue(boxes.nth(0).is_checked())
+        for index in range(4):
+            self.assertTrue(boxes.nth(index).is_enabled())
+
+        # Picking a date unchecks periods but never disables them.
+        page.fill("#crhistorydate", self.today.isoformat())
+        page.dispatch_event("#crhistorydate", "change")
+        for index in range(4):
+            self.assertFalse(boxes.nth(index).is_checked())
+            self.assertTrue(boxes.nth(index).is_enabled())
+
+        # Checking a period again clears the date.
+        page.locator(".history-range-option").nth(1).click()
+        self.assertTrue(boxes.nth(1).is_checked())
+        self.assertEqual(page.input_value("#crhistorydate"), "")
 
     # -- live updates ----------------------------------------------------
     def test_live_indicator_falls_back_to_polling(self):

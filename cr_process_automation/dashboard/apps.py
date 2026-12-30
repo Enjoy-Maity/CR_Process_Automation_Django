@@ -1,3 +1,14 @@
+"""Application configuration and process-startup lifecycle for ``dashboard``.
+
+Owns ``DashboardConfig`` (referenced from ``INSTALLED_APPS`` in
+``cr_process_automation.settings`` as ``"dashboard.apps.DashboardConfig"``),
+signal registration, lazy one-time NIAM reference seeding, stale ``TaskRun``
+reconciliation after restarts, and the optional background dead-row cleanup
+thread. Helper functions here are imported by management/cleanup workflows
+(``dashboard.utils.dead_row_cleanup``) and tests (``Tests.dashboard.test_dashboard``
+and ``Tests.dashboard.test_dead_row_cleanup``).
+"""
+
 import json
 import logging
 import os
@@ -45,6 +56,9 @@ def reconcile_stale_task_runs() -> int:
     ``RUN_REGISTRY`` cannot survive a restart, so an active row in the database
     has no live worker here. Keep any run key that is still active in *this*
     process, then mark the rest unsuccessful with a clear completion time.
+
+    Returns:
+        int: Number of ``TaskRun`` rows closed by the update.
     """
     from django.utils import timezone
 
@@ -57,6 +71,7 @@ def reconcile_stale_task_runs() -> int:
         if ctx.get("status") in ACTIVE_RUNTIME_STATUSES and ctx.get("run_key")
     }
 
+    # Pin to the primary DB so replica lag cannot hide runs or resurrect state.
     rows = TaskRun.objects.using("default").filter(
         status__in=STALE_TASK_RUN_STATUSES
     )
@@ -71,6 +86,17 @@ def reconcile_stale_task_runs() -> int:
 
 
 def _as_utc(value: datetime) -> datetime:
+    """Normalise a datetime to timezone-aware UTC for comparisons.
+
+    Naive datetimes are assumed to already be in UTC (tzinfo is attached, not
+    shifted); aware datetimes are converted via ``astimezone``.
+
+    Args:
+        value (datetime): Naive or timezone-aware datetime to normalise.
+
+    Returns:
+        datetime: Timezone-aware datetime in UTC.
+    """
     if value.tzinfo is None:
         return value.replace(tzinfo=dt_timezone.utc)
     return value.astimezone(dt_timezone.utc)
@@ -82,6 +108,14 @@ def should_run_cleanup(state_path, now, retention_days) -> bool:
     Due when no last-successful-run record exists (never run before, missing or
     unreadable state file) or when ``now - last_success >= retention_days`` days.
     Does not touch the database and never raises on missing/corrupt state.
+
+    Args:
+        state_path (str | Path): Path to the JSON state file recording the last run.
+        now (datetime): Current time to compare against ``last_success_at``.
+        retention_days (float): Minimum days between successful cleanups.
+
+    Returns:
+        bool: True if a cleanup should run now, False otherwise.
     """
     last_success = None
     try:
@@ -101,6 +135,15 @@ def should_run_cleanup(state_path, now, retention_days) -> bool:
 
 
 def _env_float(name, default):
+    """Read a float setting from the environment with a safe fallback.
+
+    Args:
+        name (str): Environment variable name.
+        default (float | str): Fallback value when unset or not a valid float.
+
+    Returns:
+        float: Parsed environment value, or ``float(default)`` on failure.
+    """
     try:
         return float(os.environ.get(name, default))
     except (TypeError, ValueError):
@@ -108,7 +151,21 @@ def _env_float(name, default):
 
 
 def _should_autostart_cleanup_thread(argv=None, environ=None) -> bool:
-    """Decide whether ready() may launch the background cleanup thread."""
+    """Decide whether ready() may launch the background cleanup thread.
+
+    Disabled by ``DEAD_ROW_CLEANUP_AUTOSTART`` (``0``/``false``/``no``/``off``),
+    under test runners/pytest, and for one-off management commands. For
+    ``manage.py runserver`` without ``--noreload``, only the autoreload child
+    (``RUN_MAIN=true``) starts the thread so it is not duplicated.
+
+    Args:
+        argv (list[str] | None): Command-line arguments (defaults to ``sys.argv``).
+        environ (Mapping[str, str] | None): Environment mapping (defaults to
+            ``os.environ``).
+
+    Returns:
+        bool: True if the caller is a long-lived process allowed to autostart.
+    """
     argv = sys.argv if argv is None else argv
     environ = os.environ if environ is None else environ
 
@@ -157,7 +214,15 @@ def _should_autostart_cleanup_thread(argv=None, environ=None) -> bool:
 
 
 def _cow_timestamps_migration_applied() -> bool:
-    """True once dashboard.0015_cow_timestamps (created_at/updated_at) is applied."""
+    """Return True once dashboard.0015_cow_timestamps is applied.
+
+    Checks ``django_migrations`` on the ``default`` connection without raising;
+    lookup errors are logged and treated as not yet applied so cleanup never
+    queries ``created_at``/``updated_at`` columns that do not exist yet.
+
+    Returns:
+        bool: True if migration ``0015_cow_timestamps`` is recorded.
+    """
     from django.db import connections
     from django.db.migrations.recorder import MigrationRecorder
 
@@ -186,6 +251,9 @@ def _run_scheduled_cleanup_once() -> bool:
       - Re-checks should_run_cleanup inside the lock (double-checked) so a
         worker that queued behind a finished run does not immediately repeat it.
       - State file is updated only after cleanup completes, and atomically.
+
+    Returns:
+        bool: True if cleanup ran and recorded a new last-success timestamp.
     """
     from django.db import close_old_connections
     from django.utils import timezone
@@ -237,6 +305,13 @@ def _run_scheduled_cleanup_once() -> bool:
 
 
 def _dead_row_cleanup_loop():
+    """Background loop entry point: run due cleanup, then sleep until next check.
+
+    Checks once immediately on thread start, then sleeps for
+    ``DEAD_ROW_CLEANUP_CHECK_HOURS`` (default 24, minimum positive value enforced
+    via fallback). Sleeps on ``_CLEANUP_STOP_EVENT`` so a stop signal interrupts
+    the wait immediately; per-iteration exceptions are logged, never fatal.
+    """
     check_hours = _env_float("DEAD_ROW_CLEANUP_CHECK_HOURS", 24)
     if check_hours <= 0:
         check_hours = 24.0
@@ -261,6 +336,10 @@ def start_dead_row_cleanup_thread():
     ``python manage.py cleanup_dead_rows`` every 7 days with
     ``DEAD_ROW_CLEANUP_AUTOSTART=0``. Even if left enabled on several workers,
     the interprocess file lock and JSON state file keep concurrent runs safe.
+
+    Returns:
+        threading.Thread | None: The started daemon thread, or None if disabled
+            or already started in this process.
     """
     global _CLEANUP_THREAD_STARTED
     if not _should_autostart_cleanup_thread():
@@ -291,13 +370,23 @@ def start_dead_row_cleanup_thread():
 #     name = 'dashboard'
 
 class DashboardConfig(AppConfig):
+    """AppConfig for ``dashboard`` (registered in ``settings.INSTALLED_APPS``).
+
+    Hooks signal registration and lazy, once-per-process startup tasks (NIAM
+    reference seed and stale ``TaskRun`` reconciliation) into app initialisation,
+    and optionally launches the dead-row cleanup daemon thread.
+    """
+
     default_auto_field = "django.db.models.BigAutoField"
     name = "dashboard"
 
     def ready(self):
-        """
-        Import signals when the app is fully loaded.
-        This is the Django-recommended way to register signals.
+        """Register signals, deferred DB startup tasks, and cleanup daemon.
+
+        Runs once Django has populated the app registry: imports
+        ``dashboard.signals``, subscribes ``_on_first_connection`` to
+        ``connection_created`` (avoiding DB queries inside ``ready()`` itself),
+        and starts the dead-row cleanup thread if allowed by the environment.
         """
         import dashboard.signals  # noqa: F401
 
@@ -326,6 +415,17 @@ class DashboardConfig(AppConfig):
 
     @staticmethod
     def _on_first_connection(sender, connection, **kwargs):
+        """Handle ``connection_created`` by running one-time DB startup work.
+
+        Triggered by the first database connection opened in this process
+        (from any thread). Delegates to the idempotent seed and reconciliation
+        helpers, each guarded by ``_STARTUP_LOCK`` and a process-local flag.
+
+        Args:
+            sender: Signal sender (the database backend connection wrapper).
+            connection: Newly opened Django database connection.
+            **kwargs: Extra signal keyword arguments (unused).
+        """
         # The first connection may be the read replica (read queries are routed
         # there), so do not gate startup work on connection.alias == "default".
         # The seed/reconcile queries below explicitly use the default alias.
@@ -334,6 +434,20 @@ class DashboardConfig(AppConfig):
 
     @staticmethod
     def _seed_niam_reference_tables(sender, connection, **kwargs):
+        """Seed NIAM reference lookup tables once per process (best effort).
+
+        Runs under the re-entrant ``_STARTUP_LOCK`` (an RLock, because the seed's
+        first query re-emits ``connection_created`` while the lock is held).
+        ``_STARTUP_SEEDED`` is set before querying to block that recursive call,
+        and reset on exception so a later connection can retry. Errors are
+        logged and never propagated into connection creation.
+
+        Args:
+            sender: Signal sender (accepted for signal compatibility).
+            connection: Newly opened database connection (accepted for signal
+                compatibility; seeding uses the ``default`` alias internally).
+            **kwargs: Extra signal keyword arguments (unused).
+        """
         global _STARTUP_SEEDED
         with _STARTUP_LOCK:
             if _STARTUP_SEEDED:
@@ -351,6 +465,15 @@ class DashboardConfig(AppConfig):
 
     @staticmethod
     def _reconcile_stale_task_runs_once():
+        """Close stale ``TaskRun`` rows once per process after startup.
+
+        Guarded by ``_STARTUP_LOCK`` and ``_STARTUP_RECONCILED``. Unlike seeding,
+        the flag is set before running, but reset on failure so a subsequent
+        connection can retry; success or failure never blocks requests.
+
+        Returns:
+            None
+        """
         global _STARTUP_RECONCILED
         with _STARTUP_LOCK:
             if _STARTUP_RECONCILED:

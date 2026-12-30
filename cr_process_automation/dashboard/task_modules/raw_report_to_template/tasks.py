@@ -1,3 +1,41 @@
+"""Automation Task 1: "RAW Report to Template".
+
+Orchestrates downloading the nightly ITSM RAW report CSV via Playwright,
+converting qualifying CR rows into the standard planning-sheet workbook,
+and synchronising the planning rows into the master database.
+
+Inputs:
+    - ITSM (BMC Remedy) via Playwright: CRs with ``Scheduled Start Date+`` on
+      or after ``selected_date`` 20:00 and ``Scheduled End Date+`` on or before
+      the next day 08:00 for coordinator groups ``SRF-Packet Core CM Delhi`` or
+      ``SRF-VAS CM Delhi``. The downloaded CSV is read back from disk.
+    - CSV fields such as ``Change ID*+``, ``Status*``, ``Summary*``,
+      ``Priority``, ``Impact*``, ``Region``, ``Site Group``, ``Custom_Field*``
+      and schedule columns. The previous planning workbook is not read as
+      input; it is overwritten.
+
+Outputs:
+    - Raw report CSV ``PS_Core_Raw_Report_YYYY-MM-DD.csv`` under
+      ``RAW_REPORT_DOWNLOAD_FOLDER`` (``{date}`` is the ``dd-Mon-yy`` label) in
+      the primary region folder; the dashboard runner fans this CSV out to the
+      remaining selected region folders.
+    - ``Standard_Planning_Sheet.xlsx`` (``PLANNING_SHEET_WORKBOOK_NAME``, sheet
+      ``Planning_Sheet``) under ``PLANNING_SHEET_DOWNLOAD_FOLDER`` in the
+      primary region, copied by ``run_task`` into every other selected region
+      folder. Only written when filtered CR rows exist.
+    - Active ``MasterCRDatabase`` and ``CRWiseStatus`` rows on the ``default``
+      database for execution date ``selected_date + 1`` day, maintained via
+      Copy-on-Write (CoW) versioning.
+
+Side effects:
+    - Launches headed Chromium, logs in to ITSM (password/OTP prompts through
+      ``runtime``), downloads the CSV, logs out, and closes Playwright handles.
+    - Creates directories, overwrites CSV/XLSX files, creates advisory lock
+      files via ``file_lock``, and deactivates/inserts database rows inside
+      atomic transactions on ``default``.
+    - Mutates ``runtime`` status/auth/download flags and appends to log lists.
+"""
+
 import os
 import shutil
 import uuid
@@ -32,12 +70,32 @@ from dashboard.utils.region_paths import (
 )
 
 def check_admin_status():
+    """Return True when the current process has Windows administrator rights.
+
+    Queries the Windows Shell API ``IsUserAnAdmin`` via ``ctypes``. On any
+    failure (including non-Windows platforms without ``windll``) returns
+    False instead of raising.
+
+    Returns:
+        bool: True if running elevated on Windows, otherwise False.
+    """
     try:
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:
         return False
 
 def common_paths_for_browser_method():
+    """Find an installed Chrome or Brave executable path for the current user.
+
+    Selects candidate install locations based on ``check_admin_status()``:
+    system-wide ``Program Files`` Chrome paths first when elevated, then
+    per-user ``AppData/Local`` Chrome/Brave paths. Returns the first
+    candidate that exists on disk.
+
+    Returns:
+        str | None: Absolute path to an existing browser executable, or
+        None if none of the candidates exist.
+    """
     admin_paths = [
         r"C:\Program Files\Google\Chrome\Application\chrome.exe",
         r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
@@ -49,6 +107,7 @@ def common_paths_for_browser_method():
         os.path.expanduser("~/AppData/Local/BraveSoftware/Brave-Browser/Application/brave.exe"),
     ]
 
+    # Elevated processes prefer system-wide browser installs; others use per-user paths.
     paths = admin_paths if check_admin_status() else user_paths
 
     for path in paths:
@@ -58,10 +117,31 @@ def common_paths_for_browser_method():
 
 
 def encoding_fetcher(csv_file: str) -> str:
+    """Detect the character encoding of a CSV file using charset_normalizer.
+
+    Args:
+        csv_file: Path to the CSV file to inspect.
+
+    Returns:
+        str: Best-guess encoding name reported by ``charset_normalizer``.
+
+    Raises:
+        OSError: If the file cannot be opened or read.
+        AttributeError: If ``best()`` returns None and has no ``encoding``.
+    """
     return cn.from_path(csv_file).best().encoding
 
 
 def chrome_path_returner() -> str:
+    """Return a local Chrome/Brave executable path on Windows only.
+
+    Delegates to ``common_paths_for_browser_method`` on Windows and returns
+    None on other platforms. Note that ``run_task`` does not call this
+    helper; Playwright sessions use ``pcm`` browser resolution.
+
+    Returns:
+        str | None: Browser executable path on Windows, else None.
+    """
     if platform.system() == "Windows":
         return common_paths_for_browser_method()
     return None
@@ -70,6 +150,46 @@ def chrome_path_returner() -> str:
 def raw_report_to_planning_sheet_converter(
     raw_report_file_content: DataFrame, workbook: str | PathLike, logs:List[AnyStr], runtime:dict, selected_date=None, user_name: str = "") -> None:
     
+    """Build the planning-sheet workbook from filtered raw report rows.
+
+    Sets ``runtime["status"]`` to ``"Creating Planning Sheet"``, parses
+    ``Scheduled Start Date+`` with format ``%m/%d/%Y %I:%M:%S %p``, and maps
+    raw report columns into the planning template columns (S.No., CR No,
+    Execution Date = ``selected_date`` + 1 day as ``%d-%m-%Y``, maintenance
+    window ``HH:MM:SS - HH:MM:SS``, Priority, Risk from ``Impact*``, Region,
+    Circle from ``Site Group``, Node Count from ``Custom_Field2``,
+    Activity Description from ``Summary*``, Vendor from ``Custom_Field10``,
+    Team, Scheduled Start/End dates, etc.). Also fills
+    ``Technical Validator`` with ``user_name`` and adds blank
+    ``NIAM Ticket Required (Yes/No)``, ``NIAM Node Type`` and
+    ``Additional Info`` columns.
+
+    Region labels containing Upper North/North/South/West/East Region are
+    normalised to ``North``/``South``/``West``/``East``. Coordinator groups
+    ``SRF-Packet Core CM Delhi`` and ``SRF-VAS CM Delhi`` become ``PS-CORE``
+    and ``VAS``. ``BPMS CR (Yes/No)`` is ``"Yes"`` when ``Summary*`` contains
+    the case-sensitive substring ``"BPMS"``, otherwise ``"No"``.
+
+    Writes the result to sheet ``Planning_Sheet`` with ``index=False``
+    using ``openpyxl`` in ``mode="w"``, replacing the entire workbook.
+
+    Args:
+        raw_report_file_content: Filtered raw report ``DataFrame``.
+        workbook: Destination ``.xlsx`` file path.
+        logs: Mutable log list; exception details are appended here.
+        runtime: Shared task runtime dict; ``status`` is updated.
+        selected_date: Base night date string parseable by ``dateutil``.
+        user_name: Value written into the ``Technical Validator`` column.
+
+    Returns:
+        list: The same ``logs`` list. Despite the ``-> None`` annotation,
+        the function returns ``logs`` on normal completion.
+
+    Raises:
+        Exception: Logs traceback into ``logs`` and re-raises any error
+            (such as missing columns, unparseable dates, or Excel write
+            failures) so callers fail visibly.
+    """
     runtime["status"] = "Creating Planning Sheet"
     try:
         raw_report_file_content["Scheduled Start Date+"] = pd.to_datetime(
@@ -122,6 +242,7 @@ def raw_report_to_planning_sheet_converter(
         new_temp_df["S.No."] = range(1, len(new_temp_df) + 1)
         
         selected_date = dp.parse(selected_date)           
+        # Execution Date is the calendar day after selected_date (the night window start).
         new_temp_df["Execution Date"] = (selected_date + timedelta(days=1)).strftime("%d-%m-%Y")
 
 
@@ -138,6 +259,7 @@ def raw_report_to_planning_sheet_converter(
         new_temp_df["Priority"] = temp_df.loc[:, "Priority"]
         new_temp_df["Risk"] = temp_df.loc[:, "Impact*"]
         new_temp_df["Region"] = temp_df.loc[:, "Region"]
+        # Collapse ITSM region labels onto the short region keys used downstream.
         new_temp_df.loc[new_temp_df["Region"].fillna("").str.contains("Upper North Region", case=False, na=False), "Region"] = "North"
         new_temp_df.loc[new_temp_df["Region"].fillna("").str.contains("North Region", case=False, na=False), "Region"] = "North"
         new_temp_df.loc[new_temp_df["Region"].fillna("").str.contains("South Region", case=False, na=False), "Region"] = "South"
@@ -157,6 +279,7 @@ def raw_report_to_planning_sheet_converter(
         new_temp_df["Vendor"] = temp_df.loc[:, "Custom_Field10"]
 
         new_temp_df["Team"] = temp_df.loc[:, "Coordinator Group*+"]
+        # Map ITSM coordinator group names to internal team labels.
         new_temp_df.loc[new_temp_df["Team"].str.contains("SRF-Packet Core CM Delhi"), "Team"] = "PS-CORE"
         new_temp_df.loc[new_temp_df["Team"].str.contains("SRF-VAS CM Delhi"), "Team"] = "VAS"
 
@@ -164,6 +287,7 @@ def raw_report_to_planning_sheet_converter(
         new_temp_df["Scheduled Start Date+"] = temp_df.loc[:, "Scheduled Start Date+"]
         new_temp_df["Scheduled End Date+"] = temp_df.loc[:, "Scheduled End Date+"]
 
+        # Case-sensitive substring match on Summary; startswith is redundant with contains.
         new_temp_df["BPMS CR (Yes/No)"] = np.where(
                                                 temp_df["Summary*"].str.startswith("BPMS", na=False) |
                                                 temp_df["Summary*"].str.contains("BPMS", na=False),
@@ -176,6 +300,7 @@ def raw_report_to_planning_sheet_converter(
         new_temp_df["NIAM Node Type"] = ""
         new_temp_df["Additional Info"] = ""
         
+        # mode='w' replaces the whole workbook, discarding prior sheets or manual edits.
         writer = pd.ExcelWriter(workbook, engine="openpyxl", mode="w")
         
         new_temp_df.to_excel(writer, sheet_name="Planning_Sheet", index=False)
@@ -196,14 +321,39 @@ def raw_report_to_planning_sheet_converter(
     return logs
 
 def _clean_nan_like_values(df: DataFrame) -> DataFrame:
+    """Return a copy of a DataFrame with null-like tokens normalised to ``""``.
+
+    Replaces ``None``/``pd.isna`` values with ``""``, and replaces string
+    values whose stripped lowercase form is a common missing-value token
+    (``nan``, ``na``, ``n/a``, ``n.a.``, ``n.a``, ``none``, ``null``,
+    ``nat``, ``-``, ``--``, ``<na>``) with ``""``. Other strings are
+    stripped of surrounding whitespace; non-string non-null values pass
+    through unchanged.
+
+    Args:
+        df: Input ``DataFrame`` to clean (not mutated in place).
+
+    Returns:
+        DataFrame: Cleaned copy with the same shape and columns.
+    """
     cleaned_df = df.copy()
 
+    # String tokens treated as missing values after stripping and lowercasing.
     nan_like_tokens = {
         "nan", "na", "n/a", "n.a.", "n.a", "none", "null", "nat",
         "-", "--", "<na>", "NaN", "None", "NULL"
     }
 
     def _clean_value(value):
+        """Clean one scalar value according to ``_clean_nan_like_values`` rules.
+
+        Args:
+            value: Any cell value.
+
+        Returns:
+            Empty string for null/null-like values, stripped string for text,
+            or the original value for non-string non-null values.
+        """
         if value is None:
             return ""
         if pd.isna(value):
@@ -269,6 +419,14 @@ def _localize_series(series: pd.Series) -> pd.Series:
     - Parses to datetime (coerce invalid -> NaT)
     - If naive: localize to current tz (treat CSV values as local wall-clock)
     - If already aware: convert to current tz
+
+    Args:
+        series: Datetime-like ``pd.Series`` to convert.
+
+    Returns:
+        pd.Series: Timezone-aware timestamps in the current timezone.
+            Unparseable values become ``NaT``; ambiguous naive times
+            become ``NaT`` and nonexistent times shift forward.
     """
     current_tz = timezone.get_current_timezone()
 
@@ -290,6 +448,28 @@ def _localize_series(series: pd.Series) -> pd.Series:
 
 
 def _prepare_master_fields_from_planning_sheet(planning_df: DataFrame) -> DataFrame:
+    """Map planning-sheet columns to model field names and coerce types.
+
+    Renames columns using ``column_map`` (covering planning fields plus
+    NIAM and ``Additional Info`` fields), keeps only mapped columns present
+    in the input, applies ``_clean_nan_like_values``, and normalises
+    ``cr_no`` to stripped strings with ``"nan"``/``"NaN"`` turned into
+    ``""``. Parses ``execution_date`` with ``%d-%m-%Y`` (coercing errors to
+    NaT), converts ``scheduled_start_date`` and ``scheduled_end_date`` to
+    timezone-aware local datetimes via ``_localize_series``, and coerces
+    ``sno`` and ``node_count`` to numeric. Finally drops duplicate
+    ``cr_no`` values keeping the first occurrence.
+
+    Args:
+        planning_df: DataFrame read from the ``Planning_Sheet`` worksheet.
+
+    Returns:
+        DataFrame: Deduplicated, model-shaped DataFrame with reset index.
+
+    Raises:
+        KeyError: If required columns such as ``CR No`` or ``Execution Date``
+            are missing from ``planning_df``.
+    """
     column_map = {
         "S.No.": "sno", "MS/Project": "ms_project", "Execution Date": "execution_date",
         "Maintainence Window": "maintenance_window", "CR No": "cr_no", "Priority": "priority",
@@ -334,6 +514,44 @@ def _prepare_master_fields_from_planning_sheet(planning_df: DataFrame) -> DataFr
 
 
 def sync_cr_databases(planning_workbook_df: DataFrame, logs: List[AnyStr], runtime: dict) -> List[AnyStr]:
+    """Synchronise planning rows into ``MasterCRDatabase`` and ``CRWiseStatus``.
+
+    Sets ``runtime["status"]`` to ``"Syncing CR Databases"`` and maps
+    ``planning_workbook_df`` via ``_prepare_master_fields_from_planning_sheet``.
+    Rows are grouped by non-null ``execution_date``; when no execution
+    dates exist, appends a log message and returns ``logs`` immediately.
+
+    For each execution date, runs one ``transaction.atomic(using='default')``
+    block and locks active rows with ``select_for_update()`` on ``default``:
+
+    - Existing active ``MasterCRDatabase`` row for ``cr_no``: deactivates
+      the old master row and matching active ``CRWiseStatus`` row
+      (``is_active=False``), then inserts a new active master version with
+      ``version = old.version + 1`` and ``parent_reference_id = old.pk``,
+      and a new active ``CRWiseStatus`` row with incremented version (or 1
+      if none existed) and status fields reset to ``"Pending"``. Increments
+      ``total_updated_cow``.
+    - No active master row: inserts brand-new active master and status
+      rows with ``version=1`` and ``"Pending"`` statuses. Increments
+      ``total_inserted``.
+
+    Writes only to the ``default`` (master) database; replica sync hooks
+    (Celery ``sync_replica_task`` / ``sync_replica`` command) are commented
+    out and not invoked.
+
+    Args:
+        planning_workbook_df: Planning sheet data read from Excel.
+        logs: Mutable log list receiving summary and exception messages.
+        runtime: Shared runtime dict whose ``status`` is updated.
+
+    Returns:
+        list: The mutated ``logs`` list including inserted/updated counts.
+
+    Raises:
+        Exception: On DB or mapping failure, appends traceback to ``logs``,
+            sets ``runtime["status"] = "Failed"``, and re-raises. Also
+            surfaces missing ``CR No``/``Execution Date`` as ``KeyError``.
+    """
     runtime["status"] = "Syncing CR Databases"
     try:
         mapped_df = _prepare_master_fields_from_planning_sheet(planning_workbook_df)
@@ -342,6 +560,7 @@ def sync_cr_databases(planning_workbook_df: DataFrame, logs: List[AnyStr], runti
         total_inserted = 0
         total_updated_cow = 0
 
+        # Group rows by execution date so each date syncs in one atomic block.
         unique_exec_dates = sorted(mapped_df["execution_date"].dropna().unique())
         print(f"Unique Execution Date: {unique_exec_dates}")
 
@@ -501,6 +720,85 @@ def run_task(
     user_name=None, 
     regions=None
 ):
+    """Execute Task 1 ("RAW Report to Template") end to end.
+
+    Flow:
+        1. Normalises ``GLOBAL_LOGS``/``timestamp_fn``, sets
+           ``runtime["status"] = "Running"`` and ``download_ready = False``,
+           and resets password/OTP prompt values without replacing the
+           ``Event`` objects created by ``make_runtime()``.
+        2. Inside ``with sync_playwright()`` calls ``pcm.itsm_logger`` to
+           launch Chromium (headed), authenticate to ITSM using
+           ``user_email`` and ``runtime`` password/OTP prompts, and save
+           storage state. Calls ``pcm.raw_report_downloader`` to download
+           ``PS_Core_Raw_Report_YYYY-MM-DD.csv`` into
+           ``RAW_REPORT_DOWNLOAD_FOLDER`` for ``primary_region(regions)``
+           (query window 20:00 on ``selected_date`` to 08:00 next day for
+           the two SRF coordinator groups). Logs out via ``pcm.itsm_logout``
+           when a page exists, and closes page/context/browser and stops
+           Playwright in ``finally`` (cleanup errors suppressed).
+        3. Early failure exit: if ``raw_report_downloader`` set
+           ``runtime["status"] == "No CRs found"`` (no CSV produced), logs
+           a message, sets ``runtime["status"] = "Failed"`` and returns a
+           ``"Failed"`` result dict.
+        4. Detects CSV encoding on a ``CustomThread`` and reads it with
+           pandas, filtering ``Status*`` to rows containing (case-insensitive
+           regex) ``Request For Authorization``, ``Scheduled For Approval``
+           or ``Request For Change``. (An earlier RFA-only assignment is
+           immediately overwritten.)
+        5. If filtered rows exist: under ``file_lock(planning_workbook)``
+           writes ``Standard_Planning_Sheet.xlsx`` via
+           ``raw_report_to_planning_sheet_converter`` (``runtime["status"]``
+           becomes ``"Creating Planning Sheet"``), reads it back with
+           ``pd.read_excel``, and calls ``sync_cr_databases``
+           (``runtime["status"]`` becomes ``"Syncing CR Databases"``).
+           Then copies the finished primary planning workbook into every
+           other ``selected_region_names(regions)`` folder under each
+           target's ``file_lock`` so Tasks 2+ find a workbook per region.
+
+    Runtime status values:
+        ``"Running"`` during download and initially, ``"No CRs found"``
+        (set by ``pcm.raw_report_downloader`` on empty ITSM results),
+        ``"Creating Planning Sheet"`` and ``"Syncing CR Databases"`` during
+        conversion/sync, and ``"Failed"`` on empty ITSM result or sync
+        error. On normal completion ``run_task`` returns ``"Completed"``
+        in its result dict and the dashboard ``_runner`` assigns it to
+        ``runtime["status"]``; uncaught exceptions are caught by
+        ``_runner``, which sets ``runtime["status"] = "Failed"``.
+
+    File and DB side effects:
+        Writes the raw CSV in the primary region folder (the dashboard
+        runner copies it to other selected region folders via
+        ``publish_region_output`` because task 1 is in
+        ``REGION_FANOUT_TASK_IDS``), creates and distributes
+        ``Standard_Planning_Sheet.xlsx`` per selected region, and performs
+        CoW upserts on ``default`` (the replica sync command is not called).
+
+    Args:
+        request: Django request object (accepted for the task interface;
+            not used inside ``run_task``).
+        task: Task metadata dict containing at least ``name``.
+        runtime: Per-run mutable runtime/status/handshake dictionary.
+        GLOBAL_LOGS: Log list to append messages to (defaults to new list).
+        timestamp_fn: Callable returning formatted timestamps.
+        selected_date: Selected night date string (ISO or dateutil-parsable).
+        user_email: ITSM account email used for login.
+        user_name: Username recorded as ``Technical Validator``.
+        regions: Selected region iterable (None handled by helpers as
+            ``"all"`` primary region and empty ``selected_region_names``).
+
+    Returns:
+        dict: With keys ``status``, ``message``, ``download_ready``,
+        ``download_name`` (path to the raw CSV, or ``""`` on no-CR failure),
+        and ``counts`` (always ``{}``). ``status`` is ``"Completed"`` on
+        normal completion (including when CSV exists but no rows match
+        the status filter, which only logs and skips workbook/DB writes)
+        or ``"Failed"`` when ITSM returned no CRs.
+
+    Raises:
+        Exception: Propagates login, download, CSV read, planning-sheet,
+            or DB sync exceptions to the caller after logging details.
+    """
     GLOBAL_LOGS = GLOBAL_LOGS or []
     timestamp_fn = timestamp_fn or _timestamp
 
@@ -542,6 +840,11 @@ def run_task(
                 region=primary_region(regions),
             )
 
+            # raw_report_downloader flags this when ITSM returned no CR at all.
+            # The RAW report CSV is never created in that case, so stop before
+            # any CSV read/planning-sheet work and report a Failure status.
+            no_crs_found = runtime.get("status") == "No CRs found"
+
             if page:
                 GLOBAL_LOGS = pcm.itsm_logout(
                     page, 
@@ -550,6 +853,27 @@ def run_task(
                     GLOBAL_LOGS,
                     timestamp_fn
                     )
+
+            if no_crs_found:
+                region_label = (
+                    ", ".join(selected_region_names(regions))
+                    or primary_region(regions)
+                    or "all regions"
+                )
+                message = (
+                    f"No CR found in ITSM for {selected_date} (region(s): "
+                    f"{region_label}). The RAW report CSV was not created, so "
+                    f"{task['name']} stopped."
+                )
+                GLOBAL_LOGS.append(message)
+                runtime["status"] = "Failed"
+                return {
+                    "status": "Failed",
+                    "message": message,
+                    "download_ready": False,
+                    "download_name": "",
+                    "counts": {},
+                }
 
         except Exception as e:
             GLOBAL_LOGS.append(
@@ -590,6 +914,7 @@ def run_task(
     report_df = pd.read_csv(report_file, encoding=encoding)
 
     report_df_filtered = report_df[report_df["Status*"].str.contains("Request For Authorization", case=False)]
+    # Supersedes the RFA-only filter directly above with a three-status regex.
     valid_status= "|".join(["Request For Authorization", "Scheduled For Approval", "Request For Change"])
     report_df_filtered = report_df[report_df["Status*"].str.contains(valid_status, regex= True, case= False)]
 

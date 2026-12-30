@@ -409,6 +409,101 @@
         background: color-mix(in srgb, var(--muted) 6%, transparent);
     }
 
+    .admin-dash-logdownload[aria-disabled="true"] {
+        opacity: 0.55;
+        pointer-events: none;
+    }
+
+    .admin-dash-logerror {
+        margin: 0 0 8px;
+        color: var(--danger);
+        font-size: 12.5px;
+        font-weight: 600;
+    }
+
+    .admin-dash-logerror:empty {
+        display: none;
+    }
+
+    .admin-dash-filelogview {
+        max-height: 420px;
+    }
+
+    .admin-dash-logtable {
+        width: 100%;
+        border-collapse: collapse;
+        font-family: var(--font-data);
+        font-size: 12px;
+        white-space: normal;
+    }
+
+    .admin-dash-logtable th {
+        position: sticky;
+        top: -10px;
+        z-index: 1;
+        padding: 4px 8px 6px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface-2);
+        color: var(--muted);
+        font-family: var(--font-ui);
+        font-size: 11.5px;
+        font-weight: 700;
+        text-align: left;
+        white-space: nowrap;
+    }
+
+    .admin-dash-logtable td {
+        padding: 3px 8px;
+        border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+        vertical-align: top;
+        overflow-wrap: anywhere;
+    }
+
+    .admin-dash-logtable tr:last-child td {
+        border-bottom: 0;
+    }
+
+    .admin-dash-logcell-time {
+        color: var(--muted);
+        white-space: nowrap;
+    }
+
+    .admin-dash-logbadge {
+        display: inline-block;
+        padding: 0 6px;
+        border-radius: 999px;
+        font-family: var(--font-ui);
+        font-size: 11px;
+        font-weight: 700;
+        line-height: 1.6;
+        white-space: nowrap;
+    }
+
+    .admin-dash-logbadge.level-info {
+        color: var(--info);
+        background: color-mix(in srgb, var(--info) 12%, transparent);
+    }
+
+    .admin-dash-logbadge.level-warning {
+        color: var(--warning);
+        background: color-mix(in srgb, var(--warning) 14%, transparent);
+    }
+
+    .admin-dash-logbadge.level-error {
+        color: var(--danger);
+        background: color-mix(in srgb, var(--danger) 12%, transparent);
+    }
+
+    .admin-dash-logbadge.level-debug {
+        color: var(--muted);
+        background: color-mix(in srgb, var(--muted) 14%, transparent);
+    }
+
+    .admin-dash-lograw td {
+        color: var(--muted);
+        white-space: pre-wrap;
+    }
+
     @media (max-width: 980px) {
         .admin-dash-board {
             grid-template-columns: repeat(2, 1fr);
@@ -462,6 +557,7 @@
                 <input type="date" id="admin-dash-date" name="date">
                 <button type="submit" class="action-btn compact-btn apply-filter-btn">Show</button>
             </form>
+            <a class="action-btn compact-btn apply-filter-btn" href="{% url 'home' %}" title="Go to the home hub">Site</a>
             <a class="action-btn compact-btn apply-filter-btn" href="/admin/models/">Manage data</a>
         </div>
     </header>
@@ -515,6 +611,33 @@
             <p class="admin-dash-empty">Choose a user to view their task log.</p>
         </div>
     </section>
+
+    <section class="admin-dash-logs" id="admin-logs-section" aria-label="Logs">
+        <div class="admin-dash-logs-head">
+            <h3>Logs</h3>
+            <div class="admin-dash-logs-controls">
+                <label for="admin-log-file-select">Log file</label>
+                <select id="admin-log-file-select">
+                    <option value="">Loading log files…</option>
+                </select>
+                <button type="button" class="action-btn compact-btn apply-filter-btn" id="admin-log-file-refresh">Refresh</button>
+                <a class="action-btn compact-btn apply-filter-btn admin-dash-logdownload" id="admin-log-file-download" aria-disabled="true">Download</a>
+                <label for="admin-log-level-filter">Level</label>
+                <select id="admin-log-level-filter">
+                    <option value="">All levels</option>
+                    <option value="INFO">Info</option>
+                    <option value="WARNING">Warning</option>
+                    <option value="ERROR">Error</option>
+                    <option value="DEBUG">Debug</option>
+                </select>
+                <span class="admin-dash-log-source" id="admin-log-file-source"></span>
+            </div>
+        </div>
+        <p class="admin-dash-logerror" id="admin-log-file-error" role="alert"></p>
+        <div class="admin-dash-logview admin-dash-filelogview" id="admin-log-file-viewer" role="log" aria-live="off">
+            <p class="admin-dash-empty">Loading log files…</p>
+        </div>
+    </section>
 </div>
 
 <script>
@@ -538,6 +661,24 @@
         var logSourceEl = document.getElementById("admin-dash-log-source");
         var lastLogSignature = "";
         var logRequestSeq = 0;
+
+        var logFileSelect = document.getElementById("admin-log-file-select");
+        var logFileRefreshBtn = document.getElementById("admin-log-file-refresh");
+        var logFileDownloadLink = document.getElementById("admin-log-file-download");
+        var logFileViewEl = document.getElementById("admin-log-file-viewer");
+        var logFileErrorEl = document.getElementById("admin-log-file-error");
+        var logFileSourceEl = document.getElementById("admin-log-file-source");
+        var logLevelFilterEl = document.getElementById("admin-log-level-filter");
+        var lastFileLogLines = [];
+        var fileListRequestSeq = 0;
+        var fileLogRequestSeq = 0;
+        var LOG_LINE_PATTERN = /^\[(.+?)\] - \[(.+?)\] - \[(.+?)\] - \[(.+?)\] - \[([A-Z]+)\]:- (.*)$/;
+        var LEVEL_CLASSES = {
+            INFO: "level-info",
+            WARNING: "level-warning",
+            ERROR: "level-error",
+            DEBUG: "level-debug"
+        };
 
         var REGION_TASK_SHORT = {
             "CR_Hygiene_Checks": "Hygiene",
@@ -826,12 +967,7 @@
                             "No log lines recorded for this user yet."
                         ));
                     } else {
-                        lines.forEach(function (line) {
-                            logViewEl.appendChild(
-                                el("div", "admin-dash-logline", line)
-                            );
-                        });
-                        logViewEl.scrollTop = logViewEl.scrollHeight;
+                        renderStructuredLogLines(lines, logViewEl);
                     }
                     if (logSourceEl) {
                         logSourceEl.textContent =
@@ -845,6 +981,208 @@
                 .catch(function () {
                     if (seq !== logRequestSeq) return;
                     showLogMessage("Could not load this user's log.");
+                });
+        }
+
+        function setLogFileError(message) {
+            logFileErrorEl.textContent = message || "";
+        }
+
+        function updateLogFileDownload() {
+            var selected = logFileSelect.value;
+            if (selected) {
+                logFileDownloadLink.href =
+                    "/admin/logs/download/?" +
+                    new URLSearchParams({ path: selected }).toString();
+                logFileDownloadLink.setAttribute(
+                    "download",
+                    selected.split("/").pop()
+                );
+                logFileDownloadLink.setAttribute("aria-disabled", "false");
+            } else {
+                logFileDownloadLink.removeAttribute("href");
+                logFileDownloadLink.removeAttribute("download");
+                logFileDownloadLink.setAttribute("aria-disabled", "true");
+            }
+        }
+
+        function showLogFileEmpty(message) {
+            logFileViewEl.replaceChildren(el("p", "admin-dash-empty", message));
+            logFileSourceEl.textContent = "";
+        }
+
+        function renderStructuredLogLines(lines, targetEl) {
+            var viewer = targetEl || logFileViewEl;
+            viewer.replaceChildren();
+            if (!lines.length) {
+                viewer.appendChild(el(
+                    "p",
+                    "admin-dash-empty",
+                    "This log file has no lines yet."
+                ));
+                return;
+            }
+
+            var table = el("table", "admin-dash-logtable");
+            var head = el("thead");
+            var headRow = el("tr");
+            ["Timestamp", "User", "Role", "Task", "Level", "Message"].forEach(
+                function (label) {
+                    var th = el("th", null, label);
+                    th.setAttribute("scope", "col");
+                    headRow.appendChild(th);
+                }
+            );
+            head.appendChild(headRow);
+            table.appendChild(head);
+
+            var body = el("tbody");
+            lines.forEach(function (line) {
+                var match = LOG_LINE_PATTERN.exec(line);
+                var row = el("tr");
+                if (match) {
+                    row.appendChild(el("td", "admin-dash-logcell-time", match[1]));
+                    row.appendChild(el("td", null, match[2]));
+                    row.appendChild(el("td", null, match[3]));
+                    row.appendChild(el("td", null, match[4]));
+                    var levelCell = el("td");
+                    levelCell.appendChild(el(
+                        "span",
+                        "admin-dash-logbadge " + (LEVEL_CLASSES[match[5]] || "level-debug"),
+                        match[5]
+                    ));
+                    row.appendChild(levelCell);
+                    row.appendChild(el("td", null, match[6]));
+                } else {
+                    row.className = "admin-dash-lograw";
+                    var rawCell = el("td", null, line);
+                    rawCell.colSpan = 6;
+                    row.appendChild(rawCell);
+                }
+                body.appendChild(row);
+            });
+            table.appendChild(body);
+            viewer.appendChild(table);
+            viewer.scrollTop = viewer.scrollHeight;
+        }
+
+        function filterFileLogLines(lines) {
+            var level = logLevelFilterEl ? logLevelFilterEl.value : "";
+            if (!level) return lines;
+            return lines.filter(function (line) {
+                var match = LOG_LINE_PATTERN.exec(line);
+                return !!match && match[5] === level;
+            });
+        }
+
+        function renderFileLogLines() {
+            var lines = filterFileLogLines(lastFileLogLines);
+            renderStructuredLogLines(lines, logFileViewEl);
+            logFileSourceEl.textContent = "Showing " + lines.length + " of " +
+                lastFileLogLines.length + " lines";
+        }
+
+        function loadLogFileContent() {
+            var selected = logFileSelect.value;
+            updateLogFileDownload();
+            var seq = ++fileLogRequestSeq;
+            if (!selected) {
+                showLogFileEmpty("Select a log file to view its contents.");
+                return;
+            }
+
+            showLogFileEmpty("Loading log lines…");
+            var params = new URLSearchParams({ path: selected, max_lines: "500" });
+            fetch("/admin/logs/view/?" + params.toString(), {
+                headers: { "X-Requested-With": "XMLHttpRequest" }
+            })
+                .then(function (response) {
+                    return response.json().then(function (data) {
+                        return { ok: response.ok, data: data };
+                    });
+                })
+                .then(function (result) {
+                    if (seq !== fileLogRequestSeq) return;
+                    var data = result.data;
+                    if (!result.ok || !data || !data.ok) {
+                        var message = (data && data.message) ||
+                            "Could not load this log file.";
+                        setLogFileError(message);
+                        showLogFileEmpty(message);
+                        return;
+                    }
+                    setLogFileError("");
+                    lastFileLogLines = data.lines || [];
+                    renderFileLogLines();
+                })
+                .catch(function () {
+                    if (seq !== fileLogRequestSeq) return;
+                    setLogFileError("Could not load this log file.");
+                    showLogFileEmpty("Log file unavailable right now.");
+                });
+        }
+
+        function setLogFileListPlaceholder(text) {
+            logFileSelect.replaceChildren();
+            var option = el("option", null, text);
+            option.value = "";
+            logFileSelect.appendChild(option);
+            updateLogFileDownload();
+        }
+
+        function loadLogFiles() {
+            var previous = logFileSelect.value;
+            var seq = ++fileListRequestSeq;
+            fetch("/admin/logs/files/", {
+                headers: { "X-Requested-With": "XMLHttpRequest" }
+            })
+                .then(function (response) {
+                    return response.json().then(function (data) {
+                        return { ok: response.ok, data: data };
+                    });
+                })
+                .then(function (result) {
+                    if (seq !== fileListRequestSeq) return;
+                    var data = result.data;
+                    if (!result.ok || !data || !data.ok) {
+                        var message = (data && data.message) ||
+                            "Could not load the log file list.";
+                        setLogFileError(message);
+                        setLogFileListPlaceholder("Log files unavailable");
+                        showLogFileEmpty(message);
+                        return;
+                    }
+                    setLogFileError("");
+                    var files = data.files || [];
+                    if (!files.length) {
+                        setLogFileListPlaceholder("No log files found");
+                        showLogFileEmpty(
+                            "No log files are available yet. Once automation writes logs, they will appear here."
+                        );
+                        return;
+                    }
+
+                    logFileSelect.replaceChildren();
+                    files.forEach(function (entry) {
+                        var label = entry.category === "user"
+                            ? "User: " + entry.name
+                            : "App: " + entry.path;
+                        var option = el("option", null, label);
+                        option.value = entry.path;
+                        logFileSelect.appendChild(option);
+                    });
+                    var stillThere = files.some(function (entry) {
+                        return entry.path === previous;
+                    });
+                    logFileSelect.value = stillThere ? previous : files[0].path;
+                    loadLogFileContent();
+                })
+                .catch(function () {
+                    if (seq !== fileListRequestSeq) return;
+                    var message = "Could not load the log file list.";
+                    setLogFileError(message);
+                    setLogFileListPlaceholder("Log files unavailable");
+                    showLogFileEmpty(message);
                 });
         }
 
@@ -921,7 +1259,20 @@
         logUserSelect.addEventListener("change", loadUserLogs);
         logRefreshBtn.addEventListener("click", loadUserLogs);
 
+        logFileSelect.addEventListener("change", function () {
+            setLogFileError("");
+            loadLogFileContent();
+        });
+        logFileRefreshBtn.addEventListener("click", function () {
+            setLogFileError("");
+            loadLogFiles();
+        });
+        if (logLevelFilterEl) {
+            logLevelFilterEl.addEventListener("change", renderFileLogLines);
+        }
+
         firstPaint();
+        loadLogFiles();
         setInterval(refresh, 10000);
     })();
 </script>

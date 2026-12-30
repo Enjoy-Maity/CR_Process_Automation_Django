@@ -13,6 +13,13 @@ Roles form a **linear hierarchy** (lowest rank first):
 Executor (0) < Night-SPOC (1) < Validator (2) < Admin (3)
 ```
 
+```mermaid
+flowchart LR
+    Executor["Executor (0)"] --> NightSPOC["Night-SPOC (1)"]
+    NightSPOC --> Validator["Validator (2)"]
+    Validator --> Admin["Admin (3)"]
+```
+
 - **Admin is a superset of all lower roles** — a section gated at
   `min_role: Validator` is open to Validators *and* Admins.
 - Unknown or blank roles rank as **Executor** (fail closed to the smallest
@@ -112,3 +119,28 @@ guard; a role gate there would break executors working their own CRs.
 
 The home hub, sidebar, 403 context and enforcement all update from the single
 registry row — no other surface needs touching.
+
+## 7. Role-scoped feature layout
+
+For further role-based features and applications, organise files by role in
+the hierarchy instead of mixing them into shared modules:
+
+```
+cr_process_automation/dashboard/features/<role_key>/
+├── views.py            # pages and JSON APIs for that role
+├── urls.py             # included from dashboard/urls.py
+├── tasks/              # task modules owned by the role
+├── templates/dashboard/<role_key>/
+└── static/dashboard/<role_key>/
+
+cr_process_automation/Tests/dashboard/features/<role_key>/
+└── test_*.py           # tests mirror the feature tree
+```
+
+- `<role_key>` follows the hierarchy in section 1 (`executor`,
+  `night_spoc`, `validator`, `admin`).
+- Cross-role/shared code stays in `dashboard/utils/`, `dashboard/models.py`
+  and `dashboard/access.py`.
+- Folder placement is organisation only: every page/API still needs
+  `@access.module_access(...)` / `@access.module_access_json(...)` as in
+  section 6.

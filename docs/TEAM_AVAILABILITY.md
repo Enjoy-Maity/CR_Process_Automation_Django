@@ -23,6 +23,10 @@ Constraints: **unique `(user, date)`**; index on `(date, status)`.
 
 ## 2. Pages
 
+![Team Availability page](images/team-availability.png)
+
+![Team Availability Analysis page](images/team-availability-analysis.png)
+
 - **`/team/availability/`** (entry): date picker (bounded: at most 1 day in
   the future, 5 years back), one row per active member with a segmented
   status control (Available/Absent/Buffer/Training) and a note field,
@@ -58,7 +62,7 @@ Both pages are gated `@access.module_access("team_availability")` /
 | Endpoint | Contract |
 | --- | --- |
 | `POST /api/team/availability/bulk-update/` | Body: `date` + per-member `{user_id, status, note}` rows. Validates every row, then performs a **batch upsert** via `bulk_create(update_conflicts=True)` inside one `transaction.atomic(using="default")`; sets `updated_by`. Broadcasts the change **after the transaction commits**, so a rolled-back write is never announced. Echoes a `client_nonce` so the originating tab can ignore its own echo. |
-| `GET /api/team/availability/analysis/?range=day\|1m\|3m\|6m\|1y[&date=][&day_type=working\|holiday\|weekend]` | Aggregates over an **exact N-day inclusive window** ending at the selected date (`ANALYSIS_RANGE_DAYS`: day=1, 1m=30, 3m=90, 6m=180, 1y=365). `day_type` (default `working`, invalid values → 400) picks one exclusive day category: **weekend first, then holiday, else working**; holiday/weekend records never leak into working-day figures. Returns KPI/per-member counts for that category plus `day_counts` (dates per category), `day_type`, and per-member `total_availability` (= Available + Buffer + Training), `holiday_available` / `weekend_available` (Available + Buffer + Training recorded on holiday / weekend dates) and `availability_pct` (= `total_availability / day_counts[day_type] * 100`). |
+| `GET /api/team/availability/analysis/?range=day\|1m\|3m\|6m\|1y[&date=][&day_type=working\|holiday\|weekend]` | Aggregates over an **exact N-day inclusive window** ending at the selected date (`ANALYSIS_RANGE_DAYS`: day=1, 1m=30, 3m=90, 6m=180, 1y=365; `date` defaults to today, invalid → 400). `day_type` (default `working`, invalid values → 400) picks one exclusive day category: **weekend first, then holiday, else working**; holiday/weekend records never leak into working-day figures. Returns KPI/per-member counts for that category plus `day_counts` (dates per category), `day_type`, and per-member `total_availability` (= Available + Buffer + Training), `holiday_available` / `weekend_available` (Available + Buffer + Training recorded on holiday / weekend dates) and `availability_pct` (= `total_availability / day_counts[day_type] * 100`). |
 | `GET /team/availability/?format=json&date=YYYY-MM-DD` | Lightweight per-date list (`{date, entries: [{user_id, status, note}]}`) used by the **polling fallback**; members default to `Available`. |
 
 ## 4. Realtime updates
@@ -108,6 +112,16 @@ Channels consumer `TeamAvailabilityConsumer`
   `office_location` profile field that selects their calendar.
 - **Weekends are derived, never stored**: Saturday/Sunday are non-working days
   on every week (`utils/working_days.is_weekend`).
+
+```mermaid
+flowchart TD
+    D["Each date in the selected range"] --> W{"Saturday or Sunday?"}
+    W -- yes --> Weekend["Weekend bucket"]
+    W -- no --> H{"In HolidayCalendar?"}
+    H -- yes --> Holiday["Holiday bucket"]
+    H -- no --> Working["Working-day bucket"]
+```
+
 - **Importing the Ericsson calendar** (Excel/CSV/PDF, tolerant row parser;
   PDF tables extracted with `pdfplumber`, handling the EGI PDF's
   `Occassion` spelling and its "Please note ... highlighted in orange"

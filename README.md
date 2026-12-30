@@ -15,6 +15,19 @@ Static files are served by **WhiteNoise** from Django itself, so the app is
 self-contained and an external reverse proxy (nginx) is optional — though it is
 recommended in production for TLS and caching.
 
+```mermaid
+flowchart LR
+    User["Browser dashboard"] --> Django["Django app<br/>WSGI: Waitress / Gunicorn"]
+    Django --> Registry["RUN_REGISTRY<br/>per-user runtimes"]
+    Registry --> Tasks["Task modules<br/>isolated background threads"]
+    Tasks --> Portals["ITSM / NIAM portals<br/>via Playwright"]
+    Tasks --> Artifacts["Per-region Excel / zip artefacts"]
+    Artifacts --> Downloads["Consolidated downloads"]
+    Django --> DB[("SQLite / PostgreSQL<br/>master + replica")]
+    Browser2["Browser page"] --> Helper["Outlook helper :8765"]
+    Helper --> Outlook["Desktop Outlook"]
+```
+
 ## Documentation
 
 | Document | Use it for |
@@ -27,6 +40,18 @@ recommended in production for TLS and caching.
 | [`docs/ROLE_ACCESS.md`](docs/ROLE_ACCESS.md) | Role hierarchy, the `NAV_SECTIONS` access registry, navigation, and page/API gating. |
 | [`docs/TEAM_AVAILABILITY.md`](docs/TEAM_AVAILABILITY.md) | Team availability entry/analysis pages, APIs, and realtime WebSocket updates. |
 | [`docs/MAIL_SERVICE.md`](docs/MAIL_SERVICE.md) | Outlook mail queue, `outlook_bridge` architecture, Mail ID Database, and security controls. |
+
+## Screenshots
+
+| Home hub | CR Planning |
+| --- | --- |
+| ![Home hub](docs/images/home.png) | ![CR Planning](docs/images/cr-planning.png) |
+
+| Team Availability | Team Availability Analysis |
+| --- | --- |
+| ![Team Availability](docs/images/team-availability.png) | ![Team Availability Analysis](docs/images/team-availability-analysis.png) |
+
+More page captures live in [`docs/images/`](docs/images) (login, dashboard, Night-SPOC, Night Execution, Region CRs, CR History, CR-Wise Status, Mail ID Database, NIAM Template DB, NIAM Credentials, Contact Us).
 
 ## Quick start
 

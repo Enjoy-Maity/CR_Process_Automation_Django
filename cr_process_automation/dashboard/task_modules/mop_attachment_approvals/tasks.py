@@ -1,3 +1,46 @@
+"""MOP Attachment & Approvals automation (task 5, ``MOP Attachment & Approvals``).
+
+Attaches Method of Procedure (MOP) links in ITSM (BMC Remedy) for planned CRs of
+the selected night whose ``Install_Test_Plan_Downloads`` step is not marked
+``"Success"``, and writes per-region MOP attachment status workbooks. Although
+``cr_approval_func`` is defined in this module, ``run_task`` currently calls only
+``mop_attachment_func`` (the ``cr_approval_func`` call in ``run_task`` is
+commented out).
+
+Inputs:
+    ``selected_date`` (night date; CRs execute ``date + 1 day``), ``regions``
+    (selected region keys), active ``SelectedDateTable`` rows (rebuilt from
+    ``MasterCRDatabase`` when none exist for the execution date),
+    ``CRWiseStatus`` rows, ``UserManagement`` (employee signum for ``user_email``)
+    and the protocol-to-MOP-link inventory workbook named by environment variable
+    ``MOP_ATTACHMENT_INVENTORY_SHEET`` (``MOP_Link`` sheet, columns ``Protocol``
+    and ``MOP Link``). ITSM login uses ``pcm.session_maker`` (password/OTP entered
+    via ``runtime`` events) and a per-run session storage-state file from
+    ``pcm.get_itsm_session_file_path(runtime)``.
+
+Outputs (files written):
+    Per-region ``MOP_Attachment_Approval_status_<region>.xlsx`` workbooks at the
+    path formatted from ``MOP_ATTACHMENT_CR_APPROVAL_VALIDATION_FILE`` with
+    ``task_date_label(5, date_)`` (``%d-%b-%y``) and region
+    (``HOST_DOWNLOAD_FOLDER/<dd-Mon-yy>/MOP_Attachment_Approvals/<region>/``).
+    Worksheet name is ``MOP Attachment and CR Approval`` with columns ``CR No``,
+    ``Risk``, ``Region``, ``Circle``, ``Activity Description``,
+    ``MOP Attachment Status`` (and ``CR Approval Status`` when the approval
+    helper is used). A per-run ITSM session JSON file is written on login and
+    deleted by ``pcm.session_breaker`` on teardown.
+
+Side effects:
+    Mutates ``CRWiseStatus.MOP_Attachment`` (``"Success"`` / ``"Failed"``) and, for
+    invalid protocols, ``CRWiseStatus.status`` (``"Failed"``) on the ``default``
+    database. When ``SelectedDateTable`` has no active rows for the execution
+    date, deletes ALL rows in ``SelectedDateTable`` and bulk-inserts from
+    ``MasterCRDatabase``. Launches headed Chromium browsers (up to 5 worker
+    threads) against ITSM, logs out and removes the ITSM session file via
+    ``pcm.session_breaker``, mutates ``runtime`` and ``GLOBAL_LOGS``, and uses
+    module-level queues and ``cr_to_*`` lookup dictionaries (the task runner
+    loads a fresh module object per run, isolating these globals).
+"""
+
 import os
 import traceback
 import numpy as np
@@ -43,6 +86,26 @@ cr_to_activity_description_dict = None
 
 
 def mop_attachment_and_cr_approval_sheet_maker(validation_file_path: AnyStr, required_sheet_name: AnyStr, dictionary: Dict[AnyStr, AnyStr]) -> None:
+    """Replace or create a status worksheet seeded with CR metadata.
+
+    Builds one row per key of ``dictionary`` with ``CR No`` and ``Circle``,
+    ``Risk``, ``Region``, ``Activity Description`` looked up from the module-level
+    ``cr_to_*`` dictionaries (empty string fallback). Both ``MOP Attachment
+    Status`` and ``CR Approval Status`` are initialised to ``"Not Initiated"``.
+    Writes with openpyxl in append mode and ``if_sheet_exists="replace"``, so an
+    existing sheet with ``required_sheet_name`` is replaced.
+
+    Args:
+        validation_file_path: Existing workbook path to update.
+        required_sheet_name: Worksheet title to write/replace.
+        dictionary: Mapping whose keys are the CR numbers to list (values unused).
+
+    Returns:
+        None.
+
+    Raises:
+        OSError: If the workbook cannot be opened or saved.
+    """
     global cr_to_circle_dict, cr_to_risk_dict, cr_to_region_dict
     global cr_to_activity_description_dict
     
@@ -84,10 +147,49 @@ def attachment_queue_writer(
     logs: list,
     date_: datetime
 ) -> List[AnyStr]:
+    """Drain result queues and persist per-region statuses to Excel and the database.
+
+    Collects ``(cr, result)`` pairs from ``mop_attachment_queue`` (when
+    ``mop_attachment_task``) and ``cr_approval_queue`` (when ``cr_approval_task``)
+    into one dict, so the last dequeued value for a CR wins. Queued CRs are grouped
+    by lower-cased ``cr_to_region_dict[cr]`` (falling back to ``DEFAULT_REGION``,
+    ``"all"``, when blank). For each region it resolves the validation workbook
+    via ``MOP_ATTACHMENT_CR_APPROVAL_VALIDATION_FILE`` and ``task_date_label(5,
+    date_)``, creates parent directories and a workbook/sheet if missing, and calls
+    ``mop_attachment_and_cr_approval_sheet_maker`` only when the sheet is absent.
+
+    Each CR in the region group is added or updated via ``ExcelModifier`` in
+    ``MOP Attachment Status`` (when ``mop_attachment_task``) or ``CR Approval
+    Status`` (when ``cr_approval_task``; this column wins when both flags are True).
+    Values whose stripped lower-case text is in ``wrong_value_list``
+    (``"faliure"``, ``"not approved"``, ``"tempna"``, ``"none"``, ``"na"``,
+    ``"n/a"``, ``""``) set ``CRWiseStatus.MOP_Attachment`` or ``CR_Approval`` to
+    ``"Failed"`` (otherwise ``"Success"``) under ``select_for_update`` in a
+    ``default`` DB transaction, and fill the status and ``CR No`` cells red
+    (``FF5050``). ``normal_styler()`` styles and saves each workbook. When no
+    items are queued, ``regions_to_crs`` is empty and no files are touched.
+
+    Args:
+        dict_: Mapping used only to build existing-CR metadata / seed values.
+        mop_attachment_task: Drain MOP queue and update MOP status column/field.
+        cr_approval_task: Drain approval queue and update approval column/field.
+        logs: Log list appended in place with one message per updated workbook.
+        date_: Night date used to build the date folder label.
+
+    Returns:
+        List[AnyStr]: The same ``logs`` list (possibly with string entries appended;
+        note other helpers append tuples to logs).
+
+    Raises:
+        CRWiseStatus.DoesNotExist: If a queued CR has no active ``CRWiseStatus`` row.
+        OSError: If validation workbooks cannot be created, locked or saved.
+    """
     required_sheetname = "MOP Attachment and CR Approval"
     red_color = "FF5050"
+    # Legacy list includes the misspelling "faliure"; matched after strip().lower().
     wrong_value_list = ["faliure", "not approved", "tempna", "none", "na", "n/a", ""]
     
+    # Drain selected queues; the last dequeued entry for a CR overwrites earlier ones.
     items_dict = {}
     
     if mop_attachment_task:
@@ -165,6 +267,7 @@ def attachment_queue_writer(
             # print(f"{cr = }")
             dimension = excel_modifier_obj.worksheet.calculate_dimension()
             
+            # Fresh/empty sheet: bootstrap metadata cells before setting the status.
             if dimension == 'A1:A1':
                 excel_modifier_obj.value_adder("CR No", value=cr, row=row_index)
                 row_index = excel_modifier_obj.get_row_based_on_value("CR No", cr)
@@ -207,6 +310,7 @@ def attachment_queue_writer(
             excel_modifier_obj.value_adder(column_name, value=items_dict[cr], row=row_index)
 
 
+            # Lock the active CRWiseStatus row so concurrent status writers do not race.
             with transaction.atomic(using='default'):
                 cr_row = CRWiseStatus.objects.using('default').select_for_update().get(cr_no=cr, is_active=True)
                 value = str(items_dict[cr]).strip().lower()
@@ -241,6 +345,22 @@ def attachment_queue_writer(
 
 
 def blank_error_protocol_db_updater(list_of_crs: List[AnyStr]):
+    """Mark active ``CRWiseStatus`` rows as ``Failed`` for invalid-protocol CRs.
+
+    Runs inside one ``transaction.atomic(using="default")`` block, locking each
+    active ``CRWiseStatus`` row with ``select_for_update`` and setting its general
+    ``status`` column (not ``MOP_Attachment``) to ``"Failed"``. Replica sync hook
+    is commented out.
+
+    Args:
+        list_of_crs: CR numbers (``cr_no`` values) to mark as Failed.
+
+    Returns:
+        None.
+
+    Raises:
+        CRWiseStatus.DoesNotExist: Rolls back the whole transaction when raised.
+    """
     with transaction.atomic(using='default'):
         for cr in list_of_crs:
             cr_row = CRWiseStatus.objects.using('default').select_for_update().get(cr_no=cr, is_active=True)
@@ -252,6 +372,27 @@ def blank_error_protocol_db_updater(list_of_crs: List[AnyStr]):
 def planning_cr_mop_attachment_dict_maker(
     mop_attachment_dict: Dict[AnyStr, AnyStr], planning_sheet_df: pd.DataFrame
 ) -> Dict[AnyStr, AnyStr]:
+    """Build a CR-to-MOP-notes mapping from planning ``Protocol`` values.
+
+    For each unique ``CR No`` in ``planning_sheet_df`` (compared as strings,
+    though row selection compares ``planning_sheet_df["CR No"]`` against the
+    string value), gathers comma-separated ``Protocol`` tokens lower-cased and
+    stripped across all rows for that CR, de-duplicates them with ``set`` (so
+    ordering is not stable), keeps tokens present as keys of
+    ``mop_attachment_dict`` and joins their MOP links with newlines after the
+    prefix ``"MOP Links:\n"`` (prefix alone when no protocol matches).
+
+    Args:
+        mop_attachment_dict: Mapping of lower-cased protocol name to MOP link.
+        planning_sheet_df: Planning rows containing ``CR No`` and ``Protocol``.
+
+    Returns:
+        Dict[AnyStr, AnyStr]: ``CR No`` (string) -> ``"MOP Links:\n..."`` text used
+        as the ITSM MOP notes field.
+
+    Raises:
+        KeyError: If ``CR No`` or ``Protocol`` columns are absent.
+    """
     result_dict = {}
     Planning_sheet_protocol_column_name = "Protocol"
     unique_crs_in_planning_sheet = planning_sheet_df['CR No'].astype(str).str.strip().unique()
@@ -272,6 +413,7 @@ def planning_cr_mop_attachment_dict_maker(
                     for protocol in protocols
                     if str(protocol).strip().lower() != "TempNA"
                 ]
+                # set() de-duplicates protocols, so the joined MOP link order is not stable.
                 protocols = list(set(protocols))
                 mop_links_to_be_attached.extend(protocols)
                 mop_links_to_be_attached = list(set(mop_links_to_be_attached))
@@ -303,6 +445,28 @@ def planning_cr_mop_attachment_dict_maker(
 
 
 def cr_protocol_to_mop_attachment_dict_maker(logs: List[AnyStr]) -> Tuple[Dict[AnyStr, AnyStr], pd.DataFrame, List[AnyStr]]:
+    """Load Protocol-to-MOP-link mappings from the MOP inventory workbook.
+
+    Reads the workbook at ``os.getenv("MOP_ATTACHMENT_INVENTORY_SHEET")`` only
+    when the path exists and ends with ``.xlsx``, ``.xls`` or ``.xlsm`` (opened
+    with ``engine="openpyxl"``). From sheet ``MOP_Link`` it replaces NaN with
+    ``"TempNA"`` and drops rows whose ``Protocol`` is ``""`` or ``"TempNA"``
+    (after stripping; case-sensitive comparison). Remaining rows map stripped
+    lower-cased ``Protocol`` to stripped ``MOP Link``; later duplicate protocols
+    overwrite earlier ones.
+
+    Args:
+        logs: Log list appended in place (timestamped tuples for read start/errors).
+
+    Returns:
+        Tuple[dict, pd.DataFrame, list]: ``(protocol_to_link, inventory_df, logs)``.
+
+    Raises:
+        Exception: Read/parse errors from openpyxl/pandas are logged and re-raised.
+        UnboundLocalError: When the inventory file is missing or does not have one
+            of the accepted extensions, ``inventory_sheet_df`` is never bound and
+            the return statement raises ``UnboundLocalError``.
+    """
     result = {}
 
     sheet_name = "MOP_Link"
@@ -325,6 +489,7 @@ def cr_protocol_to_mop_attachment_dict_maker(logs: List[AnyStr]) -> Tuple[Dict[A
         excel_file = pd.ExcelFile(inventory_workbook_name, engine="openpyxl")
         try:
             inventory_sheet_df = pd.read_excel(excel_file, sheet_name=sheet_name)
+            # Normalise blanks to TempNA so blank protocol rows drop out in the filter below.
             inventory_sheet_df = inventory_sheet_df.where(
                 ~pd.isna(inventory_sheet_df), "TempNA"
             )
@@ -360,6 +525,37 @@ def crs_with_blank_or_wrong_protocols_finder(
     df: pd.DataFrame,
     logs: List[AnyStr]
 ) -> Tuple[List[AnyStr], bool, List[AnyStr]]:
+    """Validate CR protocols against the inventory and compute the MOP run gate.
+
+    Builds lower-cased ``Protocol`` tokens per unique non-null CR from ``df``
+    (splits comma-separated values) and flags tokens not in the unique lower-cased
+    ``inventory_sheet_df`` protocols. ``tempna`` mismatches are relabelled
+    ``"Blank Entry"`` and error lists per CR are de-duplicated. Three outcomes:
+
+    * No errors: logs and returns ``([], True, logs)``.
+    * Only ``Blank Entry`` errors (all CRs with errors): marks ``Planning Status
+      == "planned"`` error CRs as ``CRWiseStatus.status = "Failed"`` via a joined
+      thread, returns ``(all_error_crs, True, logs)`` so ``mop_attachment_func``
+      excludes them and still processes the remaining CRs.
+    * Any non-blank error (or mixed error types): marks every error CR's
+      ``CRWiseStatus.status`` as ``"Failed"`` via a joined thread, logs the error
+      details, and returns ``([], False, logs)`` (``result_list`` stays empty and
+      ``False`` blocks MOP attachment for the run).
+
+    Thread exceptions inside ``blank_error_protocol_db_updater`` are not
+    re-raised in the calling thread.
+
+    Args:
+        inventory_sheet_df: DataFrame whose ``Protocol`` column lists valid entries.
+        df: Full planning DataFrame with ``CR No``, ``Protocol``, ``Planning Status``.
+        logs: Log list appended in place with strings or message tuples.
+
+    Returns:
+        Tuple[list, bool, list]: ``(cr_numbers_to_skip, proceed_flag, logs)``.
+
+    Raises:
+        KeyError: If required DataFrame columns are missing.
+    """
     result_list = []
     temp_flag = False
     
@@ -472,6 +668,7 @@ def crs_with_blank_or_wrong_protocols_finder(
                         f"CRs with blank entry in protocols: \n{'\n\t'.join(planned_crs_with_blank_protocols)}"
                     )
 
+                    # Run DB updates in a joined thread; exceptions inside it do not propagate here.
                     thread = Thread(target=blank_error_protocol_db_updater, args=(planned_crs_with_blank_protocols,),)
 
                     thread.start()
@@ -530,6 +727,38 @@ def thread_task(
     username: str = "",
     session_file: Optional[str] = None,
 ):
+    """Worker: attach MOP links or approve a batch of CRs in ITSM with Playwright.
+
+    Launches headed Chromium (``headless=False``) using ``pcm.get_browser()`` and
+    opens a context from ``session_file`` (or ``ITSM_SESSION_FILE`` env var) and a
+    page via ``pcm.new_page_opener``. Iterates ``cr_batch``:
+
+    * ``cr_approval=True``: calls ``pcm.cr_approval_func(cr, page, username)`` and
+      puts ``(cr, result)`` on ``cr_approval_queue``.
+    * ``cr_approval=False``: calls ``pcm.mop_attachment_func(cr,
+      mop_attachment_string_dict[cr], page, True)`` (locking enabled) and puts
+      ``(cr, result)`` on ``mop_attachment_queue``.
+
+    Exceptions inside the CR loop are caught once for the batch, appended to local
+    ``logs`` and not re-raised, so remaining CRs in the batch are skipped.
+    ``finally`` forwards serializable ``logs`` entries to ``glogs`` (when set),
+    closes page/context/browser, stops Playwright (also managed by the ``with``
+    block) and sets the local ``stop_event`` (not shared with callers).
+
+    Args:
+        cr_batch: CR numbers assigned to this worker.
+        cr_approval: True for CR approval, False for MOP link attachment.
+        mop_attachment_string_dict: CR -> MOP notes text (required when False).
+        username: Lower-case employee signum used by ``pcm.cr_approval_func``.
+        session_file: Browser storage-state JSON path.
+
+    Returns:
+        None: Per-CR outcomes are delivered through the module-level queues.
+
+    Raises:
+        Exception: Browser launch or page-opening failures before the ``try``
+            block propagate to the submitting future.
+    """
     global glogs
     stop_event = Event()
     logs = []
@@ -610,6 +839,40 @@ def mop_attachment_func(
     date_: datetime,
     username: str = "",
 ) -> List[AnyStr]:
+    """Run the MOP attachment stage over a planning DataFrame.
+
+    Copies ``df`` and drops rows where ``CR No`` or ``Protocol`` equals
+    ``"TempNA"`` (case-sensitive), loads ``(mop_attachment_dict,
+    inventory_sheet_df)`` from ``cr_protocol_to_mop_attachment_dict_maker`` and
+    runs ``crs_with_blank_or_wrong_protocols_finder`` on the full copy. Only when
+    its gate flag is True does it exclude CRs returned in
+    ``crs_with_blank_protocols``, build ``planning_cr_mop_attachment_dict`` and
+    split ``unique_crs_in_planning_sheet`` into batches of 10 with
+    ``bm.main_method``. If batching succeeds it obtains an ITSM session by looping
+    ``pcm.session_maker`` until True, submits every batch to a 5-worker
+    ``ThreadPoolExecutor`` running ``thread_task`` with ``cr_approval=False``,
+    waits on all futures, and calls ``pcm.session_breaker(runtime=runtime)`` to
+    log out and delete the session file. Afterwards, when ``mop_attachment_queue``
+    is not None, flushes queued results through ``attachment_queue_writer`` with
+    ``(mop_attachment_task=True, cr_approval_task=False)``.
+
+    Body exceptions (including the inventory ``UnboundLocalError`` and worker
+    ``future.result()`` errors) are caught and appended to ``logs``; ``finally``
+    drains remaining items from ``glogs`` into ``logs``.
+
+    Args:
+        df: Planning DataFrame (already filtered to planned, region-selected CRs).
+        task: Task dict passed to ``pcm.session_maker``.
+        runtime: Runtime dict for login handshakes and session file paths.
+        timestamp_fn: Timestamp callable forwarded to ``session_maker``.
+        user_email: User email forwarded to ``session_maker``.
+        logs: Log list extended and returned.
+        date_: Night date used for status workbook paths.
+        username: Lower-case employee signum (unused in MOP branch of worker).
+
+    Returns:
+        List[AnyStr]: The ``logs`` list (may contain strings and tuples).
+    """
     global mop_attachment_queue
     try:
         full_df = df.copy(deep=True)
@@ -646,6 +909,7 @@ def mop_attachment_func(
                     session_file = pcm.get_itsm_session_file_path(runtime)
                     # print(batches)
 
+                    # Block until ITSM login (password/OTP via runtime events) yields a session.
                     while not session_created:
                         session_created, logs = pcm.session_maker(
                             logs,
@@ -674,6 +938,7 @@ def mop_attachment_func(
                     
                     pcm.session_breaker(runtime=runtime)
         
+                # Queue instances are always truthy; this checks that run_task initialised it.
                 if mop_attachment_queue:
                     logs = attachment_queue_writer(planning_cr_mop_attachment_dict, True, False, logs, date_)
     
@@ -701,6 +966,35 @@ def cr_approval_func(
     date_: datetime,
     username:str=""
 ) -> List[AnyStr]:
+    """Run the ITSM CR approval stage (helper not currently called by ``run_task``).
+
+    Builds a local ``cr_approval_task_status_dict`` labelling rows whose
+    ``Planning Status`` is not exactly ``"Planned"`` as ``"CR is not in Planned
+    State"`` (never persisted or returned). Filters ``df`` to ``CR No !=
+    "TempNA"``, ``Planning Status`` equal to ``"planned"`` case-insensitively, and
+    ``len(CR No) > 10`` (a length heuristic to skip short/FNI-style identifiers).
+    When rows remain, loops ``pcm.session_maker`` until an ITSM session is
+    created, batches CRs via ``bm.main_method`` (size 10), runs up to 5
+    ``thread_task`` workers with ``cr_approval=True`` and
+    ``pcm.cr_approval_func`` on the page, breaks the ITSM session via
+    ``pcm.session_breaker`` and writes ``cr_approval_queue`` results with
+    ``attachment_queue_writer(..., False, True, ...)`` (which updates
+    ``CRWiseStatus.CR_Approval``). Exceptions are caught and appended to ``logs``;
+    ``finally`` drains ``glogs`` into ``logs``.
+
+    Args:
+        df: Planning DataFrame with ``CR No`` and ``Planning Status``.
+        task: Task dict for ``pcm.session_maker``.
+        runtime: Runtime dict for login handshakes and session files.
+        timestamp_fn: Timestamp callable forwarded to ``session_maker``.
+        user_email: User email forwarded to ``session_maker``.
+        logs: Log list extended and returned.
+        date_: Night date for status workbook paths.
+        username: Employee signum passed to ``pcm.cr_approval_func`` in workers.
+
+    Returns:
+        List[AnyStr]: The ``logs`` list (strings and tuples).
+    """
     try:
         cr_approval_task_status_dict = {}
         df_for_blank_or_discussed_or_swapped = df.loc[
@@ -779,6 +1073,87 @@ def run_task(
     user_name=None, 
     regions=None
 ):
+    """Entry point for task 5 (``MOP Attachment & Approvals``) used by ``start_task``.
+
+    Full flow:
+        1. Initialises fresh module-level ``glogs``, ``cr_approval_queue`` and
+           ``mop_attachment_queue`` ``Queue`` instances (isolated per run because
+           the runner executes a fresh module copy), defaults ``GLOBAL_LOGS`` and
+           ``timestamp_fn``, sets ``runtime["status"] = "Running"`` and
+           ``download_ready = False``, and clears password/OTP values without
+           replacing the ``Event`` objects created by ``make_runtime()``.
+        2. Parses ``selected_date`` with ``dp.parse`` (night date). Ensures an
+           ``MOP Attachment and CR Approval`` workbook exists for each key in
+           ``selected_region_names(regions)`` (or ``["all"]`` when that list is
+           empty) at ``MOP_ATTACHMENT_CR_APPROVAL_VALIDATION_FILE`` with
+           ``task_date_label(5, date_)`` (``%d-%b-%y``).
+        3. Reads active ``SelectedDateTable`` rows for ``execution_date =
+           parsed_date + 1 day`` into a planning DataFrame. If none exist, deletes
+           ALL ``SelectedDateTable`` rows and bulk-creates active
+           ``MasterCRDatabase`` rows for that execution date inside one
+           transaction; returns HTTP 400 ``JsonResponse`` if master is empty.
+        4. Keeps only CRs whose ``CRWiseStatus.Install_Test_Plan_Downloads`` is not
+           ``"success"``, ``Planning Status == "planned"`` and non-blank/non-TempNA
+           CR numbers; filters to ``selected_region_keys`` when non-empty.
+        5. When rows remain, populates ``cr_to_circle_dict``, ``cr_to_risk_dict``,
+           ``cr_to_region_dict`` and ``cr_to_activity_description_dict``, looks up
+           the lower-case ``employee_signum`` for ``user_email`` in
+           ``UserManagement`` and runs ``mop_attachment_func``. When no rows
+           remain, the browser/DB stage is skipped and the function still returns
+           ``Completed`` with ``download_ready=True``. ``cr_approval_func`` is
+           commented out and not invoked.
+
+    Playwright / ITSM usage:
+        Performed inside ``mop_attachment_func`` / ``thread_task``: interactive ITSM
+        login via ``pcm.session_maker`` (password/OTP through ``runtime`` events),
+        storage state saved to ``pcm.get_itsm_session_file_path(runtime)``, up to 5
+        headed Chromium workers opening pages via ``pcm.new_page_opener`` and
+        calling ``pcm.mop_attachment_func`` per CR, then ITSM logout and session
+        file deletion via ``pcm.session_breaker`` (skipped if worker futures raise).
+
+    File writes:
+        Per-region ``MOP_Attachment_Approval_status_<region>.xlsx`` workbooks
+        (sheet ``MOP Attachment and CR Approval``) are created if absent and
+        updated via ``ExcelModifier``. Download name returned points only to the
+        ``primary_region(regions)`` workbook (``region_paths`` returns it unchanged
+        for task 5 because tasks 2-5 write per-region outputs natively).
+
+    Runtime status values:
+        Sets ``runtime["status"]`` to ``"Running"`` and never writes a terminal
+        status itself. ``views.start_task``'s ``_runner`` sets final
+        ``runtime["status"]`` from the returned dict's ``"status"``
+        (``"Completed"``), sets ``"Completed"`` with ``download_ready=False`` for a
+        non-dict return (the HTTP 400 ``JsonResponse`` early return), and sets
+        ``"Failed"`` when an exception escapes.
+
+    Args:
+        request: Django request (accepted for runner signature; unused here).
+        task: Task dict containing ``name`` (and passed to ``session_maker``).
+        runtime: Mutable per-run runtime dictionary.
+        GLOBAL_LOGS: Log list appended in place (new list when falsy).
+        timestamp_fn: Optional timestamp callable (defaults to ``_timestamp``).
+        selected_date: Night date string parseable by ``dateutil.parser.parse``.
+        user_email: Email used to find ``UserManagement.employee_signum``.
+        user_name: Unused (accepted for runner signature compatibility).
+        regions: Selected region names/keys (``None`` defaults internal filter list
+            to NORTH/SOUTH/EAST/WEST and leaves ``selected_region_keys`` empty).
+
+    Returns:
+        dict: ``{"status": "Completed", "message": f"{task['name']} completed
+            successfully.", "download_ready": True, "download_name": str(primary
+            region validation workbook), "counts": {}}`` on normal completion.
+
+        ``django.http.JsonResponse``: HTTP 400 ``{"ok": False, "message": "No CR
+            found for the selected date."}`` when no master CRs exist for
+            ``selected_date + 1 day``.
+
+    Raises:
+        ValueError: If ``selected_date`` is a string ``dateutil`` cannot parse.
+        TypeError: If ``selected_date`` is None or an unsupported type.
+        UserManagement.DoesNotExist: If no user row matches ``user_email``.
+        Exception: Any unexpected error in ``try`` is appended (traceback) to
+            ``GLOBAL_LOGS`` and re-raised (``raise e``).
+    """
     global glogs
     global cr_approval_queue
     global mop_attachment_queue
@@ -848,6 +1223,7 @@ def run_task(
         
         else:
             # print("Line No. 793")
+            # Fallback clears ALL SelectedDateTable rows (every date), then reseeds from master.
             SelectedDateTable.objects.all().delete()
             objects = MasterCRDatabase.objects.filter(execution_date=parsed_date + timedelta(days=1), is_active=True).values(*settings.SELECTED_DATE_TABLE_FIELDS)
             # print(f"{objects = }")
@@ -875,6 +1251,7 @@ def run_task(
         cr_wise_status_df = cr_wise_status_df_maker(parsed_date)
         # cr_wise_status_df = cr_wise_status_df.where(~pd.notna(cr_wise_status_df["CR_Hygiene_Checks"]), "")
         cr_wise_status_df["Install_Test_Plan_Downloads"].fillna("", inplace=True)
+        # Only CRs not marked Success in Install/Test Plan Downloads proceed to MOP attach.
         cr_wise_status_df = cr_wise_status_df.loc[
             cr_wise_status_df["Install_Test_Plan_Downloads"].astype(str).str.lower().str.strip() != 'success'
         ]

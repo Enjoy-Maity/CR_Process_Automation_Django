@@ -13,6 +13,30 @@
         font-size: 13px;
         min-height: 34px;
     }
+    .ta-analysis-page .ta-analysis-date {
+        margin-left: auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--muted);
+    }
+    .ta-analysis-page .ta-analysis-date input[type="date"] {
+        background: var(--surface);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        min-height: 32px;
+        padding: 5px 8px;
+        font-size: 13px;
+        font-family: var(--font-ui);
+    }
+    .ta-analysis-page .ta-analysis-date input[type="date"]:focus-visible {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: 1px;
+        border-color: var(--primary);
+    }
     .ta-analysis-page .ta-kpi-grid {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
@@ -47,10 +71,28 @@
         margin-bottom: 10px;
     }
     .ta-analysis-page .ta-summary-title { margin: 0; font-size: 15px; color: var(--text); }
+    .ta-analysis-page .ta-chip-row {
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 12px;
+    }
+    .ta-analysis-page .ta-daytype-chip {
+        grid-column: 2;
+        justify-self: center;
+        padding: 4px 16px;
+        border-radius: 999px;
+        font-size: 12.5px;
+        font-weight: 700;
+        color: #ffffff;
+        background: linear-gradient(135deg, var(--primary) 0%, #6d5bd0 100%);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, .25);
+    }
     .ta-analysis-page .ta-range-chip {
-        display: block;
+        grid-column: 3;
+        justify-self: end;
         width: fit-content;
-        margin: 0 auto 12px;
         padding: 4px 14px;
         border-radius: 999px;
         font-size: 12.5px;
@@ -144,10 +186,40 @@
         color: #ffffff;
         box-shadow: 0 6px 16px rgba(0, 0, 0, .28);
     }
+    .ta-analysis-page .ta-export-actions {
+        margin-left: auto;
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+    }
+    .ta-analysis-page .ta-export-actions .ta-export-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        text-decoration: none;
+        min-height: 34px;
+        padding: 7px 14px;
+        font-size: 13px;
+        font-weight: 700;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--surface);
+        color: var(--text);
+        white-space: nowrap;
+        cursor: pointer;
+    }
+    .ta-analysis-page .ta-export-actions .ta-export-btn:hover,
+    .ta-analysis-page .ta-export-actions .ta-export-btn:focus-visible {
+        background: var(--primary-soft);
+        color: var(--primary-text);
+        text-decoration: none;
+    }
 </style>
 
 <div class="ta-analysis-page" id="availability-analysis-root"
-     data-analysis-url="{% url 'team_availability_analysis_data' %}">
+     data-analysis-url="{% url 'team_availability_analysis_data' %}"
+     data-export-url="{% url 'team_availability_analysis_export' %}">
     <header class="module-page-head">
         <h2 class="module-page-title">Team Availability Analysis</h2>
         <p class="module-page-desc">Availability trends for the team over the selected period.</p>
@@ -159,12 +231,20 @@
         <button type="button" class="region-tab-btn" data-range="3m" aria-pressed="false">Past 3 Months</button>
         <button type="button" class="region-tab-btn" data-range="6m" aria-pressed="false">Past 6 Months</button>
         <button type="button" class="region-tab-btn" data-range="1y" aria-pressed="false">Past Year</button>
+        <label class="ta-analysis-date" for="analysis-date">
+            <span>Date</span>
+            <input type="date" id="analysis-date" value="{{ today }}" aria-label="End date of the analysis window">
+        </label>
     </div>
 
     <div class="range-filter" id="availability-daytype-buttons" role="group" aria-label="Day type">
         <button type="button" class="region-tab-btn active" data-day-type="working" aria-pressed="true">Team Availability</button>
         <button type="button" class="region-tab-btn" data-day-type="holiday" aria-pressed="false">Holidays</button>
         <button type="button" class="region-tab-btn" data-day-type="weekend" aria-pressed="false">Weekends</button>
+        <div class="ta-export-actions" role="group" aria-label="Download analysis">
+            <a href="#" class="ta-export-btn" id="ta-export-xlsx" data-export-format="xlsx" download>Download Excel</a>
+            <a href="#" class="ta-export-btn" id="ta-export-pptx" data-export-format="pptx" download>Download PowerPoint</a>
+        </div>
     </div>
 
     <div class="ta-kpi-grid" id="availability-kpi-grid" aria-live="polite"></div>
@@ -173,7 +253,10 @@
         <div class="ta-summary-head">
             <h3 class="ta-summary-title">Member Availability Breakdown</h3>
         </div>
-        <div class="ta-range-chip" id="analysis-range-caption" aria-live="polite"></div>
+        <div class="ta-chip-row">
+            <span class="ta-daytype-chip" id="analysis-daytype-chip" aria-live="polite"></span>
+            <span class="ta-range-chip" id="analysis-range-caption" aria-live="polite"></span>
+        </div>
 
         <div class="ta-legend" aria-label="Status legend">
             <span class="ta-legend-item"><span class="ta-dot ta-fill-available"></span>Available</span>
@@ -204,12 +287,15 @@
     if (!root) return;
 
     var apiUrl = root.getAttribute("data-analysis-url");
+    var exportUrl = root.getAttribute("data-export-url");
+    var exportLinks = Array.prototype.slice.call(root.querySelectorAll("[data-export-format]"));
     var buttons = Array.prototype.slice.call(root.querySelectorAll("[data-range]"));
     var dayTypeButtons = Array.prototype.slice.call(root.querySelectorAll("[data-day-type]"));
     var kpiGrid = document.getElementById("availability-kpi-grid");
     var tbody = document.getElementById("availability-analysis-tbody");
     var statusLine = document.getElementById("availability-analysis-status");
     var caption = document.getElementById("analysis-range-caption");
+    var dayTypeChip = document.getElementById("analysis-daytype-chip");
     var overallBar = document.getElementById("overall-availability-bar");
     var theadRow = document.getElementById("availability-analysis-head");
     var legendAbsent = document.getElementById("legend-absent");
@@ -223,6 +309,8 @@
     var currentRange = "day";
     var currentDayType = "working";
     var currentDayCounts = { working: 0, holiday: 0, weekend: 0 };
+    var dateInput = document.getElementById("analysis-date");
+    var currentEndDate = dateInput ? dateInput.value : "";
     var requestSeq = 0;
     var DAY_TYPE_LABELS = {
         working: "Working Days",
@@ -242,6 +330,15 @@
         if (className) node.className = className;
         if (text !== undefined && text !== null) node.textContent = String(text);
         return node;
+    }
+
+    function formatDisplayDate(iso) {
+        var match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || "");
+        if (!match) return iso || "";
+        var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                      "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        return parseInt(match[3], 10) + "-" + months[parseInt(match[2], 10) - 1] +
+            "-" + match[1];
     }
 
     function setActiveButton(rangeKey) {
@@ -368,6 +465,18 @@
         });
     }
 
+    function updateExportLinks() {
+        if (!exportUrl) return;
+        exportLinks.forEach(function (link) {
+            var fmt = link.getAttribute("data-export-format");
+            var href = exportUrl + "?format=" + encodeURIComponent(fmt) +
+                "&range=" + encodeURIComponent(currentRange) +
+                "&day_type=" + encodeURIComponent(currentDayType);
+            if (currentEndDate) href += "&date=" + encodeURIComponent(currentEndDate);
+            link.setAttribute("href", href);
+        });
+    }
+
     function loadRange(rangeKey) {
         currentRange = rangeKey;
         setActiveButton(rangeKey);
@@ -381,12 +490,15 @@
     }
 
     function loadData() {
+        updateExportLinks();
         var seq = ++requestSeq;
         statusLine.textContent = "Loading availability data...";
         statusLine.style.display = "block";
 
-        return fetch(apiUrl + "?range=" + encodeURIComponent(currentRange) +
-                     "&day_type=" + encodeURIComponent(currentDayType), {
+        var url = apiUrl + "?range=" + encodeURIComponent(currentRange) +
+            "&day_type=" + encodeURIComponent(currentDayType);
+        if (currentEndDate) url += "&date=" + encodeURIComponent(currentEndDate);
+        return fetch(url, {
             headers: { "X-Requested-With": "XMLHttpRequest" }
         }).then(function (resp) {
             var contentType = (resp.headers.get("content-type") || "").toLowerCase();
@@ -404,6 +516,9 @@
         }).then(function (data) {
             if (seq !== requestSeq) return;
             currentDayCounts = data.day_counts || currentDayCounts;
+            currentEndDate = data.end;
+            if (dateInput) dateInput.value = data.end;
+            updateExportLinks();
             renderHead();
             if (legendAbsent) {
                 legendAbsent.style.display = currentDayType === "working" ? "" : "none";
@@ -417,11 +532,17 @@
             overallBar.parentNode.replaceChild(freshBar, overallBar);
             overallBar = freshBar;
 
+            var rangeText = formatDisplayDate(data.start);
+            if (data.end && data.end !== data.start) {
+                rangeText += " to " + formatDisplayDate(data.end);
+            }
+            caption.textContent = rangeText;
             var activeDayType = data.day_type || currentDayType;
             var activeDays = (data.day_counts || {})[activeDayType] || 0;
-            caption.textContent = data.start + " to " + data.end + " \u00b7 " +
-                DAY_TYPE_LABELS[activeDayType] + " (" + activeDays + " day" +
-                (activeDays === 1 ? "" : "s") + ")";
+            if (dayTypeChip) {
+                dayTypeChip.textContent = DAY_TYPE_LABELS[activeDayType] + " (" +
+                    activeDays + " day" + (activeDays === 1 ? "" : "s") + ")";
+            }
             if (!data.members || !data.members.length) {
                 statusLine.textContent = "No team members found for this range.";
                 statusLine.style.display = "block";
@@ -449,6 +570,14 @@
         });
     });
 
+    if (dateInput) {
+        dateInput.addEventListener("change", function () {
+            currentEndDate = dateInput.value;
+            loadData();
+        });
+    }
+
+    updateExportLinks();
     loadRange(currentRange);
 })();
 </script>

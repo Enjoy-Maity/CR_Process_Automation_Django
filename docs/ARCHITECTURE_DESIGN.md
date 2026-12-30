@@ -23,6 +23,33 @@ Database, Night Execution).
 The server is a **single process with many threads**: per-user task state
 lives in memory (`RUN_REGISTRY`), so the launcher pins `WSGI_WORKERS=1`.
 
+![Home hub in dark theme](images/home.png)
+
+```mermaid
+flowchart TB
+    subgraph Client
+        Browser["User browser"]
+        Outlook["Desktop Outlook"]
+    end
+    subgraph Server["Django server (single process, many threads)"]
+        Views["Views / JSON APIs"]
+        Registry["RUN_REGISTRY"]
+        Workers["Task worker threads"]
+        DB[("SQLite / PostgreSQL<br/>default + replica")]
+    end
+    Portals["ITSM / NIAM portals"]
+    Helper["Outlook local helper :8765"]
+
+    Browser --> Views
+    Views --> Registry
+    Registry --> Workers
+    Views --> DB
+    Workers --> Portals
+    Workers --> DB
+    Browser --> Helper
+    Helper --> Outlook
+```
+
 ## 2. Features
 
 - **CR Planning workbench** — date + region filters with live per-region CR

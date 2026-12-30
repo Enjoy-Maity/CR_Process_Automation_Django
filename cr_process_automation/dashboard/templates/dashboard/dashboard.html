@@ -211,17 +211,7 @@
                     class="dashboard-option-icon"
                     aria-hidden="true"
                 >
-                    {% if option.key == "vendor_wise_analysis" %}
-                        VW
-                    {% elif option.key == "cr_success_rate_analysis" %}
-                        CSR
-                    {% elif option.key == "team_performance_analysis" %}
-                        TPA
-                    {% elif option.key == "automation_cr_analysis" %}
-                        AU
-                    {% else %}
-                        AN
-                    {% endif %}
+                    {% include 'dashboard/_module_icon.html' with icon=option.icon %}
                 </div>
 
                 <h2>{{ option.label }}</h2>
