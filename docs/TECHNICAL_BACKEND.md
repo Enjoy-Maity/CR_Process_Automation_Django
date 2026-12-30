@@ -308,9 +308,14 @@ Resolved files must be under `settings.HOST_DOWNLOAD_FOLDER` or the user's priva
 - Private copies: `settings.MEDIA_ROOT/task_runs/<run_key>/`.
 - NIAM sessions: `settings.MEDIA_ROOT/niam_sessions/niam_session_<run_key>.json`.
 - Status markers: `settings.HOST_DOWNLOAD_FOLDER/.task_status/<task_id>/<date>/<region>.json`.
-- Logs: `<HOST_DOWNLOAD_DIR>/logs/errors.log` and `notice_timing.log`; per-user
-  task logs are mirrored to `<HOST_DOWNLOAD_DIR>/logs/user_logs/<username>.log`
-  with `datetime [username] message` lines.
+- Logs: `LOGS_DIR` (`errors.log`, `notice_timing.log`, rotating `app.log`) plus
+  per-user task logs at `logs/user_logs/<username>.log`. Every line uses the
+  canonical local-time format
+  `[30-Dec-2026, 11:27:00 AM] - [user] - [Role] - [Task] - [INFO]:- message`
+  (`dashboard.utils.log_format.BridgeFormatter`). Admin-only log endpoints:
+  `/admin/logs/files/`, `/admin/logs/view/`, `/admin/logs/download/`.
+- Role/user artefacts: `<parent of HOST_DOWNLOAD_FOLDER>/<Manager|Night_SPOC|Executor|Task_Wise_Automation>/<dd-b-yyyy>/<username>/<feature>/`
+  (`dashboard.utils.role_paths.role_output_dir`); the planner tree is unchanged.
 
 ## 5. Region subsystem
 

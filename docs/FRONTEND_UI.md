@@ -283,6 +283,17 @@ Rows keep a fixed height. Long cell values wrap and scroll vertically inside the
 cell (thin themed scrollbar) instead of stretching the row or being truncated,
 so the table stays scannable while every value remains reachable.
 
+- **Sortable headers** with a sort icon (`⇅` idle, `▲` ascending, `▼`
+  descending) and `aria-sort`; **Execution Date ascending is the default**.
+  Dates compare chronologically (`dd-mm-yyyy` is normalised first) and
+  `Node Count` compares numerically.
+- **Read-through cache** between the fetched data and the table: a selection
+  (date/period + regions) is kept in memory for 5 minutes (max 20 entries) and
+  re-rendered instantly with a `(cached)` note. The **Refresh** button bypasses
+  the cache and refetches.
+- **Date and period are mutually exclusive** but never disabled: choosing a date
+  unchecks the interval buttons, choosing an interval clears the date.
+
 ### Role-based navigation (hub, sidebar, 403)
 
 - `/home/` renders `nav_sections_for_user()` from `dashboard/access.py` as

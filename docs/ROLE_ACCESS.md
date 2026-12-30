@@ -44,7 +44,7 @@ for a role is a **one-row change**.
 | Mail | Validator | Mail Center (**API only, no page**), Mail ID Database |
 | Night-SPOC Tasks | Night-SPOC | Night-SPOC Dashboard (`night_spoc`) |
 | Executor Tasks | Executor | Night Execution, CR Execution, ITSM Tasks, NIAM Ticket Status |
-| Analytics | Night-SPOC | Analytics Workspace (`dashboard`), Vendor Wise Analysis, CR Success Rate, Team Performance, Automation CR Analysis |
+| Analytics | Night-SPOC | Analytics Workspace (`dashboard`, `in_menu: False`, `home_hidden: True` - opened from the top-bar chart icon), Vendor Wise Analysis, CR Success Rate, Team Performance, Automation CR Analysis |
 | Miscellaneous | Executor | Change Password (`in_menu: False`), Contact Us |
 
 Entry fields: `key`, `label`, `url_name`, `icon`, `description`, optional

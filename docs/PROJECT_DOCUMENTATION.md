@@ -436,7 +436,7 @@ All templates extending `dashboard/base_main.html` inherit `dashboard/css/style.
 | `vendor_wise_analysis.html` | Vendor-wise tables and charts. | Chart.js CDN; `fetch-vendor-wise-analysis`. |
 | `vendor_dashboard.html` | Dormant vendor dashboard with heatmap/monthly series. | Uses `vendor_dashboard_data`; route commented out. |
 | `region_crs.html` | Editable Region CR table; region tabs drive editability. | `fetch_region_cr_details`, `fetch_user_options`, `save_region_cr_details`, `region_selection`. |
-| `cr_history.html` | PAN-India CR history with date/range filters and download. | `fetch_cr_history`, `download_cr_history`. |
+| `cr_history.html` | PAN-India CR history with date/range filters, sortable columns (Execution Date ascending by default), a 5-minute read-through cache and download. | `fetch_cr_history`, `download_cr_history`. |
 | `cr_wise_status.html` | PAN-India CR Wise Status table. | `fetch_cr_wise_status`. |
 | `niam_template_db.html` | NIAM fetch/edit/save/download/generate UI. | NIAM APIs plus task dashboard polling. |
 | `niam_credentials.html` | Self-service OLM ID/password form. | `update-niam-credentials`. |

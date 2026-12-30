@@ -447,6 +447,56 @@ class TeamAvailabilityFunctionalTests(StaticLiveServerTestCase):
         self.assertTrue(boxes.nth(1).is_checked())
         self.assertEqual(page.input_value("#crhistorydate"), "")
 
+    def test_cr_history_sorts_execution_date_ascending_by_default(self):
+        page = self.page
+        page.goto(self.live_server_url + reverse("cr_history"))
+        page.wait_for_selector("#history-cr-table-body")
+        page.add_script_tag(content="""
+            HISTORY_ROWS = [
+                {id: 1, execution_date: '29-12-2026', cr_no: 'CR2002'},
+                {id: 2, execution_date: '27-12-2026', cr_no: 'CR1001'},
+                {id: 3, execution_date: '28-12-2026', cr_no: 'CR3003'}
+            ];
+            renderHistoryTable(HISTORY_ROWS);
+        """)
+        first_row_date = page.locator("#history-cr-table-body tr").nth(0).locator("td").nth(0)
+        self.assertEqual(first_row_date.inner_text(), "27-12-2026")
+        header = page.locator('th[data-sort-key="execution_date"]')
+        self.assertEqual(header.get_attribute("aria-sort"), "ascending")
+
+        # Clicking the header flips the order to descending.
+        header.locator(".history-sort-btn").click()
+        self.assertEqual(header.get_attribute("aria-sort"), "descending")
+        self.assertEqual(
+            page.locator("#history-cr-table-body tr").nth(0).locator("td").nth(0).inner_text(),
+            "29-12-2026",
+        )
+
+    def test_cr_history_cache_serves_repeats_and_expires(self):
+        page = self.page
+        page.goto(self.live_server_url + reverse("cr_history"))
+        page.wait_for_selector("#history-cr-table-body")
+        page.add_script_tag(content="""
+            writeHistoryCache('demo-key', [{id: 1}, {id: 2}], 'cached message');
+            const hit = readHistoryCache('demo-key');
+            document.getElementById('history-cr-table-meta').textContent =
+                hit ? 'HIT ' + hit.rows.length + ' ' + hit.message : 'MISS';
+        """)
+        self.assertEqual(
+            page.locator("#history-cr-table-meta").inner_text(),
+            "HIT 2 cached message",
+        )
+
+        page.add_script_tag(content="""
+            HISTORY_CACHE.get('demo-key').timestamp =
+                Date.now() - (HISTORY_CACHE_TTL_MS + 1000);
+            document.getElementById('history-cr-table-meta').textContent =
+                readHistoryCache('demo-key') ? 'STILL CACHED' : 'EXPIRED';
+        """)
+        self.assertEqual(
+            page.locator("#history-cr-table-meta").inner_text(), "EXPIRED"
+        )
+
     # -- live updates ----------------------------------------------------
     def test_live_indicator_falls_back_to_polling(self):
         page = self._open()

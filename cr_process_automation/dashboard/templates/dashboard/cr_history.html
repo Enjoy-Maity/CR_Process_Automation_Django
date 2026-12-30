@@ -1,5 +1,35 @@
 {% extends 'dashboard/base_module.html' %}
 {% block module_content %}
+<style>
+    .history-sort-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        font-weight: 700;
+        cursor: pointer;
+        text-align: left;
+    }
+    .history-sort-icon {
+        font-size: 10px;
+        line-height: 1;
+        opacity: .45;
+    }
+    th[aria-sort="ascending"] .history-sort-icon,
+    th[aria-sort="descending"] .history-sort-icon {
+        opacity: 1;
+        color: var(--primary);
+    }
+    .history-sort-btn:focus-visible {
+        outline: 2px solid var(--focus-ring, var(--primary));
+        outline-offset: 2px;
+        border-radius: 4px;
+    }
+</style>
 <div class="region-crs-page">
   <div class="region-cr-panel">
     <div class="page-head compact-page-head">
@@ -35,6 +65,10 @@
 
         <button type="button" id="fetch-history-cr-btn" class="action-btn compact-btn apply-filter-btn">
           Fetch CRs
+        </button>
+
+        <button type="button" id="refresh-history-cr-btn" class="action-btn compact-btn" title="Ignore the cache and fetch again">
+          Refresh
         </button>
 
         <button type="button" id="download-history-cr-btn" class="action-btn compact-btn download-btn" disabled>
@@ -74,6 +108,8 @@ let HISTORY_ROWS = [];
 let HISTORY_SELECTED_RANGE = null;
 let HISTORY_SELECTED_DATE = null;
 let HISTORY_STATUS_TIMEOUT = null;
+// Execution Date ascending is the default table order; header clicks change it.
+let HISTORY_SORT = { key: 'execution_date', dir: 'asc' };
 
 const CR_HISTORY_SESSION_KEY = 'cr_history_page_state';
 
@@ -228,6 +264,82 @@ function cellTitle(value) {
     return text ? ` title="${escapeHtml(text)}"` : '';
 }
 
+// Values come back as display strings ("dd-mm-yyyy", "dd-mm-yyyy HH:MM:SS").
+// Convert dates to a sortable yyyymmddHHMMSS form so a string compare is
+// chronological; numbers compare numerically and everything else case-folded.
+function sortableValue(col, value) {
+    const text = String(value ?? '').trim();
+    if (['execution_date', 'scheduled_start_date', 'scheduled_end_date'].includes(col)) {
+        const match = text.match(/^(\d{2})-(\d{2})-(\d{4})(?: (\d{2}):(\d{2}):(\d{2}))?$/);
+        if (match) {
+            const [, dd, mm, yyyy, hh = '00', mi = '00', ss = '00'] = match;
+            return `${yyyy}${mm}${dd}${hh}${mi}${ss}`;
+        }
+    }
+    if (['node_count', 'sno'].includes(col)) {
+        const number = Number(text);
+        if (!Number.isNaN(number)) return number;
+    }
+    return text.toLowerCase();
+}
+
+function compareHistoryRows(a, b) {
+    const { key, dir } = HISTORY_SORT;
+    const left = sortableValue(key, a[key]);
+    const right = sortableValue(key, b[key]);
+    let result;
+    if (typeof left === 'number' && typeof right === 'number') {
+        result = left - right;
+    } else {
+        result = String(left).localeCompare(String(right));
+    }
+    if (result === 0) {
+        result = String(a.cr_no ?? '').localeCompare(String(b.cr_no ?? ''));
+    }
+    return dir === 'desc' ? -result : result;
+}
+
+function sortHistoryRows(rows) {
+    return rows.slice().sort(compareHistoryRows);
+}
+
+function sortIconFor(col) {
+    if (HISTORY_SORT.key !== col) return '⇅';
+    return HISTORY_SORT.dir === 'asc' ? '▲' : '▼';
+}
+
+// Read-through cache between the API response and the table: the same
+// date/range/region selection is served from memory for a few minutes.
+const HISTORY_CACHE = new Map();
+const HISTORY_CACHE_TTL_MS = 5 * 60 * 1000;
+const HISTORY_CACHE_MAX_ENTRIES = 20;
+
+function historyCacheKey(date, range, regions) {
+    return JSON.stringify({
+        date: date || '',
+        range: range || '',
+        regions: (regions || []).slice().sort()
+    });
+}
+
+function readHistoryCache(key) {
+    const entry = HISTORY_CACHE.get(key);
+    if (!entry) return null;
+    if (Date.now() - entry.timestamp > HISTORY_CACHE_TTL_MS) {
+        HISTORY_CACHE.delete(key);
+        return null;
+    }
+    return entry;
+}
+
+function writeHistoryCache(key, rows, message) {
+    HISTORY_CACHE.delete(key);
+    HISTORY_CACHE.set(key, { rows: rows, message: message, timestamp: Date.now() });
+    while (HISTORY_CACHE.size > HISTORY_CACHE_MAX_ENTRIES) {
+        HISTORY_CACHE.delete(HISTORY_CACHE.keys().next().value);
+    }
+}
+
 function renderHistoryTable(rows) {
     const colgroup = document.getElementById('history-cr-table-colgroup');
     const head = document.getElementById('history-cr-table-head');
@@ -247,6 +359,9 @@ function renderHistoryTable(rows) {
     const columns = rawColumns.filter(col => col !== 'id');
     const freezeUntilIndex = columns.indexOf('cr_no');
 
+    // Ascending by Execution Date unless the user picked another column/order.
+    rows = sortHistoryRows(rows);
+
     const leftOffsets = [];
     let cumulative = 0;
     columns.forEach((col, index) => {
@@ -260,9 +375,19 @@ function renderHistoryTable(rows) {
 
     head.innerHTML = columns.map((col, index) => {
         const frozen = index <= freezeUntilIndex;
-        const cls = frozen ? 'sticky-col sticky-corner' : '';
+        const cls = ['sortable-head', frozen ? 'sticky-col sticky-corner' : '']
+            .filter(Boolean)
+            .join(' ');
         const style = frozen ? `style="left:${leftOffsets[index]}px"` : '';
-        return `<th class="${cls}" ${style}>${escapeHtml(formatHeaderLabel(col))}</th>`;
+        const active = HISTORY_SORT.key === col;
+        const ariaSort = active
+            ? (HISTORY_SORT.dir === 'asc' ? 'ascending' : 'descending')
+            : 'none';
+        return `<th class="${cls}" ${style} data-sort-key="${escapeHtml(col)}" aria-sort="${ariaSort}">` +
+            `<button type="button" class="history-sort-btn">` +
+            `${escapeHtml(formatHeaderLabel(col))}` +
+            `<span class="history-sort-icon" aria-hidden="true">${sortIconFor(col)}</span>` +
+            `</button></th>`;
     }).join('');
 
     body.innerHTML = rows.map((row, rowIndex) => `
@@ -331,7 +456,7 @@ document.querySelectorAll('.history-range-checkbox').forEach(cb => {
     });
 });
 
-function fetchHistoryCRs() {
+function fetchHistoryCRs(force = false) {
     const date = document.getElementById('crhistorydate').value || HISTORY_SELECTED_DATE;
 
     if (!date && !HISTORY_SELECTED_RANGE) {
@@ -341,6 +466,20 @@ function fetchHistoryCRs() {
         document.getElementById('download-history-cr-btn').disabled = true;
         return;
     }
+
+    const regions = selectedHistoryRegions();
+    const cacheKey = historyCacheKey(date, HISTORY_SELECTED_RANGE, regions);
+
+    if (!force) {
+        const cached = readHistoryCache(cacheKey);
+        if (cached) {
+            HISTORY_ROWS = cached.rows;
+            renderHistoryTable(HISTORY_ROWS);
+            setHistoryMeta(`${cached.message || 'Showing cached records.'} (cached)`);
+            return;
+        }
+    }
+    HISTORY_CACHE.delete(cacheKey);
 
     clearHistoryStatus();
     setHistoryMeta('Loading CR history...');
@@ -353,7 +492,6 @@ function fetchHistoryCRs() {
     } else {
         params.set('range', HISTORY_SELECTED_RANGE);
     }
-    const regions = selectedHistoryRegions();
     if (regions.length) params.set('regions', regions.join(','));
 
     fetch(`{% url 'fetch_cr_history' %}?${params.toString()}`)
@@ -368,7 +506,9 @@ function fetchHistoryCRs() {
 
             HISTORY_ROWS = data.rows || [];
             renderHistoryTable(HISTORY_ROWS);
-            setHistoryMeta(`${data.message || 'Showing ' + HISTORY_ROWS.length + ' records.'}`);
+            const message = data.message || `Showing ${HISTORY_ROWS.length} records.`;
+            setHistoryMeta(message);
+            writeHistoryCache(cacheKey, HISTORY_ROWS, message);
             saveCrHistorySessionState();
         })
         .catch(() => {
@@ -412,8 +552,21 @@ function downloadHistoryCRs() {
     window.location.href = `{% url 'download_cr_history' %}?${params.toString()}`;
 }
 
-document.getElementById('fetch-history-cr-btn').addEventListener('click', fetchHistoryCRs);
+document.getElementById('fetch-history-cr-btn').addEventListener('click', () => fetchHistoryCRs());
+document.getElementById('refresh-history-cr-btn').addEventListener('click', () => fetchHistoryCRs(true));
 document.getElementById('download-history-cr-btn').addEventListener('click', downloadHistoryCRs);
+
+document.getElementById('history-cr-table-head').addEventListener('click', function (event) {
+    const button = event.target.closest('.history-sort-btn');
+    if (!button) return;
+    const header = button.closest('th');
+    const key = header && header.getAttribute('data-sort-key');
+    if (!key) return;
+    HISTORY_SORT = HISTORY_SORT.key === key
+        ? { key: key, dir: HISTORY_SORT.dir === 'asc' ? 'desc' : 'asc' }
+        : { key: key, dir: 'asc' };
+    if (HISTORY_ROWS.length) renderHistoryTable(HISTORY_ROWS);
+});
 restoreCrHistorySessionState();
 </script>
 {% endblock %}
