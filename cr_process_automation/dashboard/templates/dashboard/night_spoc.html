@@ -1,36 +1,13 @@
 {% extends 'dashboard/base_module.html' %}
 
 {% block module_content %}
-<div class="content-card compact-content-card scaffold-page">
+<div class="night-spoc-page">
     <div class="page-head compact-page-head">
         <h2 class="module-page-title compact-module-title">Night-SPOC Dashboard</h2>
         <p class="scaffold-intro">Night-shift coordination summary across regions and NIAM readiness.</p>
     </div>
 
-    <div class="scaffold-stat-grid" aria-label="Shift summary placeholders">
-        <div class="scaffold-stat-card">
-            <span class="scaffold-stat-label">Night CRs</span>
-            <span class="scaffold-stat-value">&mdash;</span>
-            <span class="scaffold-stat-note">Placeholder</span>
-        </div>
-        <div class="scaffold-stat-card">
-            <span class="scaffold-stat-label">Regions in Progress</span>
-            <span class="scaffold-stat-value">&mdash;</span>
-            <span class="scaffold-stat-note">Placeholder</span>
-        </div>
-        <div class="scaffold-stat-card">
-            <span class="scaffold-stat-label">NIAM Tickets Pending</span>
-            <span class="scaffold-stat-value">&mdash;</span>
-            <span class="scaffold-stat-note">Placeholder</span>
-        </div>
-    </div>
-
-    <div class="scaffold-empty-state">
-        <span class="scaffold-empty-icon" aria-hidden="true">
-            {% include 'dashboard/_module_icon.html' with icon='moon' %}
-        </span>
-        <h3 class="scaffold-empty-title">Shift overview</h3>
-        <p class="scaffold-empty-text">Coming soon &mdash; live shift metrics and escalation summaries will appear here.</p>
-    </div>
+    {% include 'dashboard/night_spoc_crs.html' %}
+    {% include 'dashboard/night_spoc_niam.html' %}
 </div>
 {% endblock %}

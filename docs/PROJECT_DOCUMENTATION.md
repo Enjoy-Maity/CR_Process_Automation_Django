@@ -43,7 +43,7 @@ Related documents:
 | `/dashboard/` | `views.dashboard_view` | `dashboard/dashboard.html` | **Dashboard**: landing page linking to the four analysis pages. |
 | `/admin/` | `views.admin_dashboard_view` | `dashboard/admin_dashboard.html` | **Operations dashboard** (staff only): region board, task health, live runs/locks, recent runs, per-user logs. |
 | `/admin/models/` | Django admin site | Django admin templates | Model CRUD admin (users, tasks, runs, CR data). |
-| `/night-spoc/` | `views.night_spoc_view` | `dashboard/night_spoc.html` | **Night-SPOC Dashboard**: coordination view for the night shift. |
+| `/night-spoc/` | `views.night_spoc_view` | `dashboard/night_spoc.html` | **Night-SPOC Dashboard**: CR board for the T+1 execution date plus the NIAM tickets raised for that date. |
 | `/region-crs/` | `Region_views.region_crs_view` | `dashboard/region_crs.html` | **Region CRs**: view/edit CR rows by execution date and region. |
 | `/cr_history/` | `Region_views.cr_history_view` | `dashboard/cr_history.html` | **CR History**: date/range filtering and export. |
 | `/cr_wise_status/` | `CR_Wise_Status_views.cr_wise_status` | `dashboard/cr_wise_status.html` | **CR-Wise Status**: hygiene/download/MOP/approval status table. |
@@ -442,7 +442,7 @@ All templates extending `dashboard/base_main.html` inherit `dashboard/css/style.
 | `niam_credentials.html` | Self-service OLM ID/password form. | `update-niam-credentials`. |
 | `change_password.html` | Self-service application password form (mirrors the NIAM Credentials layout). | `update-password`. |
 | `night_execution.html` | Night Execution date picker, CR table, task buttons. | Injects `window.USER_EMAIL`; loads `night_execution.js`. |
-| `night_spoc.html` | Intentional placeholder page. | No API. |
+| `night_spoc.html` | Night-SPOC dashboard shell including the CR board and NIAM ticket panels. | `night_spoc_crs`, `night_spoc_cr_status`, `night_spoc_niam_tickets`. |
 | `iframe_alert.html` | Blocking backend alert iframe. | Polls dashboard data every 2s; posts close message. |
 | `iframe_form.html` | Shared password/OTP iframe. | Posts to current iframe URL; posts close message. |
 | `iframe_notice.html` | Read-only sign-in-code iframe. | Polls dashboard data every 1s; posts close message. |

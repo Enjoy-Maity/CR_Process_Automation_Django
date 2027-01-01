@@ -98,7 +98,10 @@ sequenceDiagram
 | `/api/admin/dashboard-data/` | `views.admin_dashboard_data` | Staff-only GET dashboard snapshot; optional `date`. |
 | `/api/admin/user-logs/` | `views.admin_user_logs` | Staff-only GET `username`, `limit`; tail of `logs/user_logs/<username>.log`, with a `TaskLog` fallback. |
 | `/admin/models/`, `/admin/models/...` | Django admin site | Model CRUD admin, mounted by the root URLconf. |
-| `/night-spoc/` | `views.night_spoc_view` | Night SPOC page. |
+| `/night-spoc/` | `views.night_spoc_view` | Night-SPOC Dashboard (planned CR board + NIAM tickets for the T+1 execution date). |
+| `/api/night-spoc/crs/` | `features.night_spoc.cr_board.night_spoc_crs` | GET; active CRs for the execution date across all regions. |
+| `/api/night-spoc/cr-status/` | `features.night_spoc.cr_board.night_spoc_cr_status` | POST; starts the ITSM CR-status job through the shared Night Execution job registry. |
+| `/api/night-spoc/niam-tickets/` | `features.night_spoc.niam_tickets.night_spoc_niam_tickets` | GET; NIAM ticket rows plus status summary for the execution date. |
 | `/region-crs/`, `/cr_history/` | `Region_views.region_crs_view`, `Region_views.cr_history_view` | Region CR pages. |
 | `/cr_wise_status/` | `CR_Wise_Status_views.cr_wise_status` | CR status page. |
 | `/api/task/start/<int:task_id>/` | `views.start_task` | POST `date`, `region`; starts isolated background run. |

@@ -64,13 +64,38 @@ def month_grid(first_day: date):
     ]
 
 
+def _office_calendar_q(office):
+    """Q matching every office name that shares *office*'s holiday calendar."""
+    from django.db.models import Q
+
+    from dashboard.utils.office_mapping import office_calendar_names
+
+    query = Q()
+    for name in office_calendar_names(office):
+        query |= Q(office_location__iexact=name)
+    return query
+
+
+def _office_has_calendar(office: str) -> bool:
+    """True when *office* (or a peer sharing its column) has holiday rows."""
+    from dashboard.models import HolidayCalendar
+
+    return (
+        HolidayCalendar.objects.using("default")
+        .filter(_office_calendar_q(office))
+        .exists()
+    )
+
+
 def holiday_map_for_range(office: str, start: date, end: date) -> dict:
     """Return ``{date: holiday name}`` for an inclusive range, optionally by office.
 
-    Queries ``HolidayCalendar`` on the ``default`` database. ``office`` is
-    matched case-insensitively when non-empty; when empty (or falsy), holidays
-    from all offices are queried and only one name per date survives in the
-    mapping (later rows overwrite earlier ones for the same date).
+    For a specific *office* only that office's ``HolidayCalendar`` rows are
+    returned - another office's holidays are never shown. The shared
+    ``HolidayMaster`` calendar is used only when the office has no calendar at
+    all (fallback). With no office, every office row and the global calendar
+    are merged (office-specific names win for the same date). ``office`` is
+    matched case-insensitively when non-empty.
 
     Args:
         office: Office location filter, or ``""``/``None`` for all offices.
@@ -80,14 +105,73 @@ def holiday_map_for_range(office: str, start: date, end: date) -> dict:
     Returns:
         Dict mapping each matching ``date`` to its holiday name.
     """
-    from dashboard.models import HolidayCalendar
+    from dashboard.models import HolidayCalendar, HolidayMaster
 
+    global_rows = {
+        row.date: row.name
+        for row in HolidayMaster.objects.using("default").filter(
+            date__range=(start, end)
+        )
+    }
     queryset = HolidayCalendar.objects.using("default").filter(
         date__range=(start, end)
     )
+
     if office:
-        queryset = queryset.filter(office_location__iexact=office)
-    return {row.date: row.name for row in queryset}
+        if not _office_has_calendar(office):
+            return dict(global_rows)
+        return {
+            row.date: row.name
+            for row in queryset.filter(_office_calendar_q(office))
+        }
+
+    mapping = dict(global_rows)
+    for row in queryset:
+        mapping[row.date] = row.name
+    return mapping
+
+
+def holiday_source_map(office: str, start: date, end: date) -> dict[date, str]:
+    """Return ``{date: "office" | "global"}`` for an inclusive range.
+
+    Follows the same policy as :func:`holiday_map_for_range`: a date maps to
+    ``"office"`` when a ``HolidayCalendar`` row matches *office*
+    (case-insensitively; any office when *office* is empty/falsy). The shared
+    ``HolidayMaster`` calendar is reported as ``"global"`` only when the
+    selected office has no calendar at all (fallback), or for dates with no
+    office row when no office is selected. Keys match
+    :func:`holiday_map_for_range` for the same inputs.
+
+    Args:
+        office: Office location filter, or ``""``/``None`` for all offices.
+        start: Inclusive range start date.
+        end: Inclusive range end date.
+
+    Returns:
+        Dict mapping each matching ``date`` to ``"office"`` or ``"global"``.
+    """
+    from dashboard.models import HolidayCalendar, HolidayMaster
+
+    global_dates = set(
+        HolidayMaster.objects.using("default")
+        .filter(date__range=(start, end))
+        .values_list("date", flat=True)
+    )
+    office_queryset = HolidayCalendar.objects.using("default").filter(
+        date__range=(start, end)
+    )
+    if office:
+        office_queryset = office_queryset.filter(_office_calendar_q(office))
+    office_dates = set(office_queryset.values_list("date", flat=True))
+
+    if office:
+        if not _office_has_calendar(office):
+            return {day: "global" for day in global_dates}
+        return {day: "office" for day in office_dates}
+
+    sources = {day: "global" for day in global_dates}
+    sources.update({day: "office" for day in office_dates})
+    return sources
 
 
 def non_working_reason(day: date, holiday_map: dict | None = None):

@@ -16,7 +16,7 @@ from django.test import Client, SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from dashboard.models import HolidayCalendar, UserManagement
+from dashboard.models import HolidayCalendar, HolidayMaster, UserManagement
 from dashboard.utils.holiday_import import (
     OFFICE_ALIASES,
     download_holiday_calendar,
@@ -26,6 +26,7 @@ from dashboard.utils.holiday_import import (
     rows_from_bytes,
 )
 from dashboard.utils.working_days import (
+    holiday_map_for_range,
     is_weekend,
     month_grid,
     non_working_reason,
@@ -143,6 +144,8 @@ class HolidayParserTests(SimpleTestCase):
 
     def test_parse_matrix_rows_aliases_unmapped_and_merge(self):
         self.assertEqual(OFFICE_ALIASES["UP /Noida/ Uttrakhand"], "India - Noida")
+        self.assertEqual(OFFICE_ALIASES["UP.Noida/ Uthakhand"], "India - Noida")
+        self.assertEqual(OFFICE_ALIASES["KK"], "India - Bengaluru")
         triples = parse_matrix_rows(_matrix_rows(), default_year=2027)
         self.assertIsNotNone(triples)
         mapping = {(day, office): name for day, office, name in triples}
@@ -319,6 +322,25 @@ class HolidayMatrixImportTests(TestCase):
         self.assertEqual(summary["parsed"], 7)
         self.assertEqual(HolidayCalendar.objects.using("default").count(), 0)
 
+    def test_kk_and_variant_columns_store_canonical_offices(self):
+        data = _xlsx_bytes(
+            [
+                ("Occasion", "Date", "Day", "KK", "DELHR"),
+                ("Ugadi", "19-Mar-2027", "Friday", "√", "√"),
+            ]
+        )
+        summary = import_holiday_data(
+            data, "matrix.xlsx", office="India - Noida", year=2027
+        )
+        self.assertEqual(summary["created"], 2)
+        self.assertEqual(
+            self._stored(),
+            {
+                (date(2027, 3, 19), "India - Bengaluru"): "Ugadi",
+                (date(2027, 3, 19), "India - Gurugram"): "Ugadi",
+            },
+        )
+
     def test_pair_file_still_uses_office_argument(self):
         data = _xlsx_bytes(
             [("Holiday", "Date"), ("Republic Day", "26-Jan-2027")]
@@ -359,6 +381,71 @@ class RealHolidayMatrixFileTests(TestCase):
         self.assertFalse(
             rows.filter(name__icontains="Total weekday").exists()
         )
+
+
+class HolidayMasterImportTests(TestCase):
+    """The uploaded calendar is also stored once per date for every user."""
+
+    def test_import_saves_every_parsed_date_globally(self):
+        data = _xlsx_bytes(
+            [
+                ("Holiday", "Date"),
+                ("Republic Day", "26-Jan-2026"),
+                ("Holi", "3-Mar-2026"),
+            ]
+        )
+        summary = import_holiday_data(data, "h.xlsx", office="India", year=2026)
+        self.assertEqual(summary["global"], 2)
+        masters = list(HolidayMaster.objects.using("default").order_by("date"))
+        self.assertEqual(
+            [(row.date, row.name) for row in masters],
+            [(date(2026, 1, 26), "Republic Day"), (date(2026, 3, 3), "Holi")],
+        )
+
+    def test_import_dry_run_writes_no_global_rows(self):
+        data = _xlsx_bytes([("Holiday", "Date"), ("Republic Day", "26-Jan-2026")])
+        import_holiday_data(
+            data, "h.xlsx", office="India", year=2026, dry_run=True
+        )
+        self.assertFalse(HolidayMaster.objects.using("default").exists())
+
+    def test_matrix_import_also_saves_global_calendar(self):
+        summary = import_holiday_data(
+            _xlsx_bytes(_matrix_rows()),
+            "matrix.xlsx",
+            office="India - Noida",
+            year=2027,
+        )
+        self.assertGreater(summary["global"], 0)
+        self.assertTrue(
+            HolidayMaster.objects.using("default")
+            .filter(date=date(2027, 1, 1))
+            .exists()
+        )
+
+    def test_global_holiday_visible_for_every_office(self):
+        HolidayMaster.objects.using("default").create(
+            date=date(2026, 1, 26), name="Republic Day", year=2026
+        )
+        for office in ("", "India - Noida", "Sweden - Stockholm"):
+            with self.subTest(office=office):
+                mapping = holiday_map_for_range(
+                    office, date(2026, 1, 1), date(2026, 1, 31)
+                )
+                self.assertEqual(mapping.get(date(2026, 1, 26)), "Republic Day")
+
+    def test_office_specific_holiday_wins_over_global(self):
+        HolidayMaster.objects.using("default").create(
+            date=date(2026, 1, 26), name="Global Name", year=2026
+        )
+        HolidayCalendar.objects.using("default").create(
+            date=date(2026, 1, 26),
+            name="Office Name",
+            office_location="India",
+            year=2026,
+        )
+        mapping = holiday_map_for_range("India", date(2026, 1, 1), date(2026, 1, 31))
+        self.assertEqual(mapping[date(2026, 1, 26)], "Office Name")
 
 
 @skipUnless(

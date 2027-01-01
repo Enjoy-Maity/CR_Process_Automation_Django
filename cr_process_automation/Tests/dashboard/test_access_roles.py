@@ -823,7 +823,6 @@ class NavigationRenderingTests(SimpleTestCase):
 
     def test_scaffold_pages_render_expected_content(self):
         cases = (
-            ("/night-spoc/", "Night-SPOC", "Night-SPOC Dashboard"),
             ("/execution/", "Executor", "CR Execution"),
             ("/itsm-tasks/", "Executor", "ITSM Tasks"),
             ("/niam-ticket-status/", "Executor", "NIAM Ticket Status"),
@@ -834,5 +833,10 @@ class NavigationRenderingTests(SimpleTestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertContains(response, heading)
                 self.assertContains(response, "Coming soon")
+        # Night-SPOC is a real dashboard now (CR board + NIAM tickets).
         spoc = self._get("/night-spoc/", make_user("Night-SPOC"))
-        self.assertContains(spoc, 'class="scaffold-stat-card"')
+        self.assertEqual(spoc.status_code, 200)
+        self.assertContains(spoc, "Night-SPOC Dashboard")
+        self.assertContains(spoc, "Planned CRs")
+        self.assertContains(spoc, "NIAM Tickets")
+        self.assertNotContains(spoc, "Coming soon")

@@ -23,11 +23,12 @@ from django.urls import reverse
 from django.utils import timezone
 
 from dashboard import access
-from dashboard.models import HolidayCalendar, TeamAvailability, UserManagement
+from dashboard.models import HolidayCalendar, HolidayMaster, TeamAvailability, UserManagement
 from dashboard.utils import holiday_import
 from dashboard.utils.holiday_import import import_holiday_data
 from dashboard.utils.working_days import (
     holiday_map_for_range,
+    holiday_source_map,
     is_weekend,
     month_grid,
     non_working_reason,
@@ -186,6 +187,7 @@ def _availability_date_allowed(day, today) -> bool:
             return True
         return (
             HolidayCalendar.objects.using("default").filter(date=day).exists()
+            or HolidayMaster.objects.using("default").filter(date=day).exists()
         )
     return False
 
@@ -305,9 +307,12 @@ def team_availability_view(request):
         )
 
     grid = month_grid(month_start)
-    holiday_map = holiday_map_for_range(office, grid[0]["day"], grid[-1]["day"])
+    grid_start, grid_end = grid[0]["day"], grid[-1]["day"]
+    holiday_map = holiday_map_for_range(office, grid_start, grid_end)
+    source_map = holiday_source_map(office, grid_start, grid_end)
     for cell in grid:
         cell["reason"] = non_working_reason(cell["day"], holiday_map)
+        cell["holiday_source"] = source_map.get(cell["day"], "")
         cell["is_today"] = cell["day"] == today
 
     member_rows = [
@@ -344,6 +349,10 @@ def team_availability_view(request):
             "offices": _office_choices(request.user),
             "selected_office": office,
             "holidays_in_view": sorted(holiday_map.items()),
+            "holiday_chips": [
+                (day, name, source_map.get(day, ""))
+                for day, name in sorted(holiday_map.items())
+            ],
         }
     )
     return render(request, "dashboard/team_availability.html", ctx)
@@ -580,6 +589,10 @@ def build_analysis_payload(range_key, day_type, end_date=None):
         .filter(date__range=(start, end))
         .values_list("date", flat=True)
         .distinct()
+    ) | set(
+        HolidayMaster.objects.using("default")
+        .filter(date__range=(start, end))
+        .values_list("date", flat=True)
     )
     category_by_date = {}
     day_counts = {key: 0 for key in ANALYSIS_DAY_TYPES}

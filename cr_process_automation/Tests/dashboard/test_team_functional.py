@@ -25,7 +25,14 @@ from django.test import tag
 from django.urls import reverse
 from django.utils import timezone
 
-from dashboard.models import HolidayCalendar, TeamAvailability, UserManagement
+from dashboard.models import (
+    HolidayCalendar,
+    HolidayMaster,
+    MasterCRDatabase,
+    NIAMTicketGenerationTable,
+    TeamAvailability,
+    UserManagement,
+)
 
 from playwright.sync_api import expect
 
@@ -276,6 +283,7 @@ class TeamAvailabilityFunctionalTests(StaticLiveServerTestCase):
         self.assertEqual(page.inner_text("#holiday-status"), "Choose a file first.")
 
     def test_holiday_upload_imports_excel(self):
+        target = self.today.replace(month=1, day=26)
         page = self._open()
         page.set_input_files(
             "#holiday-file",
@@ -284,7 +292,10 @@ class TeamAvailabilityFunctionalTests(StaticLiveServerTestCase):
                     "name": "functional-holidays.xlsx",
                     "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     "buffer": _xlsx_bytes(
-                        [("Holiday", "Date"), ("Functional Upload Day", "26-Jan-2026")]
+                        [
+                            ("Holiday", "Date"),
+                            ("Functional Upload Day", target.strftime("%d-%b-%Y")),
+                        ]
                     ),
                 }
             ],
@@ -294,11 +305,15 @@ class TeamAvailabilityFunctionalTests(StaticLiveServerTestCase):
         self.assertTrue(
             HolidayCalendar.objects.using("default")
             .filter(
-                date=self.today.replace(month=1, day=26),
+                date=target,
                 office_location="India - Gurugram",
                 name="Functional Upload Day",
             )
             .exists()
+        )
+        # The same upload feeds the shared global calendar.
+        self.assertTrue(
+            HolidayMaster.objects.using("default").filter(date=target).exists()
         )
 
     def test_holiday_file_picker_shows_chosen_filename(self):
@@ -496,6 +511,62 @@ class TeamAvailabilityFunctionalTests(StaticLiveServerTestCase):
         self.assertEqual(
             page.locator("#history-cr-table-meta").inner_text(), "EXPIRED"
         )
+
+    def test_night_spoc_page_shows_planned_crs_and_niam_tickets(self):
+        execution_date = self.today + timedelta(days=1)
+        MasterCRDatabase.objects.using("default").create(
+            cr_no="CR-NSPOC-1",
+            execution_date=execution_date,
+            region="north",
+            circle="DL",
+            priority="High",
+            risk="Low",
+            activity_description="Night SPOC demo",
+        )
+        NIAMTicketGenerationTable.objects.using("default").create(
+            execution_date=execution_date,
+            sr_or_change_number="SR-NSPOC-1",
+            activity_title="NIAM demo",
+            niam_ticket_status="Pending",
+        )
+
+        page = self.page
+        page.goto(self.live_server_url + reverse("night_spoc"))
+        crs_panel = page.locator("#night-spoc-crs-panel")
+        niam_panel = page.locator("#night-spoc-niam-panel")
+        expect(crs_panel).to_contain_text("CR-NSPOC-1", timeout=15000)
+        expect(niam_panel).to_contain_text("SR-NSPOC-1", timeout=15000)
+        expect(niam_panel).to_contain_text("Pending", timeout=15000)
+
+    def test_team_availability_marks_global_holidays(self):
+        weekdays = []
+        cursor = self.today.replace(day=1)
+        while len(weekdays) < 2:
+            if cursor.weekday() < 5:
+                weekdays.append(cursor)
+            cursor += timedelta(days=1)
+        global_day, office_day = weekdays
+        HolidayMaster.objects.using("default").create(
+            date=global_day, name="Global Holiday", year=global_day.year
+        )
+        HolidayCalendar.objects.using("default").create(
+            date=office_day,
+            name="Office Holiday",
+            office_location="India - Gurugram",
+            year=office_day.year,
+        )
+
+        page = self._open(office="Poland - Warsaw")
+        self.assertGreaterEqual(page.locator(".ta-badge-global").count(), 1)
+        chips = page.locator(".ta-holiday-chips")
+        expect(chips).to_contain_text("(global)", timeout=15000)
+
+        # A selected office with its own calendar hides global-only holidays.
+        page = self._open(office="India - Gurugram")
+        expect(page.locator(".ta-holiday-chips")).to_contain_text(
+            "Office Holiday", timeout=15000
+        )
+        self.assertEqual(page.locator(".ta-badge-global").count(), 0)
 
     # -- live updates ----------------------------------------------------
     def test_live_indicator_falls_back_to_polling(self):

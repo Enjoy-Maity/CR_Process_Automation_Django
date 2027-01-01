@@ -1,0 +1,459 @@
+<style>
+#night-spoc-niam-panel.night-spoc-panel {
+    margin-top: 20px;
+}
+#night-spoc-niam-panel.night-spoc-panel:first-child {
+    margin-top: 0;
+}
+#night-spoc-niam-panel .ns-niam-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px 16px;
+}
+#night-spoc-niam-panel .ns-niam-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+#night-spoc-niam-panel .ns-niam-field label {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text);
+}
+#night-spoc-niam-panel .ns-niam-field input[type="date"] {
+    min-height: 34px;
+    padding: 5px 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 12.5px;
+}
+#night-spoc-niam-panel .ns-niam-summary-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    margin-top: 10px;
+}
+#night-spoc-niam-panel .ns-niam-summary-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+}
+#night-spoc-niam-panel .ns-niam-inline-filter {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+}
+#night-spoc-niam-panel .ns-niam-inline-filter select {
+    min-height: 32px;
+    padding: 4px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 12.5px;
+}
+#night-spoc-niam-panel #ns-niam-meta {
+    margin: 12px 0 8px;
+}
+#night-spoc-niam-panel .ns-niam-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+#night-spoc-niam-panel .ns-niam-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.4;
+    cursor: pointer;
+}
+#night-spoc-niam-panel .ns-niam-chip:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-3);
+}
+#night-spoc-niam-panel .ns-niam-chip.is-active {
+    border-color: var(--focus-ring);
+    background: var(--primary-soft);
+    color: var(--primary-text);
+}
+#night-spoc-niam-panel .ns-niam-chip-count {
+    padding: 0 6px;
+    border-radius: var(--radius-pill);
+    background: var(--surface-3);
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+#night-spoc-niam-panel .ns-niam-chip.is-active .ns-niam-chip-count {
+    background: var(--surface);
+    color: var(--primary-text);
+}
+#night-spoc-niam-panel .ns-niam-chip-empty {
+    font-size: 12px;
+    color: var(--muted);
+}
+#night-spoc-niam-panel .ns-niam-meta.ns-niam-error {
+    color: var(--danger);
+}
+#night-spoc-niam-panel .ns-niam-table td.ns-niam-left {
+    text-align: left;
+}
+#night-spoc-niam-panel .ns-niam-table td.ns-niam-wrap {
+    max-width: 260px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+#night-spoc-niam-panel .ns-niam-table td.ns-niam-state-cell {
+    padding: 20px 12px;
+    text-align: center;
+    color: var(--muted);
+}
+#night-spoc-niam-panel .ns-niam-table td.ns-niam-state-cell.ns-niam-error-cell {
+    color: var(--danger);
+    font-weight: 600;
+}
+:root[data-theme="dark"] #night-spoc-niam-panel .ns-niam-chip.is-active {
+    background: var(--surface-3);
+    color: var(--text);
+}
+</style>
+
+<section class="content-card compact-content-card night-spoc-panel" id="night-spoc-niam-panel"
+         data-niam-url="{% url 'night_spoc_niam_tickets' %}"
+         data-default-date="{{ default_execution_date }}">
+    <div class="page-head compact-page-head">
+        <h2 class="module-page-title compact-module-title">NIAM Tickets</h2>
+        <p class="scaffold-intro">NIAM tickets raised for the execution date (T+1 by default).</p>
+    </div>
+
+    <div class="region-filter-panel ns-niam-controls-panel">
+        <div class="ns-niam-controls">
+            <div class="ns-niam-field">
+                <label for="ns-niam-date">Execution date</label>
+                <input type="date" id="ns-niam-date" name="ns-niam-date" value="{{ default_execution_date }}">
+            </div>
+            <button type="button" id="ns-niam-fetch-btn" class="action-btn compact-btn fetch-cr-black-btn">Fetch NIAM Tickets</button>
+        </div>
+        <div class="ns-niam-summary-bar">
+            <span class="ns-niam-summary-label">By status:</span>
+            <div id="ns-niam-summary-chips" class="ns-niam-chips" role="group" aria-label="Ticket status summary"></div>
+            <label class="ns-niam-inline-filter" for="ns-niam-status-filter">
+                Ticket status
+                <select id="ns-niam-status-filter" name="ns-niam-status-filter">
+                    <option value="all">All statuses</option>
+                </select>
+            </label>
+        </div>
+    </div>
+
+    <p id="ns-niam-meta" class="region-cr-table-meta" role="status" aria-live="polite">Loading NIAM tickets...</p>
+
+    <div class="data-panel">
+        <div class="table-wrap compact-table-wrap data-panel-scroll ns-niam-scroll">
+            <table class="task-table compact-task-table ultra-compact-task-table ns-niam-table" id="ns-niam-table">
+                <thead>
+                    <tr>
+                        <th scope="col">SR/CR No</th>
+                        <th scope="col">Activity</th>
+                        <th scope="col">Nodes</th>
+                        <th scope="col">Requested For</th>
+                        <th scope="col">Domain</th>
+                        <th scope="col">Access Type</th>
+                        <th scope="col">Ticket Status</th>
+                        <th scope="col">Failure Reason</th>
+                    </tr>
+                </thead>
+                <tbody id="ns-niam-tbody">
+                    <tr>
+                        <td colspan="8" class="ns-niam-state-cell">Loading NIAM tickets...</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</section>
+
+<script>
+(function () {
+    'use strict';
+
+    function initNiamPanel() {
+        var root = document.getElementById('night-spoc-niam-panel');
+        if (!root || root.dataset.niamBound === '1') return;
+        root.dataset.niamBound = '1';
+
+        var dateInput = document.getElementById('ns-niam-date');
+        var fetchBtn = document.getElementById('ns-niam-fetch-btn');
+        var statusFilter = document.getElementById('ns-niam-status-filter');
+        var chipsEl = document.getElementById('ns-niam-summary-chips');
+        var metaEl = document.getElementById('ns-niam-meta');
+        var tbodyEl = document.getElementById('ns-niam-tbody');
+        if (!dateInput || !fetchBtn || !statusFilter || !chipsEl || !metaEl || !tbodyEl) return;
+
+        var currentTickets = [];
+        var currentSummary = {};
+        var lastMessage = '';
+        var lastDate = dateInput.value || '';
+        var requestSeq = 0;
+
+        function normaliseStatus(value) {
+            return String(value === null || value === undefined ? '' : value).trim() || 'Pending';
+        }
+
+        function cellText(value) {
+            if (value === null || value === undefined) return '—';
+            var text = String(value).trim();
+            return text === '' ? '—' : String(value);
+        }
+
+        function badgeClass(status) {
+            var lower = status.toLowerCase();
+            if (lower.indexOf('fail') !== -1 || lower.indexOf('error') !== -1 ||
+                lower.indexOf('reject') !== -1 || lower.indexOf('unsuccess') !== -1) {
+                return 'status-badge status-failed';
+            }
+            if (lower.indexOf('success') !== -1 || lower.indexOf('raised') !== -1 ||
+                lower.indexOf('created') !== -1 || lower.indexOf('completed') !== -1 ||
+                lower.indexOf('closed') !== -1 || lower.indexOf('done') !== -1) {
+                return 'status-badge status-success';
+            }
+            if (lower.indexOf('pending') !== -1 || lower.indexOf('progress') !== -1 ||
+                lower.indexOf('open') !== -1 || lower.indexOf('queue') !== -1) {
+                return 'status-badge status-pending';
+            }
+            if (lower.indexOf('cancel') !== -1 || lower === 'na' || lower === 'n/a') {
+                return 'status-badge status-info';
+            }
+            return 'status-badge';
+        }
+
+        function statusKeys() {
+            return Object.keys(currentSummary || {}).filter(function (key) {
+                return key !== 'total';
+            });
+        }
+
+        function syncChipActiveState() {
+            var selected = statusFilter.value;
+            var buttons = chipsEl.querySelectorAll('.ns-niam-chip');
+            buttons.forEach(function (btn) {
+                var active = btn.getAttribute('data-status') === selected;
+                btn.classList.toggle('is-active', active);
+                btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+            });
+        }
+
+        function renderStatusOptions() {
+            var previous = statusFilter.value || 'all';
+            var keys = statusKeys();
+            statusFilter.replaceChildren();
+
+            var allOption = document.createElement('option');
+            allOption.value = 'all';
+            allOption.textContent = 'All statuses';
+            statusFilter.appendChild(allOption);
+
+            keys.forEach(function (key) {
+                var option = document.createElement('option');
+                option.value = key;
+                option.textContent = key;
+                statusFilter.appendChild(option);
+            });
+
+            statusFilter.value = (previous !== 'all' && keys.indexOf(previous) !== -1) ? previous : 'all';
+        }
+
+        function renderSummaryChips() {
+            var keys = statusKeys();
+            chipsEl.replaceChildren();
+
+            if (!keys.length) {
+                var emptyNote = document.createElement('span');
+                emptyNote.className = 'ns-niam-chip-empty';
+                emptyNote.textContent = 'No ticket statuses to summarise.';
+                chipsEl.appendChild(emptyNote);
+                return;
+            }
+
+            keys.forEach(function (key) {
+                var chip = document.createElement('button');
+                chip.type = 'button';
+                chip.className = 'ns-niam-chip';
+                chip.setAttribute('data-status', key);
+                chip.setAttribute('aria-pressed', 'false');
+                chip.title = 'Filter table by ' + key;
+
+                var label = document.createElement('span');
+                label.textContent = key;
+                var count = document.createElement('span');
+                count.className = 'ns-niam-chip-count';
+                count.textContent = String(currentSummary[key]);
+
+                chip.appendChild(label);
+                chip.appendChild(count);
+                chip.addEventListener('click', function () {
+                    statusFilter.value = (statusFilter.value === key) ? 'all' : key;
+                    renderTable();
+                });
+                chipsEl.appendChild(chip);
+            });
+            syncChipActiveState();
+        }
+
+        function appendTextCell(row, value, extraClass, wrap) {
+            var td = document.createElement('td');
+            var text = cellText(value);
+            td.textContent = text;
+            td.className = 'ns-niam-left' + (wrap ? ' ns-niam-wrap' : '') + (extraClass ? ' ' + extraClass : '');
+            if (text !== '—') td.title = text;
+            row.appendChild(td);
+            return td;
+        }
+
+        function renderStateRow(text, isError) {
+            tbodyEl.replaceChildren();
+            var tr = document.createElement('tr');
+            var td = document.createElement('td');
+            td.colSpan = 8;
+            td.className = 'ns-niam-state-cell' + (isError ? ' ns-niam-error-cell' : '');
+            td.textContent = text;
+            tr.appendChild(td);
+            tbodyEl.appendChild(tr);
+        }
+
+        function renderTable() {
+            var selected = statusFilter.value || 'all';
+            var filtered = currentTickets.filter(function (ticket) {
+                return selected === 'all' || normaliseStatus(ticket.niam_ticket_status) === selected;
+            });
+
+            tbodyEl.replaceChildren();
+
+            if (!filtered.length) {
+                var emptyText = currentTickets.length
+                    ? 'No NIAM tickets match the selected status filter.'
+                    : (lastMessage || ('No NIAM tickets found for ' + (lastDate || 'the selected date') + '.'));
+                renderStateRow(emptyText, false);
+            } else {
+                filtered.forEach(function (ticket) {
+                    var tr = document.createElement('tr');
+                    appendTextCell(tr, ticket.sr_or_change_number);
+                    appendTextCell(tr, ticket.activity_title, '', true);
+                    appendTextCell(tr, ticket.node_details, '', true);
+                    appendTextCell(tr, ticket.requested_for_email, '', true);
+                    appendTextCell(tr, ticket.domain);
+                    appendTextCell(tr, ticket.access_type);
+
+                    var statusTd = document.createElement('td');
+                    var badge = document.createElement('span');
+                    var normalised = normaliseStatus(ticket.niam_ticket_status);
+                    badge.className = badgeClass(normalised);
+                    badge.textContent = normalised;
+                    statusTd.appendChild(badge);
+                    tr.appendChild(statusTd);
+
+                    appendTextCell(tr, ticket.failure_reason, '', true);
+                    tbodyEl.appendChild(tr);
+                });
+            }
+
+            var dateLabel = lastDate || dateInput.value || 'selected date';
+            metaEl.classList.remove('ns-niam-error');
+            metaEl.textContent = 'Showing ' + filtered.length + ' of ' + currentTickets.length +
+                ' NIAM ticket row(s) for execution date ' + dateLabel +
+                (selected === 'all' ? '.' : ' (status: ' + selected + ').');
+            syncChipActiveState();
+        }
+
+        function renderError(message) {
+            currentTickets = [];
+            currentSummary = {};
+            lastMessage = message;
+            renderStatusOptions();
+            renderSummaryChips();
+            renderStateRow(message, true);
+            metaEl.classList.add('ns-niam-error');
+            metaEl.textContent = 'Unable to load NIAM tickets: ' + message;
+        }
+
+        function fetchTickets() {
+            var seq = ++requestSeq;
+            var rawUrl = root.getAttribute('data-niam-url') || '';
+            var url = new URL(rawUrl, window.location.origin);
+            var chosenDate = (dateInput.value || '').trim();
+            if (chosenDate) {
+                url.searchParams.set('date', chosenDate);
+            } else {
+                url.searchParams.delete('date');
+            }
+
+            fetchBtn.disabled = true;
+            fetchBtn.textContent = 'Loading...';
+            metaEl.classList.remove('ns-niam-error');
+            metaEl.textContent = 'Loading NIAM tickets...';
+
+            return fetch(url.pathname + url.search, {
+                method: 'GET',
+                credentials: 'same-origin',
+                headers: { 'Accept': 'application/json' }
+            })
+                .then(function (response) {
+                    return response.json().catch(function () { return null; }).then(function (data) {
+                        return { status: response.status, ok: response.ok, data: data };
+                    });
+                })
+                .then(function (result) {
+                    if (seq !== requestSeq) return;
+                    var data = result.data;
+                    if (!result.ok || !data || data.ok === false) {
+                        var msg = (data && data.message) || ('Request failed (HTTP ' + result.status + ').');
+                        renderError(msg);
+                        return;
+                    }
+                    currentTickets = Array.isArray(data.tickets) ? data.tickets : [];
+                    currentSummary = (data.summary && typeof data.summary === 'object') ? data.summary : {};
+                    lastDate = data.date || chosenDate;
+                    lastMessage = data.message || '';
+                    renderStatusOptions();
+                    renderSummaryChips();
+                    renderTable();
+                })
+                .catch(function (err) {
+                    if (seq !== requestSeq) return;
+                    renderError((err && err.message) ? err.message : 'Network error while fetching NIAM tickets.');
+                })
+                .finally(function () {
+                    if (seq !== requestSeq) return;
+                    fetchBtn.disabled = false;
+                    fetchBtn.textContent = 'Fetch NIAM Tickets';
+                });
+        }
+
+        fetchBtn.addEventListener('click', fetchTickets);
+        dateInput.addEventListener('change', fetchTickets);
+        statusFilter.addEventListener('change', renderTable);
+
+        fetchTickets();
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initNiamPanel, { once: true });
+    } else {
+        initNiamPanel();
+    }
+})();
+</script>

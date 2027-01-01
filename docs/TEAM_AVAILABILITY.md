@@ -110,6 +110,25 @@ Channels consumer `TeamAvailabilityConsumer`
   `0017_holiday_calendar_and_office`): `date`, `name`, `office_location`,
   `year`, `source`, unique per `(date, office_location)`. Users have an
   `office_location` profile field that selects their calendar.
+- **`HolidayMaster`** (`holiday_master` table, migration `0018_holidaymaster`):
+  one row per date, shared by **every user regardless of office**. An upload
+  writes both this table and the office-specific `HolidayCalendar` rows, and
+  `holiday_map_for_range` merges them (an office-specific name wins on the
+  same date).
+- **Office mapping** (`utils/office_mapping.py`, single source of truth):
+  `DEL/HR`, `DELHR`, `Delhi`, `Haryana` -> `India - Gurugram`;
+  `UP /Noida/ Uttrakhand`, `UP.Noida/ Uthakhand` -> `India - Noida`;
+  `AP / Tel`, `AP / Tal`, `Telangana` -> `India - Hyderabad`;
+  `TN`, `Tamil Nadu` -> `India - Chennai`; `West Bengal` -> `India - Kolkata`;
+  `MH /Pune/Goa/Guj / MP/ CG`, `MH /Puna/Dha/Guj / MHI CO` -> `India - Pune`
+  (Mumbai is served by the same Maharashtra column);
+  `KK`, `Karnataka` -> `India - Bengaluru`. `Punjab`, `J&K` (`J.BK`), `HP`,
+  `RAJ`, `Kerala` (`Karala`), `Odisha`, `Bihar / JHK` (`JNK`) and `NESA` stay
+  region labels; unknown labels pass through cleaned. Migration
+  `0019_canonicalise_holiday_offices` re-keys existing rows (merging duplicates).
+- For a **selected office**, only that office's calendar is shown. The shared
+  global calendar is a fallback (marked `(global)`) used only when the office
+  has no calendar at all; another office's holidays are never displayed.
 - **Weekends are derived, never stored**: Saturday/Sunday are non-working days
   on every week (`utils/working_days.is_weekend`).
 

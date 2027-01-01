@@ -1,0 +1,546 @@
+<section class="content-card compact-content-card night-spoc-panel nspoc-board" id="night-spoc-crs-panel"
+         data-crs-url="{% url 'night_spoc_crs' %}"
+         data-status-url="{% url 'night_spoc_cr_status' %}"
+         data-status-result-url="{% url 'night_cr_status_result' %}"
+         data-password-iframe-url="{% url 'night_password_iframe' %}"
+         data-otp-iframe-url="{% url 'night_otp_iframe' %}"
+         data-notice-iframe-url="{% url 'night_notice_iframe' %}"
+         data-alert-iframe-url="{% url 'night_alert_iframe' %}"
+         data-default-date="{{ default_execution_date }}"
+         data-user-email="{{ user_email|default:request.user.email|default:''|escapejs }}">
+    <div hidden>{% csrf_token %}</div>
+    <style>
+        #night-spoc-crs-panel.nspoc-board {
+            width: 100%;
+            min-width: 0;
+        }
+        #night-spoc-crs-panel .nspoc-controls {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: flex-end;
+            gap: 12px 16px;
+            margin-bottom: 10px;
+        }
+        #night-spoc-crs-panel .nspoc-date-control {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        #night-spoc-crs-panel .nspoc-date-control label {
+            color: var(--text);
+            font-size: 12.5px;
+            font-weight: 600;
+        }
+        #night-spoc-crs-panel .nspoc-date-input {
+            min-height: 34px;
+            padding: 5px 10px;
+            border: 1px solid var(--border-strong);
+            border-radius: var(--radius-sm, 6px);
+            background: var(--surface);
+            color: var(--text);
+            font-size: 12.5px;
+        }
+        #night-spoc-crs-panel .nspoc-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px;
+        }
+        #night-spoc-crs-panel button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+        #night-spoc-crs-panel .nspoc-window {
+            white-space: nowrap;
+            font-size: 12px;
+            line-height: 1.45;
+        }
+        #night-spoc-crs-panel .js-cr-status {
+            white-space: normal;
+            text-align: left;
+        }
+        #night-spoc-crs-panel .nspoc-activity {
+            max-width: 340px;
+            white-space: normal;
+        }
+        #night-spoc-crs-panel .nspoc-logs-panel {
+            margin-top: 12px;
+            border: 1px solid var(--border);
+            border-radius: var(--radius-md, 8px);
+            background: var(--surface);
+        }
+        #night-spoc-crs-panel .nspoc-logs-head {
+            margin: 0;
+            padding: 8px 12px;
+            border-bottom: 1px solid var(--border);
+            color: var(--text);
+            font-size: 12.5px;
+            font-weight: 700;
+        }
+        #night-spoc-crs-panel .nspoc-logs-list {
+            margin: 0;
+            padding: 8px 12px;
+            max-height: 180px;
+            overflow-y: auto;
+            list-style: none;
+            font-family: var(--font-data, Consolas, monospace);
+            font-size: 12px;
+            line-height: 1.5;
+            color: var(--text-secondary);
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+        #night-spoc-crs-panel .nspoc-logs-list li {
+            padding: 1px 0;
+        }
+    </style>
+
+    <div class="page-head compact-page-head">
+        <h2 class="module-page-title compact-module-title">Planned CRs</h2>
+        <p class="scaffold-intro">All CRs planned across every region for the execution date (T+1) with read-only ITSM status lookup.</p>
+    </div>
+
+    <div class="nspoc-controls">
+        <div class="nspoc-date-control">
+            <label for="nspoc-cr-date">Execution Date</label>
+            <input type="date" id="nspoc-cr-date" class="nspoc-date-input"
+                   value="{{ default_execution_date }}" autocomplete="off">
+        </div>
+        <div class="nspoc-actions">
+            <button type="button" id="nspoc-fetch-crs-btn" class="action-btn compact-btn apply-filter-btn">Fetch CRs</button>
+            <button type="button" id="nspoc-fetch-status-btn" class="action-btn compact-btn planning-sort-btn" disabled>Fetch CR Status from ITSM</button>
+        </div>
+    </div>
+
+    <div id="nspoc-status-bar" class="region-cr-status-bar" style="display: none;" role="status" aria-live="polite"></div>
+    <p id="nspoc-table-meta" class="region-cr-table-meta">Loading CR board...</p>
+
+    <div id="nspoc-table-container" class="data-panel" style="display: none;">
+        <div class="table-wrap compact-table-wrap data-panel-scroll">
+            <table class="task-table compact-task-table ultra-compact-task-table" id="nspoc-cr-table">
+                <thead>
+                    <tr>
+                        <th scope="col">CR No</th>
+                        <th scope="col">Region</th>
+                        <th scope="col">Circle</th>
+                        <th scope="col">Priority</th>
+                        <th scope="col">Risk</th>
+                        <th scope="col">Activity</th>
+                        <th scope="col">Executor</th>
+                        <th scope="col">Planning Status</th>
+                        <th scope="col">Scheduled Window</th>
+                        <th scope="col">ITSM Status</th>
+                    </tr>
+                </thead>
+                <tbody id="nspoc-cr-table-body"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div id="nspoc-empty-state" class="region-cr-empty-state">
+        <p id="nspoc-empty-text">Loading CRs...</p>
+    </div>
+
+    <div id="nspoc-logs-panel" class="nspoc-logs-panel" style="display: none;">
+        <h3 class="nspoc-logs-head">ITSM Status Fetch Logs</h3>
+        <ul id="nspoc-logs-list" class="nspoc-logs-list" aria-live="polite"></ul>
+    </div>
+
+    <script>
+        (function () {
+            "use strict";
+
+            const root = document.getElementById("night-spoc-crs-panel");
+            if (!root) return;
+
+            const POLL_INTERVAL_MS = 2000;
+            const MAX_POLL_ATTEMPTS = 150;
+
+            const dateInput = document.getElementById("nspoc-cr-date");
+            const fetchCrsBtn = document.getElementById("nspoc-fetch-crs-btn");
+            const fetchStatusBtn = document.getElementById("nspoc-fetch-status-btn");
+            const statusBar = document.getElementById("nspoc-status-bar");
+            const tableMeta = document.getElementById("nspoc-table-meta");
+            const tableContainer = document.getElementById("nspoc-table-container");
+            const tbody = document.getElementById("nspoc-cr-table-body");
+            const emptyState = document.getElementById("nspoc-empty-state");
+            const emptyText = document.getElementById("nspoc-empty-text");
+            const logsPanel = document.getElementById("nspoc-logs-panel");
+            const logsList = document.getElementById("nspoc-logs-list");
+
+            const CRS_URL = root.dataset.crsUrl;
+            const STATUS_URL = root.dataset.statusUrl;
+            const RESULT_URL = root.dataset.statusResultUrl;
+            const USER_EMAIL = root.dataset.userEmail || "";
+
+            const IFRAME_URLS = {
+                password: root.dataset.passwordIframeUrl,
+                otp: root.dataset.otpIframeUrl,
+                notice: root.dataset.noticeIframeUrl,
+                alert: root.dataset.alertIframeUrl,
+            };
+
+            const statusClass = {
+                "Completed": "status-cell-success",
+                "Successful": "status-cell-success",
+                "Closed": "status-cell-success",
+                "Resolved": "status-cell-success",
+                "Approved": "status-cell-success",
+                "Pending": "status-cell-pending",
+                "In Progress": "status-cell-pending",
+                "Scheduled": "status-cell-pending",
+                "Open": "status-cell-pending",
+                "Failed": "status-cell-unsuccessful",
+                "Unsuccessful": "status-cell-unsuccessful",
+                "Cancelled": "status-cell-unsuccessful",
+                "Canceled": "status-cell-unsuccessful",
+                "Rejected": "status-cell-unsuccessful",
+                "Error": "status-cell-unsuccessful",
+            };
+
+            let loadedDate = null;
+            let activeJobId = null;
+            let activeIframeType = null;
+            let activeAlertSeq = null;
+            let dismissedAlertKey = null;
+            let lastLogSignature = null;
+
+            function getCookie(name) {
+                if (!document.cookie) return null;
+                const parts = document.cookie.split(";");
+                for (let i = 0; i < parts.length; i++) {
+                    const c = parts[i].trim();
+                    if (c.substring(0, name.length + 1) === name + "=") {
+                        return decodeURIComponent(c.substring(name.length + 1));
+                    }
+                }
+                return null;
+            }
+
+            function csrfToken() {
+                const fromCookie = getCookie("csrftoken");
+                if (fromCookie) return fromCookie;
+                const input = root.querySelector("[name=csrfmiddlewaretoken]");
+                return input ? input.value : "";
+            }
+
+            function showBar(message, type) {
+                statusBar.textContent = message || "";
+                statusBar.className = "region-cr-status-bar status-" + (type || "info");
+                statusBar.style.display = message ? "block" : "none";
+            }
+
+            function sleep(ms) {
+                return new Promise(resolve => setTimeout(resolve, ms));
+            }
+
+            function openAuthIframe(jobId, type, alertSeq) {
+                const authOverlay = document.getElementById("auth-overlay");
+                const authIframe = document.getElementById("auth-iframe");
+                if (!authOverlay || !authIframe) return;
+
+                const needsReload =
+                    activeJobId !== jobId ||
+                    activeIframeType !== type ||
+                    (type === "alert" && activeAlertSeq !== alertSeq);
+                if (needsReload) {
+                    const base = IFRAME_URLS[type] || IFRAME_URLS.password;
+                    authIframe.src = base + "?job_id=" + encodeURIComponent(jobId);
+                    authIframe.style.height =
+                        type === "notice" ? "340px" : type === "alert" ? "320px" : "";
+                    activeJobId = jobId;
+                    activeIframeType = type;
+                    activeAlertSeq = type === "alert" ? (alertSeq || 0) : null;
+                }
+                authOverlay.style.display = "flex";
+                authOverlay.classList.add("is-open");
+                authOverlay.setAttribute("aria-hidden", "false");
+            }
+
+            function closeAuthIframe() {
+                if (activeIframeType === "alert" && activeJobId !== null) {
+                    dismissedAlertKey = activeJobId + "|" + (activeAlertSeq || 0);
+                }
+                const authOverlay = document.getElementById("auth-overlay");
+                const authIframe = document.getElementById("auth-iframe");
+                if (authOverlay) {
+                    authOverlay.style.display = "none";
+                    authOverlay.classList.remove("is-open");
+                    authOverlay.setAttribute("aria-hidden", "true");
+                }
+                if (authIframe) {
+                    authIframe.src = "";
+                    authIframe.style.height = "";
+                }
+                activeJobId = null;
+                activeIframeType = null;
+                activeAlertSeq = null;
+            }
+
+            function bindAuthClose() {
+                const closeBtn = document.getElementById("auth-modal-close");
+                if (closeBtn && !closeBtn.dataset.nspocBound) {
+                    closeBtn.dataset.nspocBound = "true";
+                    closeBtn.addEventListener("click", closeAuthIframe);
+                }
+            }
+            if (document.readyState === "loading") {
+                document.addEventListener("DOMContentLoaded", bindAuthClose);
+            } else {
+                bindAuthClose();
+            }
+
+            window.addEventListener("message", function (event) {
+                const data = (event && event.data) || {};
+                if (activeJobId === null) return;
+                if (data.action === "close_iframe" || data.type === "auth-success") {
+                    closeAuthIframe();
+                }
+            });
+
+            function appendCell(row, text, className) {
+                const td = document.createElement("td");
+                td.textContent = text === null || text === undefined || text === "" ? "—" : String(text);
+                if (className) td.className = className;
+                row.appendChild(td);
+                return td;
+            }
+
+            function renderWindow(cr) {
+                const start = cr.scheduled_start_date || "";
+                const end = cr.scheduled_end_date || "";
+                if (start && end) return start + " to " + end;
+                return start || end || "—";
+            }
+
+            function showEmpty(message) {
+                tbody.replaceChildren();
+                tableContainer.style.display = "none";
+                emptyText.textContent = message;
+                emptyState.style.display = "block";
+            }
+
+            function renderRows(crs) {
+                tbody.replaceChildren();
+                if (!crs.length) {
+                    showEmpty("No CRs found for the selected execution date.");
+                    return;
+                }
+                crs.forEach(function (cr) {
+                    const tr = document.createElement("tr");
+                    tr.dataset.crNo = cr.cr_no || "";
+
+                    appendCell(tr, cr.cr_no);
+                    appendCell(tr, cr.region);
+                    appendCell(tr, cr.circle);
+                    appendCell(tr, cr.priority);
+                    appendCell(tr, cr.risk);
+                    appendCell(tr, cr.activity_description, "nspoc-activity");
+                    appendCell(tr, cr.activity_executor);
+                    appendCell(tr, cr.planning_status);
+                    appendCell(tr, renderWindow(cr), "nspoc-window");
+
+                    const statusTd = document.createElement("td");
+                    const badge = document.createElement("span");
+                    badge.className = "status-badge compact-status js-cr-status";
+                    badge.textContent = "—";
+                    statusTd.appendChild(badge);
+                    tr.appendChild(statusTd);
+
+                    tbody.appendChild(tr);
+                });
+                emptyState.style.display = "none";
+                tableContainer.style.display = "block";
+            }
+
+            function applyStatuses(statuses) {
+                tbody.querySelectorAll("tr[data-cr-no]").forEach(function (row) {
+                    const crNo = row.dataset.crNo;
+                    const cell = row.querySelector(".js-cr-status");
+                    if (!cell) return;
+                    const status = (statuses && statuses[crNo]) ? String(statuses[crNo]) : "—";
+                    cell.textContent = status;
+                    cell.className = "status-badge compact-status js-cr-status";
+                    const cls = statusClass[status];
+                    if (cls) cell.classList.add(cls);
+                });
+            }
+
+            function renderLogs(logs) {
+                const items = Array.isArray(logs) ? logs.map(String) : [];
+                const signature = items.length + "|" + items.join("\n");
+                if (signature === lastLogSignature) return;
+                lastLogSignature = signature;
+                logsList.replaceChildren();
+                items.forEach(function (entry) {
+                    const li = document.createElement("li");
+                    li.textContent = entry;
+                    logsList.appendChild(li);
+                });
+                logsPanel.style.display = items.length ? "block" : "none";
+                logsList.scrollTop = logsList.scrollHeight;
+            }
+
+            function updateStatusButton() {
+                const hasRows = tbody.querySelectorAll("tr[data-cr-no]").length > 0;
+                fetchStatusBtn.disabled = !hasRows;
+            }
+
+            async function fetchCrs() {
+                const selectedDate = dateInput.value || "";
+                fetchCrsBtn.disabled = true;
+                fetchCrsBtn.textContent = "Fetching...";
+                showBar("Fetching CRs for " + (selectedDate || "default date") + "...", "info");
+                tableMeta.textContent = "Loading CR board...";
+
+                try {
+                    const url = CRS_URL + (selectedDate ? "?date=" + encodeURIComponent(selectedDate) : "");
+                    const response = await fetch(url, {
+                        method: "GET",
+                        credentials: "same-origin",
+                        headers: { "Accept": "application/json" },
+                    });
+                    const data = await response.json();
+
+                    if (response.ok && data.ok) {
+                        const crs = Array.isArray(data.crs) ? data.crs : [];
+                        loadedDate = data.date || selectedDate;
+                        renderRows(crs);
+                        tableMeta.textContent = data.message || ("Found " + crs.length + " CR(s).");
+                        showBar(data.message || ("Found " + crs.length + " CR(s)."), "success");
+                    } else {
+                        loadedDate = null;
+                        const message = data.message || "Failed to fetch CRs.";
+                        showEmpty(message);
+                        tableMeta.textContent = "Could not load CRs.";
+                        showBar(message, "error");
+                    }
+                } catch (err) {
+                    loadedDate = null;
+                    showEmpty("Error fetching CRs. Please try again.");
+                    tableMeta.textContent = "Could not load CRs.";
+                    showBar("Error fetching CRs. Please try again.", "error");
+                } finally {
+                    fetchCrsBtn.disabled = false;
+                    fetchCrsBtn.textContent = "Fetch CRs";
+                    updateStatusButton();
+                }
+            }
+
+            async function fetchStatus() {
+                const crNumbers = Array.from(tbody.querySelectorAll("tr[data-cr-no]"))
+                    .map(row => row.dataset.crNo)
+                    .filter(Boolean);
+                if (!crNumbers.length) {
+                    showBar("Please fetch CRs first before fetching status.", "error");
+                    updateStatusButton();
+                    return;
+                }
+
+                fetchStatusBtn.disabled = true;
+                fetchStatusBtn.textContent = "Fetching Status...";
+                showBar("Starting CR status fetch...", "info");
+                lastLogSignature = null;
+                renderLogs([]);
+
+                try {
+                    const body = {
+                        cr_numbers: crNumbers,
+                        user_email: USER_EMAIL,
+                    };
+                    if (loadedDate) body.date = loadedDate;
+
+                    const startResp = await fetch(STATUS_URL, {
+                        method: "POST",
+                        credentials: "same-origin",
+                        headers: {
+                            "Content-Type": "application/json",
+                            "Accept": "application/json",
+                            "X-CSRFToken": csrfToken(),
+                        },
+                        body: JSON.stringify(body),
+                    });
+                    const startData = await startResp.json();
+                    if (!startResp.ok || !startData.ok) {
+                        showBar(startData.message || "Failed to start status fetch.", "error");
+                        return;
+                    }
+
+                    const jobId = startData.job_id;
+                    const resultUrl = RESULT_URL + "?job_id=" + encodeURIComponent(jobId);
+                    let finished = false;
+
+                    for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt++) {
+                        const r = await fetch(resultUrl, {
+                            method: "GET",
+                            credentials: "same-origin",
+                            cache: "no-store",
+                            headers: { "Accept": "application/json" },
+                        });
+                        const d = await r.json();
+
+                        if (!r.ok || !d.ok) {
+                            showBar(d.message || "Polling failed.", "error");
+                            finished = true;
+                            closeAuthIframe();
+                            break;
+                        }
+
+                        renderLogs(d.logs);
+
+                        if (d.done) {
+                            finished = true;
+                            closeAuthIframe();
+                            if (d.payload && d.payload.ok === false) {
+                                showBar(d.payload.message || "Failed to fetch CR statuses.", "error");
+                            } else {
+                                applyStatuses((d.payload && d.payload.statuses) || {});
+                                showBar("CR statuses updated.", "success");
+                            }
+                            break;
+                        }
+
+                        showBar(d.status || "Working...", "info");
+                        if (d.password_required) {
+                            showBar("Password required for ITSM login", "info");
+                            openAuthIframe(jobId, "password");
+                        } else if (d.otp_required) {
+                            showBar("OTP required for ITSM login", "info");
+                            openAuthIframe(jobId, "otp");
+                        } else if (d.notice_required) {
+                            showBar("Approve the sign-in on your phone", "info");
+                            openAuthIframe(jobId, "notice");
+                        } else if (d.alert_required) {
+                            const alertKey = jobId + "|" + (d.alert_seq || 0);
+                            if (alertKey !== dismissedAlertKey) {
+                                showBar(d.alert_title || "Attention", "error");
+                                openAuthIframe(jobId, "alert", d.alert_seq || 0);
+                            }
+                        } else if (activeJobId !== null) {
+                            closeAuthIframe();
+                        }
+
+                        await sleep(POLL_INTERVAL_MS);
+                    }
+
+                    if (!finished) {
+                        showBar("Timed out waiting for CR statuses.", "error");
+                        closeAuthIframe();
+                    }
+                } catch (err) {
+                    showBar("Error fetching CR statuses.", "error");
+                    closeAuthIframe();
+                } finally {
+                    fetchStatusBtn.textContent = "Fetch CR Status from ITSM";
+                    updateStatusButton();
+                }
+            }
+
+            fetchCrsBtn.addEventListener("click", fetchCrs);
+            fetchStatusBtn.addEventListener("click", fetchStatus);
+
+            dateInput.value = dateInput.value || root.dataset.defaultDate || "";
+            fetchCrs();
+        })();
+    </script>
+</section>

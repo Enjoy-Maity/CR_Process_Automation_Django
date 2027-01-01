@@ -14,9 +14,11 @@ with the same matrix/flat logic as spreadsheets.
 Accepted upload suffixes: ``.xlsx``/``.xlsm``/``.xltx``, ``.pdf`` and CSV (any
 other suffix, including ``.csv`` or no suffix, is decoded as UTF-8-with-BOM CSV).
 Legacy ``.xls`` is rejected with ``ValueError``. Office matrix columns are
-mapped through ``OFFICE_ALIASES`` (case-insensitively) to canonical Team
-Availability office labels and unmapped labels are stored with normalised
-whitespace. Only the first matrix header is used; footnote/note cells
+mapped through ``office_mapping.canonical_office`` to canonical Team
+Availability office (or region) labels and unmapped labels are stored with
+normalised whitespace (``OFFICE_ALIASES`` is derived from
+``CALENDAR_OFFICE_ALIASES`` for backwards compatibility). Only the first matrix
+header is used; footnote/note cells
 containing ``"please note"`` or ``"highlighted in orange"`` are ignored as
 headers even though they contain words like "Holiday" (EGI PDF quirk).
 ``pdfplumber`` and ``openpyxl`` are imported lazily inside the row readers.
@@ -35,6 +37,8 @@ import re
 import urllib.error
 import urllib.request
 from datetime import date, datetime
+
+from dashboard.utils import office_mapping
 
 logger = logging.getLogger(__name__)
 
@@ -60,16 +64,13 @@ WEEKDAY_NAMES = {
     "mon", "tue", "tues", "wed", "thu", "thur", "thurs", "fri", "sat", "sun",
 }
 
-# Editable mapping of Ericsson sheet column labels to canonical Team Availability
-# office_location values (see dashboard.Team.views.OFFICE_LOCATIONS). Column labels
-# not listed here are stored verbatim (with normalised whitespace).
+# Backwards-compatible label -> canonical office dict, derived from the single
+# source of truth in office_mapping (edit CALENDAR_OFFICE_ALIASES there instead).
+# Column labels not listed in office_mapping are stored with cleaned whitespace.
 OFFICE_ALIASES = {
-    "UP /Noida/ Uttrakhand": "India - Noida",
-    "DEL/HR": "India - Gurugram",
-    "TN": "India - Chennai",
-    "West Bengal": "India - Kolkata",
-    "AP / Tel": "India - Hyderabad",
-    "MH /Pune/Goa/Guj / MP/ CG": "India - Pune",
+    label: office
+    for office, labels in office_mapping.CALENDAR_OFFICE_ALIASES.items()
+    for label in labels
 }
 
 
@@ -174,20 +175,13 @@ def _clean_label(value) -> str:
 
 
 def _canonical_office(label: str) -> str:
-    """Map a sheet office column label to its canonical office location.
+    """Map a sheet office column label to its canonical office/region label.
 
-    Cleans whitespace first, then looks up ``OFFICE_ALIASES`` (exact match
-    first, then case-insensitive match). Labels not in ``OFFICE_ALIASES`` are
-    returned cleaned but otherwise verbatim.
+    Delegates to ``office_mapping.canonical_office``: whitespace is collapsed,
+    known office and region aliases (case-insensitive) are mapped to their
+    canonical label, and unknown labels are returned cleaned.
     """
-    cleaned = _clean_label(label)
-    if cleaned in OFFICE_ALIASES:
-        return OFFICE_ALIASES[cleaned]
-    lowered = cleaned.lower()
-    for alias, target in OFFICE_ALIASES.items():
-        if alias.lower() == lowered:
-            return target
-    return cleaned
+    return office_mapping.canonical_office(label)
 
 
 def _is_day_header(text: str) -> bool:
@@ -525,10 +519,11 @@ def import_holiday_data(data: bytes, filename: str, office: str, year: int | Non
 
     Returns:
         Summary dict with keys ``office`` (stripped argument), ``parsed``
-        (number of target tuples after year filtering), ``created``, ``updated``
-        (both 0 on dry-run/no targets), ``dry_run`` and ``sample`` (up to 10
-        ``(iso_date, label)`` tuples, ``label`` being ``"office: name"`` in matrix
-        mode or ``name`` in flat mode).
+        (number of target tuples after year filtering), ``global`` (number of
+        dates saved to the shared ``HolidayMaster`` calendar), ``created``,
+        ``updated`` (both 0 on dry-run/no targets), ``dry_run`` and ``sample``
+        (up to 10 ``(iso_date, label)`` tuples, ``label`` being
+        ``"office: name"`` in matrix mode or ``name`` in flat mode).
 
     Raises:
         ValueError: If *office* is blank, filename ends in ``.xls``, or the
@@ -538,6 +533,11 @@ def import_holiday_data(data: bytes, filename: str, office: str, year: int | Non
         raise ValueError("An office location is required.")
     office = str(office).strip()[:100]
     raw_rows = list(rows_from_bytes(data, filename))
+    # Every parsed date is also stored in the shared HolidayMaster table, so
+    # the uploaded calendar applies to every user regardless of office.
+    global_pairs = parse_rows(raw_rows, default_year=year)
+    if year is not None:
+        global_pairs = [(day, name) for day, name in global_pairs if day.year == year]
     matrix_entries = parse_matrix_rows(raw_rows, default_year=year)
     if matrix_entries is not None:
         targets = [
@@ -559,16 +559,23 @@ def import_holiday_data(data: bytes, filename: str, office: str, year: int | Non
     summary = {
         "office": office,
         "parsed": len(targets),
+        "global": len(global_pairs),
         "created": 0,
         "updated": 0,
         "dry_run": dry_run,
         "sample": sample,
     }
-    if dry_run or not targets:
+    if dry_run or (not targets and not global_pairs):
         return summary
 
-    from dashboard.models import HolidayCalendar
+    from dashboard.models import HolidayCalendar, HolidayMaster
 
+    # Shared calendar first: one row per date, visible to all users.
+    for day, name in global_pairs:
+        HolidayMaster.objects.using("default").update_or_create(
+            date=day,
+            defaults={"name": name[:200], "year": day.year, "source": source[:255]},
+        )
     for day, target_office, name in targets:
         _obj, created = HolidayCalendar.objects.using("default").update_or_create(
             date=day,
@@ -580,8 +587,8 @@ def import_holiday_data(data: bytes, filename: str, office: str, year: int | Non
         else:
             summary["updated"] += 1
     logger.info(
-        "Holiday import for %s: %s parsed, %s created, %s updated",
-        office, summary["parsed"], summary["created"], summary["updated"],
+        "Holiday import for %s: %s parsed, %s global, %s created, %s updated",
+        office, summary["parsed"], summary["global"], summary["created"], summary["updated"],
     )
     return summary
 

@@ -1044,6 +1044,10 @@ def night_spoc_view(request):
     """
     ctx = _common_context(request)
     ctx["selected_option"] = "night_spoc"
+    # Night-SPOC works on the execution date of the current night (T+1).
+    ctx["default_execution_date"] = (
+        timezone.localdate() + timedelta(days=1)
+    ).isoformat()
     return render(request, "dashboard/night_spoc.html", ctx)
 
 

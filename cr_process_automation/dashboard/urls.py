@@ -10,11 +10,13 @@ from dashboard.Mail import views as Mail_views
 from dashboard.Mail import bridge as Mail_bridge
 from dashboard.features.admin import urls as admin_feature_urls
 from dashboard.features.validator import urls as validator_feature_urls
+from dashboard.features.night_spoc import urls as night_spoc_feature_urls
 
 
 urlpatterns = [
     path("", include(admin_feature_urls)),
     path("", include(validator_feature_urls)),
+    path("", include(night_spoc_feature_urls)),
     path("", views.login_view, name="login"),
     path("login/", views.login_view, name="login"),
     path("health", views.health_check, name="health"),

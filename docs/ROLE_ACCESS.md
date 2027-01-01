@@ -104,7 +104,8 @@ guard; a role gate there would break executors working their own CRs.
   `/execution/` (**CR Execution**), `/itsm-tasks/` (**ITSM Tasks**),
   `/niam-ticket-status/` (**NIAM Ticket Status**).
 - `/night-spoc/` was upgraded from an intentionally blank placeholder to the
-  **Night-SPOC Dashboard** coordination view.
+  **Night-SPOC Dashboard**, which now hosts the planned-CR board (with ITSM
+  status fetch) and the NIAM tickets for the T+1 execution date.
 
 ## 6. Adding / removing a page for a role
 

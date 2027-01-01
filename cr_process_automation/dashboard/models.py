@@ -1684,4 +1684,32 @@ class HolidayCalendar(models.Model):
     def __str__(self):
         """Return ``"<date> <name> (<office_location>)"``."""
         return f"{self.date} {self.name} ({self.office_location})"
+
+
+class HolidayMaster(models.Model):
+    """Global holiday shared by every user, regardless of office.
+
+    Populated from EGI holiday calendar uploads (one row per date). Team
+    Availability merges these with the office-specific ``HolidayCalendar``
+    rows, so anything saved here is visible to all users. Unique per date;
+    ``source`` records the originating file/name.
+    """
+
+    date = models.DateField(db_index=True)
+    name = models.CharField(max_length=200)
+    year = models.IntegerField(db_index=True)
+    source = models.CharField(max_length=255, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "holiday_master"
+        ordering = ["date"]
+        constraints = [
+            UniqueConstraint(fields=["date"], name="unique_holiday_master_date")
+        ]
+
+    def __str__(self):
+        """Return ``"<date> <name>"``."""
+        return f"{self.date} {self.name}"
         

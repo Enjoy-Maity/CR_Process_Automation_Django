@@ -158,6 +158,7 @@
     }
     .ta-page .ta-badge-weekend { background: var(--disabled); color: var(--disabled-fg); }
     .ta-page .ta-badge-holiday { background: var(--info-bg); color: var(--info); border: 1px solid var(--info-border); }
+    .ta-page .ta-badge-holiday.ta-badge-global { background: var(--warning-bg); color: var(--warning); border-color: var(--warning-border); }
     .ta-page .ta-holiday-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 
     .ta-page .ta-day-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
@@ -424,12 +425,12 @@
                         <td>
                             <a class="ta-cell{% if not cell.in_month %} is-out{% endif %}{% if cell.reason == 'Weekend' %} is-weekend{% elif cell.reason %} is-holiday{% endif %}{% if cell.is_today %} is-today{% endif %}{% if cell.day|date:'Y-m-d' == selected_date %} is-selected{% endif %}"
                                href="{% url 'team_availability' %}?month={{ month_value }}&date={{ cell.day|date:'Y-m-d' }}&office={{ selected_office|urlencode }}"
-                               aria-label="{{ cell.day|date:'j F Y' }}{% if cell.reason %} - {{ cell.reason }}{% endif %}">
+                               aria-label="{{ cell.day|date:'j F Y' }}{% if cell.reason %} - {{ cell.reason }}{% if cell.holiday_source == 'global' %} (global){% endif %}{% endif %}">
                                 <span class="ta-day-num">{{ cell.day|date:'j' }}</span>
                                 {% if cell.reason == 'Weekend' %}
                                 <span class="ta-badge ta-badge-weekend">Weekend</span>
                                 {% elif cell.reason %}
-                                <span class="ta-badge ta-badge-holiday" title="{{ cell.reason }}">{{ cell.reason }}</span>
+                                <span class="ta-badge ta-badge-holiday{% if cell.holiday_source == 'global' %} ta-badge-global{% endif %}" title="{{ cell.reason }}{% if cell.holiday_source == 'global' %} (global){% endif %}">{{ cell.reason }}{% if cell.holiday_source == 'global' %} (global){% endif %}</span>
                                 {% endif %}
                             </a>
                         </td>
@@ -438,10 +439,10 @@
                     {% endfor %}
                 </tbody>
             </table>
-            {% if holidays_in_view %}
+            {% if holiday_chips %}
             <div class="ta-holiday-chips">
-                {% for day, name in holidays_in_view %}
-                <span class="ta-badge ta-badge-holiday">{{ day|date:'d M' }} · {{ name }}</span>
+                {% for day, name, source in holiday_chips %}
+                <span class="ta-badge ta-badge-holiday{% if source == 'global' %} ta-badge-global{% endif %}" title="{{ name }}{% if source == 'global' %} (global){% endif %}">{{ day|date:'d M' }} · {{ name }}{% if source == 'global' %} (global){% endif %}</span>
                 {% endfor %}
             </div>
             {% endif %}
